@@ -1,0 +1,229 @@
+//! Keeps the OSV advisories current with little traffic. The first time each ecosystem is downloaded as one archive.
+//! After that only the top of the change list is read, which is sorted newest first, and then the changed records.
+//!
+//! OSV states no limit for these files but marks them as valid for an hour, so we never ask more often than that.
+
+use crate::{Error, Upstream, body::Body, now};
+use bytes::Bytes;
+use guardian_core::{Store, advisory, advisory::Parsed, store::Alert};
+use guardian_registry::{ALL, Ecosystem};
+use http::{Request, StatusCode, header};
+use http_body_util::{BodyExt, Limited};
+use std::{io::Write, path::Path, sync::Arc, time::Duration};
+
+pub const HOST: &str = "osv-vulnerabilities.storage.googleapis.com";
+/// Setting with the seconds between updates.
+pub const INTERVAL: &str = "advisory_interval";
+const SHORTEST: i64 = 3600;
+/// With more changes than this, the archive is the smaller download.
+const MANY: usize = 2000;
+const PARALLEL: usize = 16;
+
+pub struct Sync {
+    pub store: Arc<Store>,
+    pub upstream: Upstream,
+    /// Reads an archive into the database. The daemon does this in a separate process, since it needs much memory for a moment.
+    pub import: Import,
+}
+
+pub type Import = Box<dyn Fn(&dyn Ecosystem, &Path) -> Result<(), Error> + Send + std::marker::Sync>;
+
+#[derive(Debug, PartialEq)]
+pub enum Update {
+    Unchanged,
+    Changed(usize),
+    Complete,
+}
+
+impl Sync {
+    pub fn interval(&self) -> i64 {
+        self.store.setting(INTERVAL).ok().flatten().unwrap_or(SHORTEST).max(SHORTEST)
+    }
+
+    /// Updates forever and reports what was used and turned out to be bad.
+    pub async fn run(self, alert: impl Fn(Vec<Alert>)) {
+        loop {
+            // What is kept of a record changed, so do not wait for the next round.
+            let old = ALL.iter().any(|e| !self.complete(*e));
+            let last = if old { 0 } else { self.store.state("osv_checked").ok().flatten().and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) };
+            // Short steps, so that a changed setting, or time spent asleep, counts soon.
+            let wait = (last + self.interval() - now()).clamp(0, 60);
+            if wait > 0 {
+                tokio::time::sleep(Duration::from_secs(wait as u64)).await;
+                continue;
+            }
+            match self.update_all().await {
+                Ok(alerts) => {
+                    if !alerts.is_empty() {
+                        alert(alerts);
+                    }
+                }
+                Err(e) => {
+                    guardian_log::warn!("advisories could not be updated: {e}");
+                    tokio::time::sleep(Duration::from_secs(300)).await;
+                }
+            }
+        }
+    }
+
+    pub async fn update_all(&self) -> Result<Vec<Alert>, Error> {
+        let mut failed = None;
+        for eco in ALL {
+            if let Err(e) = self.update(*eco).await {
+                failed = Some(format!("{}: {e}", eco.name()));
+            }
+        }
+        let alerts = tokio::task::block_in_place(|| self.store.find_alerts(now()))?;
+        match failed {
+            Some(e) if alerts.is_empty() => Err(e.into()),
+            _ => {
+                self.store.set_state("osv_checked", &now().to_string())?;
+                Ok(alerts)
+            }
+        }
+    }
+
+    /// Whether the stored records have everything that this version reads.
+    fn complete(&self, eco: &dyn Ecosystem) -> bool {
+        self.store.state(&format!("osv_form:{}", eco.id())).ok().flatten().as_deref() == Some(advisory::FORM)
+    }
+
+    pub async fn update(&self, eco: &dyn Ecosystem) -> Result<Update, Error> {
+        let (key, tag_key) = (format!("osv_seen:{}", eco.id()), format!("osv_etag:{}", eco.id()));
+        let seen = if self.complete(eco) { self.store.state(&key)? } else { None };
+        let etag = if seen.is_some() { self.store.state(&tag_key)? } else { None };
+        let mut size = 32 << 10;
+        let (ids, newest, tag) = loop {
+            let mut request = Request::get(format!("https://{HOST}/{}/modified_id.csv", eco.osv())).header(header::RANGE, format!("bytes=0-{}", size - 1));
+            if let Some(e) = &etag {
+                request = request.header(header::IF_NONE_MATCH, e);
+            }
+            let r = self.upstream.send(request.body(Body::Empty)?).await?;
+            if r.status() == StatusCode::NOT_MODIFIED {
+                return Ok(Update::Unchanged);
+            }
+            // The whole file is there when it is smaller than the part we asked for.
+            let whole = match r.status() {
+                StatusCode::PARTIAL_CONTENT => r.headers().get(header::CONTENT_RANGE).and_then(|c| c.to_str().ok()?.rsplit('/').next()?.parse::<usize>().ok()).is_some_and(|n| n <= size),
+                StatusCode::OK => true,
+                s => return Err(format!("the change list answered {s}").into()),
+            };
+            let tag = r.headers().get(header::ETAG).and_then(|e| e.to_str().ok()).map(str::to_owned);
+            let text = Limited::new(r.into_body(), 64 << 20).collect().await?.to_bytes();
+            let text = String::from_utf8_lossy(&text);
+            let (ids, newest, reached) = changes(&text, seen.as_deref(), whole);
+            if reached || seen.is_none() || ids.len() > MANY {
+                break (ids, newest, tag);
+            }
+            size *= 8;
+        };
+        let newest = newest.ok_or("the change list is empty")?;
+        let result = if seen.is_none() || ids.len() > MANY {
+            self.archive(eco).await?;
+            self.store.set_state(&format!("osv_form:{}", eco.id()), advisory::FORM)?;
+            Update::Complete
+        } else {
+            let n = ids.len();
+            self.records(eco, ids).await?;
+            Update::Changed(n)
+        };
+        // Only now, so that an interrupted update starts again from the same place.
+        self.store.set_state(&key, &newest)?;
+        self.store.set_state(&tag_key, &tag.unwrap_or_default())?;
+        Ok(result)
+    }
+
+    async fn archive(&self, eco: &dyn Ecosystem) -> Result<(), Error> {
+        let path = self.store.path().with_file_name(format!("osv-{}.zip", eco.id()));
+        let result = async {
+            let mut r = self.upstream.send(Request::get(format!("https://{HOST}/{}/all.zip", eco.osv())).body(Body::Empty)?).await?;
+            if r.status() != StatusCode::OK {
+                return Err(format!("the archive answered {}", r.status()).into());
+            }
+            let mut file = std::io::BufWriter::with_capacity(1 << 18, std::fs::File::create(&path)?);
+            while let Some(frame) = r.body_mut().frame().await {
+                if let Ok(data) = frame?.into_data() {
+                    file.write_all(&data)?;
+                }
+            }
+            file.into_inner().map_err(|e| e.into_error())?;
+            tokio::task::block_in_place(|| (self.import)(eco, &path))
+        }
+        .await;
+        let _ = std::fs::remove_file(path);
+        self.store.advisories_changed();
+        result
+    }
+
+    async fn records(&self, eco: &dyn Ecosystem, ids: Vec<String>) -> Result<(), Error> {
+        let mut all = Vec::with_capacity(ids.len());
+        for ids in ids.chunks(PARALLEL) {
+            let mut tasks = tokio::task::JoinSet::new();
+            for id in ids {
+                let (upstream, url, id) = (self.upstream.clone(), format!("https://{HOST}/{}/{id}.json", eco.osv()), id.clone());
+                tasks.spawn(async move { record(&upstream, &url, id).await });
+            }
+            while let Some(r) = tasks.join_next().await {
+                all.push(r??);
+            }
+        }
+        if !all.is_empty() {
+            tokio::task::block_in_place(|| self.store.update_advisories(&all))?;
+        }
+        Ok(())
+    }
+}
+
+async fn record(upstream: &Upstream, url: &str, id: String) -> Result<Parsed, Error> {
+    let r = upstream.send(Request::get(url).body(Body::Empty)?).await?;
+    match r.status() {
+        StatusCode::OK => {
+            let json: Bytes = Limited::new(r.into_body(), 16 << 20).collect().await?.to_bytes();
+            Ok(advisory::parse(&json)?)
+        }
+        // Removed records count as withdrawn.
+        StatusCode::NOT_FOUND => Ok(Parsed { id, entries: Vec::new() }),
+        s => Err(format!("{id} answered {s}").into()),
+    }
+}
+
+/// Ids changed after `seen`, the newest time, and whether the list was read far enough.
+fn changes(text: &str, seen: Option<&str>, whole: bool) -> (Vec<String>, Option<String>, bool) {
+    // Without the `Z`, a time with fewer decimals sorts before one with more, as it should.
+    let time = |t: &str| t.trim_end_matches('Z').to_owned();
+    let (mut ids, mut newest, seen) = (Vec::new(), None, seen.map(time));
+    // The last line can be cut off.
+    let complete = if whole { text } else { text.rsplit_once('\n').map_or("", |t| t.0) };
+    for line in complete.lines() {
+        let Some((at, id)) = line.split_once(',') else { continue };
+        newest.get_or_insert_with(|| at.to_owned());
+        if seen.as_ref().is_some_and(|s| time(at) <= *s) {
+            return (ids, newest, true);
+        }
+        // The id becomes part of an address.
+        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) {
+            ids.push(id.to_owned());
+        }
+    }
+    (ids, newest, whole)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_only_what_is_new() {
+        let text = "2026-01-03T00:00:00.5Z,C\n2026-01-03T00:00:00Z,B\n2026-01-02T00:00:00Z,A\n2026-01-01T0";
+        let ids = |seen, whole| {
+            let (ids, newest, reached) = changes(text, seen, whole);
+            assert_eq!(newest.as_deref(), Some("2026-01-03T00:00:00.5Z"));
+            (ids.join(""), reached)
+        };
+        assert_eq!(ids(Some("2026-01-02T00:00:00Z"), false), ("CB".into(), true));
+        assert_eq!(ids(Some("2026-01-03T00:00:00Z"), false), ("C".into(), true));
+        assert_eq!(ids(Some("2026-01-03T00:00:00.5Z"), false), (String::new(), true));
+        assert_eq!(ids(Some("2025-01-01T00:00:00Z"), false), ("CBA".into(), false));
+        assert!(ids(None, true).1);
+    }
+}

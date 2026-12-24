@@ -1,0 +1,258 @@
+//! `guardian`: shows what the daemon knows. It cannot weaken protection.
+
+mod mcp;
+
+use serde_json::{Value, json};
+use std::{
+    error::Error,
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+};
+
+const USAGE: &str = "guardian <command> [--json]
+
+  status                      what is protected and how current the data is
+  vulnerabilities [folder]    known problems in downloaded packages, for all projects or one
+  whats-new [days]            alerts, blocked downloads and new packages, by default of one day
+  explain <ecosystem> <package> <version>
+                              why a version was refused, and what to use instead
+  on, off                     turns all protection on or off, for this Mac and its containers. Off needs Touch ID
+  reset-confirmation          lets the password of the Mac confirm again, if Touch ID fails. Needs sudo
+  audit [days]                who changed what, by default of 30 days, and whether that history is intact
+  logs [lines]                the last lines of the service's log, by default 200
+  mcp                         answers coding agents over the Model Context Protocol
+  setup                       shows which tools do not accept the local certificate yet
+  setup --apply               changes their settings as shown
+  setup --undo                removes these settings again
+  container ...               runs Apple's `container`, with the certificate for new containers
+  service                     shows whether the background service runs
+  command install             makes `guardian` available in every terminal. `command remove` takes it back
+  service install             installs it, or updates it to the version next to this program
+  service remove              removes it, with all settings, certificates and its history";
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if let [command, rest @ ..] = &all[..]
+        && command == "container"
+    {
+        use std::os::unix::process::CommandExt;
+        let folder = std::path::PathBuf::from(std::env::var_os("GUARDIAN_FOLDER").unwrap_or_else(|| guardian_setup::FOLDER.into()));
+        return Err(std::process::Command::new("container").args(guardian_setup::container_arguments(&folder, rest)).exec().into());
+    }
+    let (flags, args): (Vec<String>, Vec<String>) = all.into_iter().partition(|a| a.starts_with("--"));
+    if args == ["setup"] {
+        return setup(&flags);
+    }
+    if args.first().is_some_and(|a| a == "service") {
+        return service(&args[1..]);
+    }
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["mcp"] => return mcp::serve(),
+        ["command", what @ ("install" | "remove")] => {
+            if !guardian_setup::service::is_root() {
+                return Err(format!("This needs an administrator: sudo '{}' command {what}", std::env::current_exe()?.display()).into());
+            }
+            return guardian_setup::service::link(what == "install");
+        }
+        [switch @ ("on" | "off")] => return app(switch),
+        _ => {}
+    }
+    let question = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["status"] => json!({"command": "status"}),
+        ["vulnerabilities"] => json!({"command": "vulnerabilities"}),
+        ["vulnerabilities", folder] => json!({"command": "vulnerabilities", "project": std::fs::canonicalize(folder)?}),
+        ["whats-new"] => json!({"command": "whats-new"}),
+        ["whats-new", days] => {
+            json!({"command": "whats-new", "since": now() - days.parse::<i64>()? * 86_400})
+        }
+        ["audit"] => json!({"command": "audit"}),
+        ["audit", days] => json!({"command": "audit", "since": now() - days.parse::<i64>()? * 86_400}),
+        ["logs"] => json!({"command": "logs", "lines": 200}),
+        ["logs", lines] => json!({"command": "logs", "lines": lines.parse::<usize>()?}),
+        ["reset-confirmation"] => json!({"command": "reset-confirmation"}),
+        ["explain", ecosystem, package, version] => json!({"command": "explain", "ecosystem": ecosystem, "package": package, "version": version}),
+        _ => {
+            println!("{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    let answer = ask(&question)?;
+    if flags.iter().any(|f| f == "--json") {
+        println!("{answer}");
+    } else {
+        print(&question, &answer);
+    }
+    Ok(())
+}
+
+/// In UTC, as in the log.
+fn when(at: i64) -> String {
+    let (days, s) = (at.div_euclid(86_400), at.rem_euclid(86_400));
+    // Days to a date, for the calendar we use.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year}-{month:02}-{day:02} {:02}:{:02}:{:02}Z", s / 3600, s / 60 % 60, s % 60)
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Only the app may switch the network extension, and it checks that a person agrees.
+fn app(switch: &str) -> Result<(), Box<dyn Error>> {
+    if !std::path::Path::new(guardian_setup::service::APP).exists() {
+        return Err(format!("{} is not installed.", guardian_setup::service::APP).into());
+    }
+    guardian_setup::service::run_app(switch)?;
+    println!("Protection is {switch}.");
+    Ok(())
+}
+
+fn ask(question: &Value) -> Result<Value, Box<dyn Error>> {
+    let socket = std::env::var("GUARDIAN_SOCKET").unwrap_or_else(|_| format!("{}/control.sock", guardian_setup::FOLDER));
+    let mut stream = UnixStream::connect(&socket).map_err(|e| format!("Guardian Shield is not running ({e})."))?;
+    stream.write_all(format!("{question}\n").as_bytes())?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line)?;
+    let answer: Value = serde_json::from_str(&line)?;
+    if let Some(e) = answer["error"].as_str() {
+        return Err(e.into());
+    }
+    Ok(answer)
+}
+
+fn service(args: &[String]) -> Result<(), Box<dyn Error>> {
+    use guardian_setup::service;
+    let (steps, act, done): (_, fn() -> _, _) = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => {
+            println!("{}", if service::is_running() { "The background service is running." } else { "The background service is not running." });
+            return Ok(());
+        }
+        ["install"] => (service::INSTALL, || service::install(true), "Installed. Next: guardian setup"),
+        ["install", "without-trust"] => (service::INSTALL, || service::install(false), "Installed."),
+        ["remove"] => (service::REMOVE, service::remove, "Removed."),
+        _ => return Err("guardian service [install|remove]".into()),
+    };
+    if !service::is_root() {
+        println!("This will:");
+        steps.iter().for_each(|s| println!("  - {s}"));
+        println!("\nIt needs an administrator. To do it:\n  sudo '{}' service {}", std::env::current_exe()?.display(), args[0]);
+        return Ok(());
+    }
+    act()?;
+    println!("{done}");
+    Ok(())
+}
+
+fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
+    use guardian_setup::{CERTIFICATE, FOLDER, JAVA, State, apply, check, undo};
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
+    if flags.iter().any(|f| f == "--undo") {
+        for file in undo(&home)? {
+            println!("Restored {}", file.display());
+        }
+        return Ok(());
+    }
+    let folder = std::path::PathBuf::from(std::env::var_os("GUARDIAN_FOLDER").unwrap_or_else(|| FOLDER.into()));
+    // Pointing Java to a missing file would break every build.
+    if [CERTIFICATE, JAVA].iter().any(|f| !folder.join(f).exists()) {
+        return Err("The background service is not installed yet.".into());
+    }
+    let change = flags.iter().any(|f| f == "--apply");
+    for tool in check(&home, &std::env::var("SHELL").unwrap_or_default(), &folder)? {
+        match &tool.state {
+            State::Ready => println!("{}: ready", tool.name),
+            State::Conflict(why) => println!("{}: not changed. {why}\n    {}", tool.name, tool.file.display()),
+            State::Change { before, .. } => {
+                if change {
+                    apply(&tool)?;
+                }
+                println!("{}: {} {}", tool.name, if change { "changed" } else if before.is_some() { "would change" } else { "would create" }, tool.file.display());
+                tool.lines.iter().for_each(|l| println!("    + {l}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or_default()
+}
+
+fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn print(question: &Value, a: &Value) {
+    match text(question, "command") {
+        "status" => {
+            println!("{}", match text(a, "protection") {
+                "on" => "Protection is on.",
+                "off" => "PROTECTION IS OFF: downloads reach the registries unchecked. To start: guardian on",
+                _ => "Could not check whether protection is on. Is this Mac online?",
+            });
+            let wait = if a["wait_days"] == 0 { "NEW VERSIONS DO NOT WAIT.".into() } else { format!("New versions wait {} days.", a["wait_days"]) };
+            println!("{wait} {} packages used, {} downloads blocked this week.", a["packages"], a["blocked_this_week"]);
+            println!("{} known advisories, {} open alerts.", a["advisories"], a["open_alerts"]);
+        }
+        "logs" => println!("{}", text(a, "lines")),
+        "audit" => {
+            for e in list(a, "entries").iter().rev() {
+                println!("{}  {:12} {}  [{}]", when(e["at"].as_i64().unwrap_or(0)), text(e, "action"), text(e, "detail"), text(e, "actor"));
+            }
+            match a["changed_at"].as_i64() {
+                Some(id) => println!("WARNING: this history was changed from outside, first at entry {id}."),
+                None => println!("The history is intact."),
+            }
+        }
+        "reset-confirmation" => println!("The password of this Mac can confirm again."),
+        "explain" => {
+            println!("{}", text(a, "explanation"));
+            if let Some(v) = a["used_before_and_fine"].as_str() {
+                println!("Used before, without known problems: {v}");
+            }
+        }
+        "vulnerabilities" => {
+            let all = list(a, "vulnerabilities");
+            for v in all {
+                let level = if v["malware"] == true { "Malware".into() } else { v["severity"].as_str().unwrap_or("Unknown").to_owned() };
+                let fix = v["fixed_in"].as_str().map_or("no fixed version".into(), |f| format!("fixed in {f}"));
+                println!("{level:9} {} {} ({}), {fix}", text(v, "package"), text(v, "version"), text(v, "advisory"));
+                for p in list(v, "projects") {
+                    println!("          {}", p.as_str().unwrap_or_default());
+                }
+            }
+            if all.is_empty() {
+                println!("No known problems in downloaded packages.");
+            }
+        }
+        _ => {
+            for v in list(a, "not_set_up") {
+                println!("Not set up  {} hung up on the certificate for {} {}", text(v, "tool"), text(v, "host"), text(v, "project"));
+            }
+            for v in list(a, "alerts") {
+                println!("Alert    {} {} ({})", text(v, "package"), text(v, "version"), text(v, "advisory"));
+            }
+            for v in list(a, "blocked") {
+                println!("Blocked  {} {}: {} {}", text(v, "package"), text(v, "version"), text(v, "reason"), text(v, "project"));
+            }
+            println!("{} new packages, {} blocked, {} alerts.", list(a, "new_packages").len(), list(a, "blocked").len(), list(a, "alerts").len());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dates_are_right() {
+        for (at, text) in [(0, "1970-01-01 00:00:00Z"), (951_782_400, "2000-02-29 00:00:00Z"), (1_798_115_696, "2026-12-24 12:34:56Z")] {
+            assert_eq!(super::when(at), text);
+        }
+    }
+}

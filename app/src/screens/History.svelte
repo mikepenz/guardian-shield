@@ -1,0 +1,23 @@
+<script lang="ts">
+  import { ask, type History } from '../lib/api';
+  import Icon from '../lib/Icon.svelte';
+  import { app } from '../lib/state.svelte';
+  import { moment } from '../lib/text';
+  let data = $state<History | null>(null);
+  $effect(() => { void app.version; void ask<History>('history', { days: 365 }).then((a) => (data = a)).catch(() => {}); });
+  const NAMES: Record<string, string> = {
+    allow: 'Allowed', revoke: 'Approval removed', trust: 'Trusted', untrust: 'No longer trusted', resume: 'Pause ended', setting: 'Setting changed',
+    protection: 'Protection', 'confirm-with': 'Confirm with', request: 'An agent asked', start: 'Service started', stop: 'Service stopped',
+  };
+</script>
+
+<div class="head"><div><h1>History</h1><p class="lead">Every change to what is allowed, and who made it. Nothing here can be edited or deleted in the app.</p></div></div>
+{#if data}
+  {#if data.changed_at !== null}<div class="callout bad"><Icon name="stop" /><span>This history was changed from outside Guardian Shield, first at entry {data.changed_at}. Someone with admin rights did that.</span></div>{/if}
+  <div class="card">
+    {#each data.entries.slice(0, 300) as e (e.id)}
+      <div class="row"><span class="m"><b>{NAMES[e.action] ?? e.action}</b><small>{[e.detail, `By ${e.actor}`].filter(Boolean).join('. ')}</small></span><span class="tag nowrap">{moment(e.at, data.now)}</span></div>
+    {:else}<p class="empty">Nothing was changed yet.</p>{/each}
+  </div>
+  {#if data.entries.length > 300}<p class="key">Showing the last 300. All of them: guardian audit 365</p>{/if}
+{/if}

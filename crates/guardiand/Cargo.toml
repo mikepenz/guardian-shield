@@ -1,0 +1,24 @@
+[package]
+name = "guardiand"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+guardian-log.workspace = true
+bytes.workspace = true
+core-foundation.workspace = true
+guardian-core.workspace = true
+guardian-proxy.workspace = true
+guardian-registry.workspace = true
+guardian-setup.workspace = true
+libc.workspace = true
+rustls.workspace = true
+security-framework.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,134 @@
+<script lang="ts">
+  import { ask, call, type Settings } from '../lib/api';
+  import Icon from '../lib/Icon.svelte';
+  import { act, app, fail, go, inspect, isOff, refresh, toast, trust, turnOn } from '../lib/state.svelte';
+  import { ago, clock } from '../lib/text';
+
+  let s = $state<Settings | null>(null);
+  const login = $derived(app.setup?.login ?? false);
+  void inspect();
+  $effect(() => {
+    void app.version;
+    void ask<Settings>('settings').then((a) => (s = a)).catch(() => {});
+  });
+
+  const AGES = [3, 7, 14];
+  const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
+  const setAge = (n: number) => act(n ? `New versions wait ${days(n)}` : 'New versions no longer wait', 'set', { key: 'min_age', value: n * 86_400 });
+  const custom = () => (app.sheet = {
+    title: 'How long should new versions wait?', text: 'Seven days catch most malware. Fewer than three are often too short for anyone to notice it.',
+    days: s!.min_age || 7, button: 'Save', done: setAge,
+  });
+  const noWait = () => (app.sheet = {
+    title: 'Stop waiting for new versions?', bad: true, word: 'no wait', button: 'Turn off the wait',
+    text: 'Every version comes through the moment it is published. Known malware is still blocked, but new malware is unknown in its first hours or days. That is what the wait protects you from.',
+    done: () => setAge(0),
+  });
+  let look = $state('system');
+  void call<string>('theme', { name: null }).then((t) => (look = t)).catch(() => {});
+  const LOOKS = [['system', 'Like macOS'], ['light', 'Light'], ['dark', 'Dark']];
+  const setLook = (name: string) => call<string>('theme', { name }).then((t) => (look = t)).catch((e) => fail(e));
+  const EVERY: [number, string][] = [[3600, 'Hourly'], [21_600, 'Every 6 hours'], [86_400, 'Daily']];
+  // Google publishes these itself, and only its own repository serves them.
+  const GOOGLE = ['androidx.*', 'com.google.*'];
+  const google = $derived(!!s && GOOGLE.every((g) => s!.trusted.some((t) => t.ecosystem === 'maven' && t.pattern === g)));
+  async function trustGoogle() {
+    if (!google) return trust('maven', 'Google', GOOGLE);
+    for (const pattern of GOOGLE) if (!(await act('Google’s new versions wait again', 'untrust', { ecosystem: 'maven', pattern }))) return;
+  }
+  async function toggleLogin() {
+    try { await call('login', { on: !login }); } catch (e) { fail(e); }
+    await inspect();
+  }
+  async function confirmWith(fingerprint: boolean) {
+    if (fingerprint === !!s?.fingerprints) return;
+    try {
+      await call('confirm_with', { fingerprint });
+      toast(fingerprint ? 'Only your fingerprint can confirm now' : 'Your password can confirm as well');
+    } catch (e) { fail(e); }
+    await refresh();
+  }
+  const off = () => (app.sheet = {
+    title: 'Turn off all protection?', bad: true, word: 'turn off', button: 'Turn off with Touch ID',
+    text: 'Packages download unchecked in every project and container, malware included. It stays off until you turn it on again.',
+    done: () => act('Protection is off', 'protection', { on: false }),
+  });
+</script>
+
+{#snippet toggle(on: boolean, label: string, f: () => unknown)}<button class="toggle" role="switch" aria-checked={on} aria-label={label} onclick={f}></button>{/snippet}
+
+<div class="head"><div><h1>Settings</h1></div></div>
+{#if s}
+  <section class="sec">
+    <header><h3>Packages</h3></header>
+    <div class="card">
+      <div class="row">
+        <span class="m"><b>New versions wait</b><small>{s.min_age ? 'Malware is usually found within days' : 'Turned off. New malware can come through before anyone knows it.'}</small></span>
+        <div class="seg" role="group" aria-label="Minimum age">
+          {#each AGES as d}<button aria-pressed={s.min_age === d} onclick={() => setAge(d)}>{days(d)}</button>{/each}
+          <button aria-pressed={s.min_age > 0 && !AGES.includes(s.min_age)} onclick={custom}>{s.min_age && !AGES.includes(s.min_age) ? days(s.min_age) : 'Custom'}</button>
+        </div>
+      </div>
+      <div class="row"><span class="m"><b>Trust Google</b><small>androidx.* and com.google.* skip the wait</small></span>{@render toggle(google, 'Trust Google', trustGoogle)}</div>
+      <div class="row"><span class="m"><b>Block critical known problems</b><small>Off means they come through and are listed</small></span>{@render toggle(s.block_critical, 'Block critical known problems', () => act('Saved', 'set', { key: 'block_critical', value: s!.block_critical ? 0 : 1 }))}</div>
+    </div>
+  </section>
+  {#if s.trusted.length || s.approvals.length}
+    <section class="sec">
+      <header><h3>What you allowed</h3></header>
+      <div class="card">
+        {#each s.trusted as t}
+          <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, new versions never wait</small></span><button class="btn sm" onclick={() => act('New versions wait again', 'untrust', { ecosystem: t.ecosystem, pattern: t.pattern })}>Remove</button></div>
+        {/each}
+        {#each s.approvals as a (a.id)}
+          <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, a.expires ? `until ${clock(a.expires)}` : ''].filter(Boolean).join(', ')}</small></span><button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>
+        {/each}
+      </div>
+    </section>
+  {/if}
+  <section class="sec">
+    <header><h3>Your approval</h3></header>
+    <div class="card"><div class="row">
+      <span class="m"><b>Confirm with</b><small>{app.setup?.fingerprint || s.fingerprints ? 'With fingerprint only, nobody who knows your password can approve anything here. That includes agents.' : 'This Mac has no fingerprint set up, so your password confirms.'}</small></span>
+      {#if app.setup?.fingerprint || s.fingerprints}<div class="seg" role="group" aria-label="Confirm with">
+        <button aria-pressed={!s.fingerprints} onclick={() => confirmWith(false)}>Fingerprint or password</button><button aria-pressed={!!s.fingerprints} onclick={() => confirmWith(true)}>Fingerprint only</button>
+      </div>{/if}
+    </div></div>
+  </section>
+  <section class="sec">
+    <header><h3>Security data</h3></header>
+    <div class="card">
+      <div class="row">
+        <span class="m"><b>{s.advisories_checked ? `Updated ${ago(s.advisories_checked, app.data?.now ?? s.advisories_checked)}` : 'Not loaded yet'}</b><small>{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} advisories from OSV. Your package names never leave this Mac.</small></span>
+        <div class="seg" role="group" aria-label="How often">{#each EVERY as [v, name]}<button aria-pressed={s.interval === v} onclick={() => act('Saved', 'set', { key: 'advisory_interval', value: v })}>{name}</button>{/each}</div>
+      </div>
+    </div>
+  </section>
+  <section class="sec">
+    <header><h3>This app</h3><span>Version {s.version}</span></header>
+    <div class="card">
+      <div class="row"><span class="m"><b>Appearance</b></span><div class="seg" role="group" aria-label="Appearance">{#each LOOKS as [id, name]}<button aria-pressed={look === id} onclick={() => setLook(id)}>{name}</button>{/each}</div></div>
+      <div class="row"><span class="m"><b>Open at login</b><small>Protection also runs without the app. The app tells you when something waits.</small></span>{@render toggle(login, 'Open at login', toggleLogin)}</div>
+      <button class="row" onclick={() => go('history')}><span class="m"><b>History</b><small>What was allowed or changed, when and by whom</small></span><Icon name="chev" size={15} tone="dim" /></button>
+      <div class="row"><span class="m"><b>Detailed log</b><small>Writes down every download. Turn it on while you look for a problem.</small></span>{@render toggle(s.detailed_log, 'Detailed log', () => act('Saved', 'set', { key: 'detailed_log', value: s!.detailed_log ? 0 : 1 }))}</div>
+      <button class="row" onclick={() => go('setup')}><span class="m"><b>Connected tools</b><small>The certificate, the network extension and the settings of your tools</small></span><Icon name="chev" size={15} tone="dim" /></button>
+    </div>
+  </section>
+{/if}
+<section class="sec">
+  <header><h3>Danger</h3></header>
+  <div class="card danger">
+    {#if s}
+      <div class="row">
+        <Icon name="approvals" tone="bad" />
+        <span class="m"><b>{s.min_age ? 'Turn off the wait for new versions' : 'New versions don’t wait'}</b><small>{s.min_age ? 'Known malware is still blocked, but new malware is not known yet' : 'New malware can come through before anyone knows it'}</small></span>
+        {#if s.min_age}<button class="btn sm danger" onclick={noWait}>Turn off…</button>{:else}<button class="btn sm primary" onclick={() => setAge(7)}>Wait 7 days again</button>{/if}
+      </div>
+    {/if}
+    <div class="row">
+      <Icon name="shieldoff" tone="bad" />
+      <span class="m"><b>{isOff() ? 'All protection is off' : 'Turn off all protection'}</b><small>{isOff() ? 'Packages download unchecked, malware included' : 'Stops every check, malware included, until you turn it on again'}</small></span>
+      {#if isOff()}<button class="btn sm primary" onclick={turnOn}>Turn on again</button>{:else}<button class="btn sm danger" onclick={off}>Turn off…</button>{/if}
+    </div>
+  </div>
+</section>

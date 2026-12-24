@@ -1,0 +1,568 @@
+//! What the app can ask and do. Everything that loosens protection is only here, behind a check of who is asking.
+//! The app asks for Touch ID before it sends such a command.
+
+use crate::{control, health::Health};
+use guardian_core::{
+    DAY, Reason, Store,
+    advisory::{Advisory, update_to},
+    policy::Approval,
+    store::acting,
+};
+use guardian_proxy::{Error, now, sync::INTERVAL};
+use guardian_registry::{ALL, by_id};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+    sync::watch,
+};
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "command", rename_all = "kebab-case")]
+enum Command {
+    /// From now on, one line whenever something changed.
+    Watch,
+    Overview,
+    /// What to notify about since a moment.
+    Notices { since: i64 },
+    Packages { search: String, ecosystem: Option<String>, project: Option<String>, state: String },
+    /// Everything about one version, or about a package if the version is empty.
+    Details { ecosystem: String, package: String, version: String },
+    /// Searches the whole advisory database.
+    Advisories { search: String, ecosystem: Option<String> },
+    Projects,
+    Statistics { days: i64 },
+    Settings,
+    History { days: i64 },
+
+    KeepWaiting { ecosystem: String, package: String, version: String },
+    Allow { ecosystem: String, package: String, version: String },
+    AllowAll { minutes: i64 },
+    Resume,
+    Revoke { id: i64 },
+    Trust { ecosystem: String, pattern: String },
+    Untrust { ecosystem: String, pattern: String },
+    Set { key: String, value: i64 },
+    Protection { on: bool },
+    /// The fingerprints known to macOS, if only those may confirm. Without them, the password of the Mac counts as well.
+    ConfirmWith { fingerprints: Option<String> },
+}
+
+/// State: empty when the password may confirm too.
+const FINGERPRINTS: &str = "fingerprints";
+/// Setting: write every single download into the log.
+pub const DETAILED: &str = "detailed_log";
+const RESET: &str = "confirmation_reset";
+
+/// The way out when the sensor fails. The caller made sure that an administrator asks.
+pub fn reset_confirmation(store: &Store) -> Result<Value, Error> {
+    store.set_state(FINGERPRINTS, "")?;
+    store.set_state(RESET, &now().to_string())?;
+    store.audit("confirm-with", "the password again, reset by an administrator")?;
+    Ok(json!({ "ok": true }))
+}
+
+pub async fn serve(listener: UnixListener, health: Arc<Health>, changes: watch::Receiver<()>) {
+    while let Ok((stream, _)) = listener.accept().await {
+        if !crate::peer::is_app(&stream) {
+            let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| crate::process::chain(p).join(" > ")).unwrap_or_default();
+            guardian_log::warn!(who, "refused a program that pretends to be the app");
+            continue;
+        }
+        let (health, changes) = (health.clone(), changes.clone());
+        tokio::spawn(async move { talk(stream, health, changes).await });
+    }
+}
+
+async fn talk(stream: UnixStream, health: Arc<Health>, mut changes: watch::Receiver<()>) -> std::io::Result<()> {
+    let mut stream = BufReader::new(stream);
+    let mut line = String::new();
+    while (&mut stream).take(1 << 16).read_line(&mut line).await? > 0 {
+        let message: Value = serde_json::from_str(&line).unwrap_or_default();
+        // How the person agreed, for the history. Only our app gets here, so it can be believed.
+        let who = message["confirmed"].as_str().map_or("the app".to_owned(), |how| format!("a person, with {how}"));
+        let command = serde_json::from_value(message);
+        if matches!(command, Ok(Command::Watch)) {
+            changes.mark_unchanged();
+            while changes.changed().await.is_ok() {
+                stream.write_all(b"{}\n").await?;
+                // An install changes something hundreds of times per second.
+                tokio::time::sleep(Duration::from_millis(700)).await;
+            }
+            return Ok(());
+        }
+        let switched = matches!(command, Ok(Command::Protection { .. }));
+        let answer = command.map_err(Error::from).and_then(|c| tokio::task::block_in_place(|| acting(&who, || answer(&health.store, c))));
+        if switched {
+            health.check().await;
+        }
+        let answer = answer.unwrap_or_else(|e| json!({ "error": e.to_string() }));
+        stream.write_all(format!("{answer}\n").as_bytes()).await?;
+        line.clear();
+    }
+    Ok(())
+}
+
+fn answer(store: &Store, command: Command) -> Result<Value, Error> {
+    let now = now();
+    let eco = |id: &str| by_id(id).map(|e| e.id().to_owned()).ok_or("unknown ecosystem");
+    let done = Ok(json!({ "ok": true }));
+    match command {
+        Command::Watch => unreachable!("answered by the caller"),
+        Command::Overview => overview(store, now),
+        Command::Notices { since } => notices(store, since, now),
+        Command::Packages { search, ecosystem, project, state } => packages(store, &search, ecosystem.as_deref(), project.as_deref(), &state, now),
+        Command::Details { ecosystem, package, version } => details(store, &ecosystem, &package, &version),
+        Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
+        Command::Projects => projects(store),
+        Command::Statistics { days } => statistics(store, days.clamp(1, 366), now),
+        Command::Settings => settings(store, now),
+        Command::History { days } => history(store, now - days * DAY),
+
+        Command::KeepWaiting { ecosystem, package, version } => {
+            store.keep_waiting(&ecosystem, &package, &version)?;
+            done
+        }
+        Command::Allow { ecosystem, package, version } => {
+            store.approve(&Approval { eco: Some(eco(&ecosystem)?), package: Some(package), version: Some(version), expires: None })?;
+            done
+        }
+        Command::AllowAll { minutes } => {
+            store.approve(&Approval { expires: Some(now + minutes.clamp(1, 60) * 60), ..Default::default() })?;
+            done
+        }
+        Command::Resume => {
+            store.resume()?;
+            done
+        }
+        Command::Revoke { id } => {
+            store.revoke(id)?;
+            done
+        }
+        Command::Trust { ecosystem, pattern } => {
+            if pattern.trim_matches(['*', '.', '/', ':', '@']).is_empty() {
+                return Err("this would trust everyone".into());
+            }
+            store.trust(&eco(&ecosystem)?, &pattern)?;
+            done
+        }
+        Command::Untrust { ecosystem, pattern } => {
+            store.untrust(&ecosystem, &pattern)?;
+            done
+        }
+        Command::Set { key, value } => {
+            let value = match key.as_str() {
+                "min_age" if value == 0 => 0,
+                "min_age" => value.clamp(DAY, 90 * DAY),
+                "block_critical" | DETAILED => i64::from(value != 0),
+                INTERVAL => value.clamp(3600, DAY),
+                _ => return Err("unknown setting".into()),
+            };
+            store.set(&key, value)?;
+            if key == DETAILED {
+                guardian_log::detailed(value != 0);
+            }
+            done
+        }
+        Command::ConfirmWith { fingerprints } => {
+            store.audit("confirm-with", if fingerprints.is_some() { "only a fingerprint" } else { "a fingerprint or the password" })?;
+            store.set_state(FINGERPRINTS, fingerprints.as_deref().unwrap_or_default())?;
+            done
+        }
+        Command::Protection { on } => {
+            store.set("off", i64::from(!on))?;
+            done
+        }
+    }
+}
+
+fn name(id: &str) -> &str {
+    by_id(id).map_or(id, |e| e.name())
+}
+
+/// Until when nothing has to wait, if someone paused it.
+fn paused_until(store: &Store, now: i64) -> Result<Option<i64>, Error> {
+    let all = store.approvals(now)?.into_iter().filter(|(_, a)| a.eco.is_none() && a.package.is_none() && a.version.is_none());
+    Ok(all.filter_map(|(_, a)| a.expires).max())
+}
+
+fn overview(store: &Store, now: i64) -> Result<Value, Error> {
+    let waiting = store.waiting(now)?;
+    let since = now - DAY;
+    let rows = store.query(
+        "SELECT eco, (at - ?1) / 3600, result IN ('ok','warn'), result, COUNT(*), COUNT(DISTINCT project) FROM event
+         WHERE at > ?1 AND result != 'untrusted' GROUP BY 1, 2, 4",
+        [since],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?)),
+    )?;
+    let projects: HashMap<String, i64> = store
+        .query("SELECT eco, COUNT(DISTINCT project) FROM event WHERE at > ?1 AND project != '' GROUP BY 1", [since], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .into_iter()
+        .collect();
+    let lanes: Vec<Value> = ALL
+        .iter()
+        .map(|e| {
+            let (mut bars, mut marks) = ([0i64; 24], Vec::new());
+            for (_, hour, passed, result, n) in rows.iter().filter(|r| r.0 == e.id()) {
+                let hour = (*hour).clamp(0, 23);
+                if *passed {
+                    bars[hour as usize] += n;
+                } else {
+                    marks.push(json!({ "hour": hour, "bad": !matches!(result.as_str(), "too-new" | "unknown-date") }));
+                }
+            }
+            json!({ "id": e.id(), "name": e.name(), "bars": bars, "marks": marks, "projects": projects.get(e.id()).unwrap_or(&0) })
+        })
+        .collect();
+    let blocked = store.query(
+        "SELECT eco, package, version, project, tool, result, detail, MAX(at) FROM event
+         WHERE at > ?1 AND result IN ('malware','bad-signature','vulnerable') GROUP BY 1,2,3,4 ORDER BY 8 DESC LIMIT 50",
+        [now - 30 * DAY],
+        |r| {
+            let eco: String = r.get(0)?;
+            Ok(json!({ "ecosystem": eco, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "project": r.get::<_, String>(3)?,
+                "tool": r.get::<_, String>(4)?, "reason": r.get::<_, String>(5)?, "advisory": r.get::<_, String>(6)?, "at": r.get::<_, i64>(7)? }))
+        },
+    )?;
+    let findings = store.findings(None)?;
+    let mut status = control::status(store)?;
+    status["off"] = store.policy().off.into();
+    status["paused_until"] = paused_until(store, now)?.into();
+    Ok(json!({
+        "now": now, "status": status, "lanes": lanes, "waiting": waiting, "blocked": blocked, "not_set_up": control::not_set_up(store, now - 7 * DAY)?,
+        "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
+        "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
+        "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
+    }))
+}
+
+/// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
+fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
+    let waiting: Vec<_> = store.waiting(now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
+    let bad = store.query(
+        "SELECT eco, package, version, project, result, MAX(at) FROM event WHERE at > ?1 AND result IN ('malware','bad-signature') GROUP BY 1,2,3",
+        [since],
+        |r| Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "project": r.get::<_, String>(3)?, "reason": r.get::<_, String>(4)? })),
+    )?;
+    let alerts = store.query("SELECT eco, package, version, advisory, malware FROM alert WHERE at > ?1 AND done = 0", [since], |r| {
+        Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? }))
+    })?;
+    Ok(json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "protection": control::protection(store)?, "off": store.policy().off,
+        "paused_until": paused_until(store, now)?,
+        "confirmation_reset": store.state(RESET)?.and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t > since) }))
+}
+
+/// At most this many rows are shown. The search finds the rest.
+const ROWS: usize = 200;
+
+fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str>, state: &str, now: i64) -> Result<Value, Error> {
+    let fits = |id: &str, package: &str, projects: &[String]| {
+        let s = search.to_lowercase();
+        eco.is_none_or(|e| e == id) && project.is_none_or(|p| projects.iter().any(|q| q == p)) && (package.to_lowercase().contains(&s) || projects.iter().any(|p| p.to_lowercase().contains(&s)))
+    };
+    let mut rows = Vec::new();
+    if state == "all" || state == "problem" {
+        // One row per version, with its worst problem, which comes first.
+        let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
+        let findings = store.findings(None)?;
+        for f in findings.iter().filter(|f| fits(f.ecosystem, &f.package, &f.projects)) {
+            if let Some(row) = seen.get(&(f.ecosystem, f.package.as_str(), f.version.as_str())) {
+                let row: &mut Value = &mut rows[*row];
+                row["problems"] = (row["problems"].as_i64().unwrap_or(1) + 1).into();
+                continue;
+            }
+            let eco = by_id(f.ecosystem).ok_or("unknown ecosystem")?;
+            seen.insert((f.ecosystem, &f.package, &f.version), rows.len());
+            rows.push(json!({ "ecosystem": f.ecosystem, "name": eco.name(), "package": f.package, "version": f.version, "projects": f.projects, "state": "problem", "problems": 1,
+                "malware": f.malware, "severity": f.severity, "fixed_in": update_to(eco, &store.advisories(eco, &f.package)?, &f.version) }));
+        }
+    }
+    if state == "waiting" {
+        for w in store.waiting(now)?.iter().filter(|w| fits(w.ecosystem, &w.package, std::slice::from_ref(&w.project))) {
+            rows.push(json!({ "ecosystem": w.ecosystem, "name": name(w.ecosystem), "package": w.package, "version": w.version, "projects": [w.project], "state": "waiting", "allowed_at": w.allowed_at }));
+        }
+    }
+    if state == "blocked" {
+        let blocked = store.query(
+            "SELECT eco, package, version, json_group_array(DISTINCT project), result, MAX(at) FROM event WHERE result IN ('malware','bad-signature','vulnerable') GROUP BY 1,2,3 ORDER BY 6 DESC LIMIT 500",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)),
+        )?;
+        for (id, package, version, projects, reason) in blocked {
+            let projects: Vec<String> = serde_json::from_str(&projects)?;
+            if fits(&id, &package, &projects) {
+                rows.push(json!({ "ecosystem": id, "name": name(&id), "package": package, "version": version, "projects": projects, "state": "blocked", "reason": reason }));
+            }
+        }
+    }
+    let mut total = rows.len();
+    if state == "all" {
+        let known: std::collections::HashSet<String> = rows.iter().map(|r| format!("{} {} {}", r["ecosystem"], r["package"], r["version"])).collect();
+        let used = store.query(
+            "SELECT eco, package, version, json_group_array(project), MAX(last), COUNT(*) OVER () FROM used
+             WHERE (?1 IS NULL OR eco = ?1) AND (?4 IS NULL OR project = ?4) AND (package LIKE ?2 ESCAPE '\\' OR project LIKE ?2 ESCAPE '\\') GROUP BY 1,2,3 ORDER BY 5 DESC LIMIT ?3",
+            (eco, format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")), (ROWS + known.len()) as i64, project),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(5)?)),
+        )?;
+        total = used.first().map_or(0, |u| u.4 as usize).max(total);
+        for (id, package, version, projects, _) in used {
+            if !known.contains(&format!("{} {} {}", json!(id), json!(package), json!(version))) {
+                let projects: Vec<String> = serde_json::from_str(&projects)?;
+                rows.push(json!({ "ecosystem": id, "name": name(&id), "package": package, "version": version, "projects": projects, "state": "ok" }));
+            }
+        }
+    }
+    rows.truncate(ROWS);
+    let count = |sql: &str| store.query(sql, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)));
+    let used: HashMap<String, i64> = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM used) GROUP BY 1")?.into_iter().collect();
+    let projects = count("SELECT project, COUNT(*) FROM used WHERE project != '' GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 500")?;
+    Ok(json!({ "total": total, "packages": rows,
+        "ecosystems": ALL.iter().map(|e| json!({ "id": e.id(), "name": e.name(), "n": used.get(e.id()).unwrap_or(&0) })).collect::<Vec<_>>(),
+        "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n })).collect::<Vec<_>>() }))
+}
+
+fn report(a: &Advisory, fixed_in: Option<&str>) -> Value {
+    json!({ "id": a.id, "summary": a.summary, "cves": a.cves, "malware": a.malware, "severity": a.severity, "fixed_in": fixed_in, "url": format!("https://osv.dev/vulnerability/{}", a.id) })
+}
+
+fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Value, Error> {
+    let eco = by_id(eco).ok_or("unknown ecosystem")?;
+    let package = eco.normalize(package);
+    store.flush();
+    let mut all = store.advisories(eco, &package)?;
+    let update = update_to(eco, &all, version).filter(|_| !version.is_empty());
+    all.retain(|a| version.is_empty() || a.affects(eco, version));
+    all.sort_by_key(|a| std::cmp::Reverse((a.malware, a.severity)));
+    let uses = store.query(
+        "SELECT project, version, MIN(first), MAX(last) FROM used WHERE eco=?1 AND package=?2 AND (?3 = '' OR version = ?3) GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 50",
+        (eco.id(), &package, version),
+        |r| Ok(json!({ "project": r.get::<_, String>(0)?, "version": r.get::<_, String>(1)?, "first": r.get::<_, i64>(2)?, "last": r.get::<_, i64>(3)? })),
+    )?;
+    Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "page": eco.page(&package, version), "update_to": update, "uses": uses,
+        "reports": all.iter().take(50).map(|a| report(a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
+}
+
+fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, Error> {
+    // One letter fits almost everything.
+    if search.chars().count() < 2 {
+        return Ok(json!({ "found": [], "more": false }));
+    }
+    let mut found = store.search_advisories(search, eco, 101)?;
+    let more = found.len() > 100;
+    found.truncate(100);
+    let mut rows = Vec::with_capacity(found.len());
+    for (id, package, a) in found {
+        let Some(eco) = by_id(&id) else { continue };
+        let used = store.query("SELECT DISTINCT version FROM used WHERE eco=?1 AND package=?2", (&id, &package), |r| r.get::<_, String>(0))?;
+        let mut row = report(&a, None);
+        row["ecosystem"] = id.into();
+        row["name"] = eco.name().into();
+        row["package"] = package.into();
+        row["affected"] = used.iter().filter(|v| a.affects(eco, v)).cloned().collect::<Vec<_>>().into();
+        row["used"] = (!used.is_empty()).into();
+        rows.push(row);
+    }
+    Ok(json!({ "found": rows, "more": more }))
+}
+
+fn projects(store: &Store) -> Result<Value, Error> {
+    let findings = store.findings(None)?;
+    let rows = store.query("SELECT project, json_group_array(DISTINCT eco), COUNT(*), MAX(last) FROM used WHERE project != '' GROUP BY 1 ORDER BY 4 DESC LIMIT 500", [], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
+    })?;
+    let mut projects = Vec::new();
+    for (path, ecos, packages, last) in rows {
+        let ecos: Vec<String> = serde_json::from_str(&ecos)?;
+        let problems: Vec<_> = findings.iter().filter(|f| f.projects.contains(&path)).collect();
+        projects.push(json!({ "path": path, "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
+    }
+    Ok(json!({ "projects": projects }))
+}
+
+fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
+    store.flush();
+    let since = now - days * DAY;
+    // A year is shown by month.
+    let (form, step) = if days > 90 { ("%Y-%m", "month") } else { ("%Y-%m-%d", "day") };
+    let series = store.query(
+        "SELECT strftime(?2, at, 'unixepoch', 'localtime'), eco, CASE WHEN result IN ('ok','warn') THEN 'checked' WHEN result IN ('too-new','unknown-date') THEN 'waited' ELSE 'blocked' END, COUNT(*)
+         FROM event WHERE at > ?1 AND result != 'untrusted' GROUP BY 1, 2, 3 ORDER BY 1",
+        (since, form),
+        |r| Ok(json!({ "at": r.get::<_, String>(0)?, "ecosystem": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "n": r.get::<_, i64>(3)? })),
+    )?;
+    let count = |sql: &str| -> Result<HashMap<String, i64>, Error> { Ok(store.query(sql, [since], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect()) };
+    let checked = count("SELECT eco, COUNT(*) FROM event WHERE at > ?1 AND result IN ('ok','warn') GROUP BY 1")?;
+    let first = count("SELECT eco, COUNT(*) FROM (SELECT eco FROM used GROUP BY eco, package, version HAVING MIN(first) > ?1) GROUP BY 1")?;
+    let held = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM held WHERE first > ?1) GROUP BY 1")?;
+    let malware = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM event WHERE at > ?1 AND result = 'malware') GROUP BY 1")?;
+    let mut problems: HashMap<&str, std::collections::HashSet<(String, String)>> = HashMap::new();
+    for f in store.findings(None)? {
+        problems.entry(f.ecosystem).or_default().insert((f.package, f.version));
+    }
+    let of = |m: &HashMap<String, i64>, id: &str| *m.get(id).unwrap_or(&0);
+    let ecosystems: Vec<Value> = ALL
+        .iter()
+        .map(|e| {
+            let id = e.id();
+            json!({ "id": id, "name": e.name(), "checked": of(&checked, id), "first": of(&first, id), "held": of(&held, id), "malware": of(&malware, id), "problems": problems.get(id).map_or(0, |p| p.len()) })
+        })
+        .collect();
+    let busiest = store.query(
+        "SELECT project, COUNT(*) FROM event WHERE at > ?1 AND project != '' AND result IN ('ok','warn') GROUP BY 1 ORDER BY 2 DESC LIMIT 6",
+        [since],
+        |r| Ok(json!({ "project": r.get::<_, String>(0)?, "n": r.get::<_, i64>(1)? })),
+    )?;
+    Ok(json!({ "now": now, "step": step, "series": series, "ecosystems": ecosystems, "projects": busiest }))
+}
+
+pub fn history(store: &Store, since: i64) -> Result<Value, Error> {
+    let (entries, broken) = store.history(since)?;
+    Ok(json!({ "now": now(), "entries": entries, "changed_at": broken }))
+}
+
+fn settings(store: &Store, now: i64) -> Result<Value, Error> {
+    let policy = store.policy();
+    let approvals: Vec<Value> = store
+        .approvals(now)?
+        .into_iter()
+        .map(|(id, a)| json!({ "id": id, "ecosystem": a.eco, "name": a.eco.as_deref().map(name), "package": a.package, "version": a.version, "expires": a.expires }))
+        .collect();
+    Ok(json!({
+        "min_age": policy.min_age / DAY,
+        "block_critical": policy.block_critical,
+        "off": policy.off,
+        "detailed_log": store.setting(DETAILED)?.is_some_and(|v| v != 0),
+        "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
+        "interval": store.setting(INTERVAL)?.unwrap_or(3600),
+        "advisories_checked": store.state("osv_checked")?.and_then(|t| t.parse::<i64>().ok()),
+        "trusted": policy.trusted.iter().map(|t| json!({ "ecosystem": t.eco, "name": name(&t.eco), "pattern": t.pattern })).collect::<Vec<_>>(),
+        "approvals": approvals,
+        "registries": ALL.iter().flat_map(|e| e.registries().iter().map(|r| json!({ "ecosystem": e.id(), "name": r.name, "host": r.hosts[0] }))).collect::<Vec<_>>(),
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+/// Why a version was refused and what to use instead, for agents.
+pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result<Value, Error> {
+    let now = now();
+    let eco = by_id(eco).ok_or("unknown ecosystem")?;
+    let package = eco.normalize(package);
+    store.flush();
+    let last = store
+        .query("SELECT result, detail, at FROM event WHERE eco=?1 AND package=?2 AND version=?3 ORDER BY id DESC LIMIT 1", (eco.id(), &package, version), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        })?
+        .pop();
+    let waiting = store.waiting(now)?.into_iter().find(|w| w.ecosystem == eco.id() && w.package == package && w.version == version);
+    let older = store.query("SELECT version FROM used WHERE eco=?1 AND package=?2 AND version != ?3 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 20", (eco.id(), &package, version), |r| r.get::<_, String>(0))?;
+    let bad = store.advisories(eco, &package)?;
+    let safe = older.into_iter().filter(|v| !bad.iter().any(|a| a.affects(eco, v))).max_by(|a, b| eco.compare(a, b));
+    let text = match (&waiting, &last) {
+        (Some(w), _) => match w.published {
+            Some(published) => Reason::TooNew { published, allowed_at: w.allowed_at.unwrap_or(now) }.explain(eco.name(), &package, version, now),
+            None => Reason::UnknownDate.explain(eco.name(), &package, version, now),
+        },
+        (None, Some((result, detail, _))) => match result.as_str() {
+            "ok" | "warn" => "This version was downloaded. It is not blocked.".into(),
+            "malware" => Reason::Malware { advisory: detail.clone() }.explain(eco.name(), &package, version, now),
+            "vulnerable" => Reason::Vulnerable { advisory: detail.clone() }.explain(eco.name(), &package, version, now),
+            "bad-signature" => Reason::BadSignature.explain(eco.name(), &package, version, now),
+            _ => "This version waited before. It is allowed now, so run the install again.".into(),
+        },
+        (None, None) => "Nobody asked for this version yet, so there is no decision about it.".into(),
+    };
+    Ok(json!({ "explanation": text, "allowed_at": waiting.and_then(|w| w.allowed_at), "used_before_and_fine": safe }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use guardian_core::store::{Event, HELD};
+
+    fn event(package: &str, version: &str, result: &'static str, published: Option<i64>) -> Event {
+        Event { at: now() - 60, eco: "npm", package: package.into(), version: version.into(), result, project: "/p/shop".into(), tool: "npm".into(), published, ..Default::default() }
+    }
+
+    #[test]
+    fn a_person_can_follow_and_decide_everything_that_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        for e in [event("a", "1.0.0", "ok", None), event("a", "1.1.0", "too-new", Some(now() - DAY)), event("@s/b", "2.0.0", HELD, Some(now() - DAY)), event("c", "3.0.0", "malware", None)] {
+            store.record(e);
+        }
+        let o = run(json!({ "command": "overview" }));
+        let waiting = o["waiting"].as_array().unwrap();
+        assert_eq!(waiting.len(), 2);
+        assert_eq!((&waiting[0]["package"], &waiting[0]["asked"], &waiting[0]["used"]), (&json!("a"), &json!(true), &json!("1.0.0")));
+        assert_eq!((&waiting[1]["asked"], &waiting[1]["publisher"]), (&json!(false), &json!("@s/*")));
+        let npm = o["lanes"].as_array().unwrap().iter().find(|l| l["id"] == "npm").unwrap();
+        assert_eq!((&npm["bars"][23], npm["marks"].as_array().unwrap().len()), (&json!(1), 2));
+        assert_eq!(o["blocked"][0]["package"], "c");
+
+        assert_eq!(run(json!({ "command": "notices", "since": 0 }))["waiting"].as_array().unwrap().len(), 1, "only what was asked for");
+        run(json!({ "command": "keep-waiting", "ecosystem": "npm", "package": "a", "version": "1.1.0" }));
+        assert_eq!(run(json!({ "command": "notices", "since": 0 }))["waiting"], json!([]));
+
+        run(json!({ "command": "allow", "ecosystem": "npm", "package": "a", "version": "1.1.0" }));
+        run(json!({ "command": "trust", "ecosystem": "npm", "pattern": "@s/*" }));
+        assert_eq!(run(json!({ "command": "overview" }))["waiting"], json!([]));
+        let id = run(json!({ "command": "settings" }))["approvals"][0]["id"].clone();
+        run(json!({ "command": "revoke", "id": id }));
+        assert_eq!(run(json!({ "command": "overview" }))["waiting"].as_array().unwrap().len(), 1);
+
+        run(json!({ "command": "allow-all", "minutes": 15 }));
+        let status = run(json!({ "command": "overview" }));
+        assert!(status["status"]["paused_until"].as_i64().unwrap() > now() + 800 && status["waiting"] == json!([]));
+        assert_eq!(run(json!({ "command": "notices", "since": 0 }))["paused_until"], status["status"]["paused_until"]);
+        run(json!({ "command": "resume" }));
+        assert_eq!(run(json!({ "command": "notices", "since": 0 }))["paused_until"], Value::Null);
+        assert_eq!(run(json!({ "command": "overview" }))["status"]["paused_until"], Value::Null);
+
+        assert_eq!(run(json!({ "command": "packages", "search": "SHOP", "ecosystem": null, "state": "all" }))["packages"].as_array().unwrap().len(), 1);
+        assert_eq!(run(json!({ "command": "packages", "search": "", "ecosystem": "cargo", "state": "blocked" }))["packages"], json!([]));
+        assert_eq!(run(json!({ "command": "projects" }))["projects"][0]["packages"], 1);
+        let s = run(json!({ "command": "statistics", "days": 7 }));
+        assert_eq!((&s["series"][0]["n"], s["ecosystems"].as_array().unwrap().iter().map(|e| e["held"].as_i64().unwrap()).sum::<i64>()), (&json!(1), 2));
+        assert!(explain(&store, "npm", "a", "1.1.0").unwrap()["explanation"].as_str().unwrap().contains("Approve it"));
+        assert_eq!(explain(&store, "npm", "a", "1.1.0").unwrap()["used_before_and_fine"], "1.0.0");
+
+        store.update_advisories(&["GHSA-1", "GHSA-2"].map(|id| guardian_core::advisory::parse(json!({ "id": id, "summary": "Reads too much", "affected": [{ "package": { "ecosystem": "npm", "name": "a" },
+            "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": if id == "GHSA-1" { "1.0.5" } else { "1.2.0" } }] }] }] }).to_string().as_bytes()).unwrap())).unwrap();
+        let p = run(json!({ "command": "packages", "search": "", "project": "/p/shop", "state": "problem" }));
+        assert_eq!((p["packages"].as_array().unwrap().len(), &p["packages"][0]["problems"], &p["packages"][0]["fixed_in"]), (1, &json!(2), &json!("1.2.0")), "one row per version");
+        assert_eq!(p["projects"], json!([{ "path": "/p/shop", "n": 1 }]));
+        assert_eq!(run(json!({ "command": "packages", "search": "", "project": "/p", "state": "all" }))["packages"], json!([]));
+        let d = run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "1.0.0" }));
+        assert_eq!((&d["update_to"], &d["reports"][0]["summary"], &d["uses"][0]["project"]), (&json!("1.2.0"), &json!("Reads too much"), &json!("/p/shop")));
+        let found = run(json!({ "command": "advisories", "search": "reads" }));
+        assert_eq!((&found["found"][0]["affected"], &found["more"]), (&json!(["1.0.0"]), &json!(false)));
+    }
+
+    #[test]
+    fn nobody_can_be_trusted_by_a_pattern_for_everyone_and_settings_stay_in_range() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap());
+        for pattern in ["*", "@/*", ".*", ""] {
+            assert!(run(json!({ "command": "trust", "ecosystem": "npm", "pattern": pattern })).is_err());
+        }
+        run(json!({ "command": "set", "key": "min_age", "value": 60 })).unwrap();
+        assert_eq!(store.policy().min_age, DAY);
+        run(json!({ "command": "set", "key": "min_age", "value": 0 })).unwrap();
+        assert_eq!(store.policy().min_age, 0);
+        assert!(run(json!({ "command": "set", "key": "off", "value": 1 })).is_err());
+        run(json!({ "command": "protection", "on": false })).unwrap();
+        assert!(store.policy().off);
+
+        let fingerprints = || run(json!({ "command": "settings" })).unwrap()["fingerprints"].clone();
+        assert_eq!(fingerprints(), Value::Null);
+        run(json!({ "command": "confirm-with", "fingerprints": "abc" })).unwrap();
+        assert_eq!(fingerprints(), "abc");
+        reset_confirmation(&store).unwrap();
+        assert_eq!(fingerprints(), Value::Null);
+        assert_eq!(run(json!({ "command": "notices", "since": 1 })).unwrap()["confirmation_reset"], true, "the person hears about it");
+    }
+}

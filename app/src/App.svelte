@@ -1,0 +1,58 @@
+<script lang="ts">
+  import { on } from './lib/api';
+  import Details from './lib/Details.svelte';
+  import Icon from './lib/Icon.svelte';
+  import type { ICONS } from './lib/icons';
+  import Sheet from './lib/Sheet.svelte';
+  import { app, asking, go, isOff, pause, start, turnOn, type Screen } from './lib/state.svelte';
+  import { clock } from './lib/text';
+  import Agents from './screens/Agents.svelte';
+  import Advisories from './screens/Advisories.svelte';
+  import Approvals from './screens/Approvals.svelte';
+  import History from './screens/History.svelte';
+  import Overview from './screens/Overview.svelte';
+  import Packages from './screens/Packages.svelte';
+  import Projects from './screens/Projects.svelte';
+  import Settings from './screens/Settings.svelte';
+  import Setup from './screens/Setup.svelte';
+  import Statistics from './screens/Statistics.svelte';
+
+  const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['statistics', 'Statistics'], ['agents', 'Agents']];
+  const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, agents: Agents, settings: Settings, setup: Setup, history: History };
+  const open = (hash: string) => { const [screen, chosen] = hash.split(':'); if (screen in SCREENS) go(screen as Screen, chosen && decodeURIComponent(chosen)); };
+  open(location.hash.slice(1));
+  on('go', (screen) => open(String(screen)));
+  start();
+  // Without the service there is nothing else to show.
+  const screen = $derived(app.running || app.screen === 'agents' ? app.screen : 'setup');
+  const Current = $derived(SCREENS[screen]);
+  const paused = $derived(app.data?.status.paused_until);
+</script>
+
+{#snippet item(id: Screen & keyof typeof ICONS, name: string, n = 0)}
+  <button class="nav" title={name} aria-current={screen === id ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}<i class="badge">{n}</i>{/if}</button>
+{/snippet}
+
+<div class="drag" data-tauri-drag-region></div>
+<div class="win">
+  <nav class="side" aria-label="Main">
+    {#each NAV as [id, name]}{@render item(id, name, id === 'approvals' ? asking().length : 0)}{/each}
+    <span class="sp"></span>
+    {@render item('settings', 'Settings')}
+    {#if !app.running}
+      <div class="guard" data-off="bad"><Icon name="shieldoff" size={20} /><div style="flex:1"><b>Not running</b></div></div>
+    {:else if isOff()}
+      <div class="guard" data-off="bad"><Icon name="shieldoff" size={20} /><div style="flex:1"><b>Off</b></div><button class="btn sm ghost" onclick={turnOn}>Turn on</button></div>
+    {:else if app.data}
+      <div class="guard" class:paused data-off={paused || app.data.status.protection !== 'on' ? '' : undefined}>
+        <Icon name={paused ? 'pause' : app.data.status.protection === 'on' ? 'shieldok' : 'shield'} size={20} />
+        <div style="flex:1"><b>{paused ? 'Wait paused' : app.data.status.protection !== 'on' ? 'Offline' : app.data.status.wait_days ? 'Protected' : 'No wait'}</b>{#if paused}<small>Until {clock(paused)}</small>{/if}</div>
+        {#if app.data.status.wait_days}<button class="btn sm ghost" onclick={pause}>{paused ? 'Resume' : 'Pause'}</button>{/if}
+      </div>
+    {/if}
+  </nav>
+  <main class="main">{#key screen}<div class="page">{#if app.data || ['setup', 'agents'].includes(screen)}<Current />{/if}</div>{/key}</main>
+</div>
+{#if app.details}{#key app.details}<Details />{/key}{/if}
+{#if app.sheet}<Sheet />{/if}
+<div class="toast" class:on={app.toast} role="status" aria-live="polite">{app.toast}</div>

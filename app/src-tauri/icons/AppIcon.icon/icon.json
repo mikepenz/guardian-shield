@@ -1,0 +1,221 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "srgb:0.98431,0.98431,0.98824,1.00000",
+          "srgb:0.85098,0.85882,0.87843,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 1
+          }
+        }
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "linear-gradient": [
+          "srgb:0.25490,0.26667,0.29804,1.00000",
+          "srgb:0.09020,0.09412,0.10588,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.5,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.5,
+            "y": 1
+          }
+        }
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "name": "3-shade",
+          "image-name": "3-shade.svg",
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 0.16
+            },
+            {
+              "appearance": "dark",
+              "value": 0.1
+            },
+            {
+              "appearance": "tinted",
+              "value": 0.1
+            }
+          ],
+          "fill": {
+            "linear-gradient": [
+              "srgb:0.00000,0.00000,0.00000,1.00000",
+              "srgb:0.00000,0.00000,0.00000,0.00000"
+            ],
+            "orientation": {
+              "start": {
+                "x": 0.5,
+                "y": 0.1443
+              },
+              "stop": {
+                "x": 0.5,
+                "y": 0.634
+              }
+            }
+          }
+        },
+        {
+          "name": "2-battlements",
+          "image-name": "2-battlements.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.34017,0.36054,0.40600,1.00000",
+                  "srgb:0.28659,0.30314,0.34191,1.00000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.88591,0.89377,0.91342,1.00000",
+                  "srgb:0.79981,0.81246,0.84167,1.00000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.88591,0.89377,0.91342,1.00000",
+                  "srgb:0.79981,0.81246,0.84167,1.00000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "1-shield-tower",
+          "image-name": "1-shield-tower.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.38431,0.40784,0.45882,1.00000",
+                  "srgb:0.16471,0.17255,0.19608,1.00000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.95686,0.96078,0.97255,1.00000",
+                  "srgb:0.60392,0.62745,0.67843,1.00000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.95686,0.96078,0.97255,1.00000",
+                  "srgb:0.60392,0.62745,0.67843,1.00000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      },
+      "name": "Guardian",
+      "lighting": "combined"
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

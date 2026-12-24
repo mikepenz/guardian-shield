@@ -1,0 +1,40 @@
+<script lang="ts">
+  import { ask, type Found } from '../lib/api';
+  import Icon from '../lib/Icon.svelte';
+  import Pick from '../lib/Pick.svelte';
+  import { app } from '../lib/state.svelte';
+  import { tone } from '../lib/text';
+
+  let search = $state('');
+  let data = $state<{ found: Found[]; more: boolean } | null>(null);
+  $effect(() => {
+    const question = { search, ecosystem: app.ecosystem === 'all' ? null : app.ecosystem };
+    if (search.trim().length < 2) { data = null; return; }
+    let current = true;
+    const timer = setTimeout(async () => {
+      const answer = await ask<{ found: Found[]; more: boolean }>('advisories', question).catch(() => null);
+      if (current && answer) data = answer;
+    }, 200);
+    return () => { current = false; clearTimeout(timer); };
+  });
+  const focus = (e: HTMLInputElement) => e.focus();
+</script>
+
+<div class="head"><div><h1>Advisories</h1><p class="lead">Look up a package before you use it. The search runs on this Mac, so nobody learns what you look for.</p></div></div>
+<div class="bar">
+  <label class="search wide"><Icon name="search" size={15} /><input type="search" placeholder="Package, CVE number or words" aria-label="Search advisories" bind:value={search} use:focus /></label>
+  <Pick label="Ecosystem" all="All ecosystems" value={app.ecosystem} options={(app.data?.lanes ?? []).map((l) => ({ id: l.id, name: l.name }))} pick={(id) => (app.ecosystem = id)} />
+</div>
+{#if data}
+  <div class="card">
+    {#each data.found as a (`${a.ecosystem} ${a.package} ${a.id}`)}
+      <button class="row" onclick={() => (app.details = { ecosystem: a.ecosystem, package: a.package, version: a.affected[0] ?? '' })}>
+        <span class="eco">{a.name}</span>
+        <span class="m"><b>{a.package}</b><small>{a.malware ? 'Malicious package' : a.summary || 'No short description'}</small><small>{[a.id, ...a.cves].join(', ')}</small></span>
+        {#if a.affected.length}<span class="st bad">You use {a.affected[0]}</span>{:else if a.used}<span class="st ok">Your version is fine</span>{/if}
+        <span class="st {tone(a)}">{a.malware ? 'Malware' : a.severity === 'Unknown' ? 'Not rated' : a.severity}</span>
+      </button>
+    {:else}<p class="empty">No report matches. That means nothing is known, not that a package is safe.</p>{/each}
+  </div>
+  {#if data.more}<p class="key">Showing the 100 closest. Type more to narrow it down.</p>{/if}
+{:else}<div class="card"><p class="empty">{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} reports from OSV are stored on this Mac.</p></div>{/if}

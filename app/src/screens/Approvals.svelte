@@ -1,0 +1,96 @@
+<script lang="ts">
+  import { ask, type Blocked, type Details } from '../lib/api';
+  import Age from '../lib/Age.svelte';
+  import Icon from '../lib/Icon.svelte';
+  import Project from '../lib/Project.svelte';
+  import { allow, allowAll, app, copy, fail, held, link, pause, trust, wait, type Held } from '../lib/state.svelte';
+  import { ago, chain, folder, moment, names, span } from '../lib/text';
+
+  const d = $derived(app.data!);
+  const all = $derived(held(d.waiting));
+  const asked = $derived(all.filter((w) => w.asked));
+  const newer = $derived(all.filter((w) => !w.asked));
+  const key = (b: Blocked) => `${b.ecosystem} ${b.package} ${b.version} ${b.project}`;
+  const current = $derived(all.find((w) => w.id === app.chosen) ?? d.blocked.find((b) => key(b) === app.chosen) ?? asked[0] ?? d.blocked[0] ?? newer[0]);
+  const lane = (id: string) => d.lanes.find((l) => l.id === id)?.name ?? id;
+  const page = (ecosystem: string, name: string, version: string) => ask<Details>('details', { ecosystem, package: name, version }).then((a) => link(a.page)).catch((e) => fail(e));
+  const WHY: Record<string, string> = {
+    malware: 'This is known malware. It was stopped before it reached your Mac, and it can’t be approved.',
+    'bad-signature': 'This file does not match what its registry signed or listed. It was stopped, and it can’t be approved.',
+    vulnerable: 'This version has a critical known problem, and your settings block those.',
+  };
+  const prompt = (b: Blocked) => `Guardian Shield blocked ${b.package} ${b.version} (${b.ecosystem}), reason: ${b.reason}${b.advisory ? ` (${b.advisory})` : ''}. ${b.project ? `The project is ${b.project}. ` : ''}Find out what requires it, remove or replace it, and update the lockfile. Do not try to get around the block.`;
+</script>
+
+{#snippet row(w: Held)}
+  <button class="row" role="option" aria-selected={w === current} onclick={() => (app.chosen = w.id)}>
+    <span class="m"><b>{w.package} <span class="tag">{w.version}</span></b><small>{names(w.projects)}</small></span>
+    <span class="st held">{w.allowed_at ? span(w.allowed_at - d.now) : 'No date'}</span>
+  </button>
+{/snippet}
+{#snippet title(ecosystem: string, name: string, version: string)}
+  <div class="title"><div><p class="tag">{lane(ecosystem)}</p><h2>{name} <span class="tag">{version}</span></h2></div><button class="icon" title="Package page" aria-label="Open the package page" onclick={() => page(ecosystem, name, version)}><Icon name="open" size={16} /></button></div>
+{/snippet}
+{#snippet origin(tool: string, at: number)}
+  {#if chain(tool).length}<dt>Started by</dt><dd><span class="chain" title={tool}>{#each chain(tool) as c, i}{#if i}<Icon name="chev" size={12} />{/if}<span>{c}</span>{/each}</span></dd>{/if}
+  <dt>When</dt><dd>{moment(at, d.now)}</dd>
+{/snippet}
+
+<div class="head"><div><h1>Approvals</h1><p class="lead">{d.status.wait_days ? `New versions wait ${d.status.wait_days === 1 ? '1 day' : `${d.status.wait_days} days`}. You decide what can’t.` : 'New versions don’t wait, because you turned that off. Malware is still blocked.'}</p></div>
+  {#if d.status.wait_days}<span class="sp"></span>{#if d.status.paused_until}<button class="btn sm" onclick={pause}>Wait again</button>{:else}<button class="btn sm danger" onclick={allowAll}><Icon name="bolt" size={14} />Allow everything…</button>{/if}{/if}
+</div>
+{#if !current}
+  <div class="card"><p class="empty">Nothing waits, and nothing was blocked in the last 30 days.</p></div>
+{:else}
+  <div class="split">
+    <div class="card" role="listbox" aria-label="Held packages">
+      {#each asked as w (w.id)}{@render row(w)}{/each}
+      {#each d.blocked as b (key(b))}
+        <button class="row" role="option" aria-selected={b === current} onclick={() => (app.chosen = key(b))}>
+          <span class="m"><b>{b.package} <span class="tag">{b.version}</span></b><small>{folder(b.project) || 'No project known'}</small></span>
+          <span class="st bad">{b.reason === 'malware' ? 'Malware' : 'Blocked'}</span>
+        </button>
+      {/each}
+      {#if newer.length}
+        <p class="group">Newer versions, not asked for. Your tools use an older one until then.</p>
+        {#each newer as w (w.id)}{@render row(w)}{/each}
+      {/if}
+    </div>
+    <div class="card pad case">
+      {#if 'reason' in current}
+        {@const b = current as Blocked}
+        {@render title(b.ecosystem, b.package, b.version)}
+        <div class="callout bad"><Icon name="stop" /><span>{WHY[b.reason]}</span></div>
+        <dl class="facts">
+          {#if b.project}<dt>Asked for by</dt><dd><Project path={b.project} /></dd>{/if}
+          {@render origin(b.tool, b.at)}
+          {#if b.advisory && b.advisory !== 'checksum'}<dt>Reported in</dt><dd><button class="link" onclick={() => link(`https://osv.dev/vulnerability/${encodeURIComponent(b.advisory)}`)}>{b.advisory}<Icon name="open" size={13} /></button></dd>{/if}
+        </dl>
+        <h3 style="margin-bottom:6px">What to do</h3>
+        <p style="color:var(--text-2);max-width:60ch">Find out which of your dependencies asks for it, remove that, then run the install again.</p>
+        <div class="acts" style="margin-top:16px"><button class="btn primary" onclick={() => copy(prompt(b), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button></div>
+      {:else}
+        {@const w = current as Held}
+        {@render title(w.ecosystem, w.package, w.version)}
+        <p class="lead">
+          {#if w.published && w.allowed_at}Came out {ago(w.published, d.now)}. It’s allowed in {span(w.allowed_at - d.now)}.
+          {:else}It has no known publish date, so it waits until you decide.{/if}
+        </p>
+        {#if w.published}<div style="margin-top:14px"><Age published={w.published} /></div>{/if}
+        {#if w.fixes.length}<div class="callout ok"><Icon name="shieldok" /><span>It fixes a known problem in {w.used}, which you use now ({w.fixes.join(', ')}).</span></div>{/if}
+        {#if w.note}<div class="callout"><Icon name="agents" /><span>An agent wrote: “{w.note}”</span></div>{/if}
+        <dl class="facts">
+          <dt>{w.asked ? 'Asked for by' : 'Could be used by'}</dt><dd>{#each w.projects as p}<Project path={p} />{:else}No project known{/each}</dd>
+          {@render origin(w.tool, w.at)}
+          {#if w.used}<dt>Used until now</dt><dd>{w.used}</dd>{/if}
+        </dl>
+        <div class="acts">
+          <button class="btn primary" onclick={() => allow(w)}>Allow this version</button>
+          {#if w.asked && !w.quiet}<button class="btn" onclick={() => wait(w)}>Keep waiting</button>{/if}
+        </div>
+        <p class="key">Asks for Touch ID. Known malware stays blocked in every case.</p>
+        <div class="more"><span class="m"><b>Always trust {w.publisher}</b><small>Its new versions never wait again</small></span><button class="btn sm danger" onclick={() => trust(w.ecosystem, w.publisher, [w.publisher])}>Trust…</button></div>
+      {/if}
+    </div>
+  </div>
+{/if}

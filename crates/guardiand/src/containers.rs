@@ -1,0 +1,281 @@
+//! Containers have a network of their own that the extension never sees. The packet filter of macOS sends their HTTPS
+//! connections here, without any setting inside the container.
+//!
+//! Rules live in one named set in memory, never in a file of the system. They exist only while a container network does.
+
+use guardian_proxy::{Error, Origin};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fs,
+    io::Write,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{net::TcpListener, sync::Notify, task::JoinSet};
+
+/// The rule set of macOS itself includes everything below this name.
+const RULES: &str = "com.apple/guardian-shield";
+const PORT: u16 = 18443;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Network {
+    gateway: Ipv4Addr,
+    bits: u32,
+}
+
+impl Network {
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        let part = |ip: Ipv4Addr| ip.to_bits() >> (32 - self.bits.clamp(1, 32));
+        matches!(ip, IpAddr::V4(ip) if part(ip) == part(self.gateway))
+    }
+    fn rule(&self) -> String {
+        let (g, net) = (self.gateway, format!("{}/{}", Ipv4Addr::from_bits(self.gateway.to_bits() & (u32::MAX << (32 - self.bits.clamp(1, 32)))), self.bits));
+        format!("rdr pass inet proto tcp from {net} to ! {net} port 443 -> {g} port {PORT}\n")
+    }
+}
+
+/// Bridges whose members are all virtual machines. Internet sharing uses a bridge as well, but with real devices.
+fn networks(ifconfig: &str) -> Vec<Network> {
+    let mut found = Vec::new();
+    let mut blocks: Vec<Vec<&str>> = Vec::new();
+    for line in ifconfig.lines() {
+        match blocks.last_mut() {
+            Some(b) if line.starts_with([' ', '\t']) => b.push(line.trim()),
+            _ => blocks.push(vec![line]),
+        }
+    }
+    for b in blocks.iter().filter(|b| b[0].starts_with("bridge")) {
+        let mut members = b.iter().filter_map(|l| l.strip_prefix("member: ")).peekable();
+        if members.peek().is_none() || !members.all(|m| m.starts_with("vmenet")) {
+            continue;
+        }
+        for l in b.iter().filter_map(|l| l.strip_prefix("inet ")) {
+            let w: Vec<&str> = l.split(' ').collect();
+            if let [address, "netmask", mask, ..] = w[..]
+                && let (Ok(gateway), Ok(mask)) = (address.parse(), u32::from_str_radix(mask.trim_start_matches("0x"), 16))
+                && mask.leading_ones() + mask.trailing_zeros() == 32
+                && mask != 0
+            {
+                found.push(Network { gateway, bits: mask.leading_ones() });
+            }
+        }
+    }
+    found
+}
+
+fn current() -> Vec<Network> {
+    Command::new("/sbin/ifconfig").arg("-a").output().map(|o| networks(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+}
+
+fn pfctl(args: &[&str], input: &str) -> Result<String, Error> {
+    let mut child = Command::new("/sbin/pfctl").args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    child.stdin.take().ok_or("no input")?.write_all(input.as_bytes())?;
+    let out = child.wait_with_output()?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if out.status.success() { Ok(text) } else { Err(format!("pfctl: {}", text.trim()).into()) }
+}
+
+fn load(networks: &[Network]) -> Result<(), Error> {
+    pfctl(&["-q", "-a", RULES, "-f", "-"], &networks.iter().map(Network::rule).collect::<String>()).map(drop)
+}
+
+/// Where a redirected connection was meant to go. Slow, so only for the few that do not name their server.
+pub fn destination(peer: SocketAddr) -> Option<SocketAddr> {
+    find_destination(&pfctl(&["-s", "state"], "").ok()?, peer)
+}
+
+/// A line looks like `ALL tcp 192.168.64.1:18443 <- 1.1.1.1:443 <- 192.168.64.5:53422  ESTABLISHED:ESTABLISHED`.
+fn find_destination(states: &str, peer: SocketAddr) -> Option<SocketAddr> {
+    let peer = peer.to_string();
+    states.lines().filter(|l| l.split_whitespace().any(|w| w == peer)).find_map(|l| {
+        l.split_whitespace().filter(|w| *w != peer).filter_map(|w| w.trim_matches(['(', ')']).parse::<SocketAddr>().ok()).find(|a| a.port() == 443)
+    })
+}
+
+/// Holds the packet filter on while it is needed. macOS counts who needs it.
+pub struct Filter {
+    token: PathBuf,
+}
+
+impl Filter {
+    pub fn new(dir: &Path) -> Self {
+        let filter = Self { token: dir.join("pf-token") };
+        // Left behind by a crash.
+        filter.off();
+        filter
+    }
+    fn on(&self) -> Result<(), Error> {
+        if self.token.exists() {
+            return Ok(());
+        }
+        let answer = pfctl(&["-E"], "")?;
+        let token = answer.lines().find_map(|l| l.split_once("Token :")).ok_or("the packet filter gave no token")?.1.trim();
+        Ok(fs::write(&self.token, token)?)
+    }
+    pub fn off(&self) {
+        let _ = pfctl(&["-q", "-a", RULES, "-F", "all"], "");
+        if let Ok(token) = fs::read_to_string(&self.token) {
+            let _ = pfctl(&["-X", token.trim()], "");
+            let _ = fs::remove_file(&self.token);
+        }
+    }
+}
+
+/// Follows the container networks as they come and go. `serve` takes connections until its task is stopped.
+pub async fn run<F>(filter: Arc<Filter>, serve: impl Fn(TcpListener, Network) -> F)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let changed = Arc::new(Notify::new());
+    if let Err(e) = watch(changed.clone()) {
+        guardian_log::error!("the container redirect does not work: {e}");
+        return;
+    }
+    let (mut active, mut tasks) = (Vec::new(), JoinSet::new());
+    loop {
+        let now = tokio::task::block_in_place(current);
+        if now != active {
+            match apply(&filter, &now, &serve, &mut tasks).await {
+                Ok(()) => active = now,
+                Err(e) => {
+                    guardian_log::error!("the container redirect does not work: {e}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            }
+        }
+        changed.notified().await;
+        // One new network causes several messages.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn apply<F>(filter: &Filter, networks: &[Network], serve: &impl Fn(TcpListener, Network) -> F, tasks: &mut JoinSet<()>) -> Result<(), Error>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    tasks.shutdown().await;
+    if networks.is_empty() {
+        tokio::task::block_in_place(|| filter.off());
+        return Ok(());
+    }
+    // Someone has to listen before connections are sent here.
+    for n in networks {
+        tasks.spawn(serve(TcpListener::bind((n.gateway, PORT)).await?, n.clone()));
+    }
+    tokio::task::block_in_place(|| filter.on().and_then(|()| load(networks)))
+}
+
+/// macOS tells about every change of a network address, so nothing has to be polled.
+fn watch(changed: Arc<Notify>) -> std::io::Result<()> {
+    // SAFETY: opens a socket and checks the result.
+    let socket = unsafe { libc::socket(libc::PF_ROUTE, libc::SOCK_RAW, 0) };
+    if socket < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    std::thread::Builder::new().name("networks".into()).stack_size(128 << 10).spawn(move || {
+        let mut b = [0u8; 2048];
+        loop {
+            // SAFETY: the buffer is as long as stated.
+            let n = unsafe { libc::read(socket, b.as_mut_ptr().cast(), b.len()) };
+            if n <= 0 {
+                std::thread::sleep(Duration::from_secs(1));
+            } else if n > 3 && matches!(i32::from(b[3]), libc::RTM_NEWADDR | libc::RTM_DELADDR | libc::RTM_IFINFO) {
+                changed.notify_one();
+            }
+        }
+    })?;
+    Ok(())
+}
+
+/// Which project a container works for: the folder of the Mac that is mounted into it.
+#[derive(Default)]
+pub struct Projects(tokio::sync::Mutex<Option<(Instant, HashMap<IpAddr, String>)>>);
+
+impl Projects {
+    pub async fn of(&self, ip: IpAddr) -> String {
+        let mut known = self.0.lock().await;
+        // Addresses are given to new containers later.
+        let fresh = known.as_ref().is_some_and(|(at, map)| at.elapsed() < Duration::from_secs(if map.contains_key(&ip) { 20 } else { 2 }));
+        if !fresh {
+            *known = Some((Instant::now(), tokio::task::spawn_blocking(ask).await.ok().flatten().unwrap_or_default()));
+        }
+        known.as_ref().and_then(|(_, map)| map.get(&ip).cloned()).unwrap_or_default()
+    }
+}
+
+/// Asks the container service, which belongs to the person at the Mac. So that person asks, never root.
+fn ask() -> Option<HashMap<IpAddr, String>> {
+    let program = ["/opt/homebrew/bin/container", "/usr/local/bin/container"].into_iter().find(|p| Path::new(p).exists())?;
+    let uid = std::os::unix::fs::MetadataExt::uid(&fs::metadata("/dev/console").ok()?);
+    // SAFETY: this call has no conditions.
+    let mut command = if unsafe { libc::geteuid() } == 0 {
+        if uid == 0 {
+            return None;
+        }
+        let mut c = Command::new("/bin/launchctl");
+        c.args(["asuser", &uid.to_string(), "/usr/bin/sudo", "-n", "-H", "-u", &format!("#{uid}"), program]);
+        c
+    } else {
+        Command::new(program)
+    };
+    let out = command.args(["ls", "--format", "json"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    Some(mounts(&serde_json::from_slice(&out.stdout).ok()?))
+}
+
+fn mounts(list: &Value) -> HashMap<IpAddr, String> {
+    let mut found = HashMap::new();
+    for c in list.as_array().into_iter().flatten() {
+        let mounts = c["configuration"]["mounts"].as_array().into_iter().flatten();
+        let folders: Vec<&Path> = mounts.filter(|m| m["type"].get("virtiofs").is_some()).filter_map(|m| m["source"].as_str().map(Path::new)).filter(|p| !p.starts_with("/Library")).collect();
+        let project = folders.iter().find_map(|p| crate::process::project(p)).or_else(|| folders.first().map(|p| p.to_path_buf()));
+        let networks = [&c["networks"], &c["status"]["networks"]].into_iter().filter_map(Value::as_array).flatten();
+        for address in networks.filter_map(|n| n["ipv4Address"].as_str().or_else(|| n["address"].as_str())) {
+            if let (Some(ip), Some(p)) = (address.split('/').next().and_then(|a| a.parse().ok()), &project) {
+                found.insert(ip, p.display().to_string());
+            }
+        }
+    }
+    found
+}
+
+pub struct Container(pub String);
+impl Origin for Container {
+    fn resolve(&self) -> (String, String) {
+        (self.0.clone(), "container".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const IFCONFIG: &str = "en0: flags=8863<UP> mtu 1500\n\tinet 192.168.1.4 netmask 0xffffff00 broadcast 192.168.1.255\nbridge0: flags=8863<UP> mtu 1500\n\tmember: en1 flags=3<LEARNING>\nbridge100: flags=8a63<UP> mtu 1500\n\tinet 192.168.64.1 netmask 0xffffff00 broadcast 192.168.64.255\n\tinet6 fe80::1%bridge100 prefixlen 64\n\tmember: vmenet0 flags=20003<LEARNING>\n\t        ifmaxaddr 0 port 23\nbridge101: flags=8a63<UP> mtu 1500\n\tinet 192.168.2.1 netmask 0xffffff00\n\tmember: ap1 flags=3<LEARNING>\n";
+
+    #[test]
+    fn finds_container_networks_and_leaves_internet_sharing_alone() {
+        let n = networks(IFCONFIG);
+        assert_eq!(n, [Network { gateway: Ipv4Addr::new(192, 168, 64, 1), bits: 24 }]);
+        assert_eq!(n[0].rule(), "rdr pass inet proto tcp from 192.168.64.0/24 to ! 192.168.64.0/24 port 443 -> 192.168.64.1 port 18443\n");
+        assert!(n[0].contains("192.168.64.77".parse().unwrap()) && !n[0].contains("192.168.65.77".parse().unwrap()));
+    }
+
+    #[test]
+    fn finds_where_a_connection_was_going() {
+        let states = "ALL tcp 192.168.64.1:18443 <- 1.1.1.1:443 <- 192.168.64.5:53422       ESTABLISHED:ESTABLISHED\nALL tcp 192.168.64.1:18443 <- 9.9.9.9:443 <- 192.168.64.5:5342       ESTABLISHED:ESTABLISHED\n";
+        assert_eq!(find_destination(states, "192.168.64.5:5342".parse().unwrap()), Some("9.9.9.9:443".parse().unwrap()));
+        assert_eq!(find_destination(states, "192.168.64.6:5342".parse().unwrap()), None);
+    }
+
+    #[test]
+    fn a_container_belongs_to_the_folder_mounted_into_it() {
+        let list = serde_json::json!([{"configuration": {"mounts": [
+            {"source": "/Library/GuardianShield/trust", "type": {"virtiofs": {}}}, {"source": "/nowhere/app", "type": {"virtiofs": {}}}
+        ]}, "status": {"networks": [{"ipv4Address": "192.168.64.5/24"}]}}]);
+        assert_eq!(mounts(&list).get(&"192.168.64.5".parse().unwrap()).map(String::as_str), Some("/nowhere/app"));
+    }
+}

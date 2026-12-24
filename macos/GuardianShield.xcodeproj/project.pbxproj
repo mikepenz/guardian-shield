@@ -1,0 +1,31 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A00000000000000000000001 = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; TargetAttributes = {A00000000000000000000010 = {ProvisioningStyle = Automatic;}; A00000000000000000000020 = {ProvisioningStyle = Automatic;};};}; buildConfigurationList = A00000000000000000000002; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A00000000000000000000003; preferredProjectObjectVersion = 77; productRefGroup = A00000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000010, A00000000000000000000020);};
+		A00000000000000000000003 = {isa = PBXGroup; children = (A00000000000000000000005, A00000000000000000000006, A00000000000000000000007, A00000000000000000000004); sourceTree = "<group>";};
+		A00000000000000000000004 = {isa = PBXGroup; children = (A00000000000000000000011, A00000000000000000000021); name = Products; sourceTree = "<group>";};
+		A00000000000000000000005 = {isa = PBXFileSystemSynchronizedRootGroup; path = Host; sourceTree = "<group>";};
+		A00000000000000000000006 = {isa = PBXFileSystemSynchronizedRootGroup; path = Extension; sourceTree = "<group>";};
+		A00000000000000000000007 = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>";};
+		A00000000000000000000011 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Guardian Shield.app"; sourceTree = BUILT_PRODUCTS_DIR;};
+		A00000000000000000000021 = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = com.mikepenz.guardianshield.network.systemextension; sourceTree = BUILT_PRODUCTS_DIR;};
+		A00000000000000000000012 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A00000000000000000000022 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+		A00000000000000000000013 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = "$(SYSTEM_EXTENSIONS_FOLDER_PATH)"; dstSubfolderSpec = 16; files = (A00000000000000000000014); name = "Embed System Extensions"; runOnlyForDeploymentPostprocessing = 0;};
+		A00000000000000000000014 = {isa = PBXBuildFile; fileRef = A00000000000000000000021; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, );};};
+		A00000000000000000000015 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000020; remoteInfo = Network;};
+		A00000000000000000000016 = {isa = PBXTargetDependency; target = A00000000000000000000020; targetProxy = A00000000000000000000015;};
+		A00000000000000000000010 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000017; buildPhases = (A00000000000000000000012, A00000000000000000000013); buildRules = (); dependencies = (A00000000000000000000016); fileSystemSynchronizedGroups = (A00000000000000000000005); name = "Guardian Shield"; productName = "Guardian Shield"; productReference = A00000000000000000000011; productType = "com.apple.product-type.application";};
+		A00000000000000000000020 = {isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000027; buildPhases = (A00000000000000000000022); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (A00000000000000000000006, A00000000000000000000007); name = Network; productName = Network; productReference = A00000000000000000000021; productType = "com.apple.product-type.system-extension";};
+		A00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000030); defaultConfigurationName = Debug;};
+		A00000000000000000000017 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000031); defaultConfigurationName = Debug;};
+		A00000000000000000000027 = {isa = XCConfigurationList; buildConfigurations = (A00000000000000000000032); defaultConfigurationName = Debug;};
+		A00000000000000000000030 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {ARCHS = arm64; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 2; DEVELOPMENT_TEAM = 6H5PB3KS9X; ENABLE_HARDENED_RUNTIME = YES; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 15.0; MARKETING_VERSION = 0.0.1; ALWAYS_SEARCH_USER_PATHS = NO; SDKROOT = macosx; SWIFT_OPTIMIZATION_LEVEL = "-O"; SWIFT_VERSION = 5.0;};};
+		A00000000000000000000031 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {CODE_SIGN_ENTITLEMENTS = Host/Host.entitlements; INFOPLIST_KEY_LSUIElement = YES; PRODUCT_BUNDLE_IDENTIFIER = com.mikepenz.guardianshield; PRODUCT_MODULE_NAME = GuardianHost; PRODUCT_NAME = "Guardian Shield";};};
+		A00000000000000000000032 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {CODE_SIGN_ENTITLEMENTS = Extension/Extension.entitlements; INFOPLIST_FILE = "Extension-Info.plist"; OTHER_LDFLAGS = "-lbsm"; PRODUCT_BUNDLE_IDENTIFIER = com.mikepenz.guardianshield.network; PRODUCT_MODULE_NAME = GuardianNetwork; PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)"; SKIP_INSTALL = YES;};};
+	};
+	rootObject = A00000000000000000000001;
+}

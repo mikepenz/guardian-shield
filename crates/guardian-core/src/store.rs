@@ -1,0 +1,812 @@
+//! The local database. Reads are single indexed lookups; writes that happen on every download are batched by one thread.
+
+use crate::{
+    Advisory, DAY, Policy, Reason, Verdict,
+    advisory::{self, Parsed, Severity},
+    policy::{Approval, Date, Trust},
+};
+use guardian_registry::{Algorithm, Ecosystem, by_id};
+use rusqlite::{Connection, OptionalExtension, Result, params};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, RwLock,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS trust(eco TEXT, pattern TEXT, PRIMARY KEY(eco, pattern)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS approval(id INTEGER PRIMARY KEY, eco TEXT, package TEXT, version TEXT, expires INTEGER);
+CREATE TABLE IF NOT EXISTS advisory(eco TEXT, package TEXT, id TEXT, data TEXT, PRIMARY KEY(eco, package, id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS advisory_id ON advisory(id);
+CREATE TABLE IF NOT EXISTS published(source TEXT, package TEXT, version TEXT, at INTEGER, PRIMARY KEY(source, package, version)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS checked(source TEXT, package TEXT, file TEXT, version TEXT, at INTEGER, exact INTEGER, algorithm INTEGER, digest BLOB,
+  PRIMARY KEY(source, package, file)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS listing(id INTEGER PRIMARY KEY, key TEXT UNIQUE, etag TEXT, modified TEXT, gzip INTEGER, fresh_until INTEGER, used INTEGER, body BLOB);
+CREATE TABLE IF NOT EXISTS used(eco TEXT, package TEXT, version TEXT, project TEXT, first INTEGER, last INTEGER, count INTEGER,
+  PRIMARY KEY(eco, package, version, project)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, at INTEGER, eco TEXT, package TEXT, version TEXT, result TEXT, detail TEXT, project TEXT, tool TEXT);
+CREATE INDEX IF NOT EXISTS event_at ON event(at);
+CREATE TABLE IF NOT EXISTS alert(eco TEXT, package TEXT, version TEXT, advisory TEXT, malware INTEGER, at INTEGER, done INTEGER DEFAULT 0,
+  PRIMARY KEY(eco, package, version, advisory)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS held(eco TEXT, package TEXT, version TEXT, project TEXT, tool TEXT, first INTEGER, last INTEGER, published INTEGER,
+  asked INTEGER, quiet INTEGER DEFAULT 0, note TEXT DEFAULT '', PRIMARY KEY(eco, package, version, project)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, hash TEXT);
+PRAGMA user_version = 1;";
+
+/// How much the cached listings may take on disk.
+const LISTING_LIMIT: i64 = 256 << 20;
+
+pub struct Store {
+    path: PathBuf,
+    read: Mutex<Connection>,
+    write: Mutex<Connection>,
+    log: Mutex<Option<mpsc::SyncSender<Job>>>,
+    logger: Mutex<Option<thread::JoinHandle<()>>>,
+    policy: RwLock<Arc<Policy>>,
+    /// Goes up whenever earlier decisions may no longer hold.
+    epoch: AtomicU64,
+    changed: OnceLock<Box<dyn Fn() + Send + Sync>>,
+}
+
+enum Job {
+    Event(Event),
+    Published { source: String, package: String, dates: Vec<(String, i64)> },
+    Checked { source: String, package: String, file: String, checked: Checked },
+    Listing(String, Listing, i64),
+    Fresh { key: String, until: i64, now: i64 },
+    Flush(mpsc::SyncSender<()>),
+}
+
+/// One package download, allowed or not.
+#[derive(Debug, Clone, Default)]
+pub struct Event {
+    pub at: i64,
+    pub eco: &'static str,
+    pub package: String,
+    pub version: String,
+    /// `ok`, `warn`, the id of the reason it was blocked, or [`HELD`].
+    pub result: &'static str,
+    pub detail: String,
+    pub project: String,
+    pub tool: String,
+    /// Set when a version waits for its age.
+    pub published: Option<i64>,
+}
+
+/// A newer version was left out of a listing. Nobody has asked for exactly this one.
+pub const HELD: &str = "held";
+
+/// A version that waits, for one project.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Waiting {
+    pub ecosystem: &'static str,
+    pub package: String,
+    pub version: String,
+    pub project: String,
+    pub tool: String,
+    pub at: i64,
+    pub published: Option<i64>,
+    pub allowed_at: Option<i64>,
+    /// This exact version was asked for and refused.
+    pub asked: bool,
+    /// The person chose to keep waiting.
+    pub quiet: bool,
+    /// Why an agent asks for it. Written by the agent.
+    pub note: String,
+    /// The version this project used last.
+    pub used: Option<String>,
+    /// Advisories for that version that this one is free of.
+    pub fixes: Vec<String>,
+    /// What "always trust" would cover.
+    pub publisher: String,
+}
+
+/// What was found out about one file. Published files never change, so this holds for good and saves asking again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Checked {
+    pub version: String,
+    pub date: Date,
+    pub digest: Option<(Algorithm, Vec<u8>)>,
+}
+
+/// A listing as the registry sent it.
+#[derive(Debug, Clone)]
+pub struct Listing {
+    pub etag: Option<String>,
+    pub modified: Option<String>,
+    pub gzip: bool,
+    pub fresh_until: i64,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alert {
+    pub eco: String,
+    pub package: String,
+    pub version: String,
+    pub advisory: String,
+    pub malware: bool,
+}
+
+/// A known problem in something that was downloaded.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Finding {
+    pub ecosystem: &'static str,
+    pub package: String,
+    pub version: String,
+    pub advisory: String,
+    pub malware: bool,
+    pub severity: Severity,
+    pub fixed_in: Option<String>,
+    pub projects: Vec<String>,
+}
+
+fn open(path: &Path) -> Result<Connection> {
+    let c = Connection::open(path)?;
+    // Mapped pages belong to the file cache of macOS, which can drop them at any time, instead of to this process.
+    // WAL lets reads go on during writes. After a power cut the last moments may be missing, the file stays intact.
+    c.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-1024; PRAGMA mmap_size=134217728; PRAGMA temp_store=MEMORY; PRAGMA journal_size_limit=16777216;")?;
+    c.busy_timeout(Duration::from_secs(10))?;
+    c.set_prepared_statement_cache_capacity(32);
+    Ok(c)
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let write = open(path)?;
+        write.execute_batch(SCHEMA)?;
+        let policy = load_policy(&write)?;
+        let mut own = open(path)?;
+        let (tx, rx) = mpsc::sync_channel(4096);
+        let logger = thread::Builder::new().name("store".into()).spawn(move || log(&mut own, &rx)).expect("start store thread");
+        Ok(Self {
+            path: path.to_owned(),
+            read: Mutex::new(open(path)?),
+            write: Mutex::new(write),
+            log: Mutex::new(Some(tx)),
+            logger: Mutex::new(Some(logger)),
+            policy: RwLock::new(Arc::new(policy)),
+            epoch: AtomicU64::new(1),
+            changed: OnceLock::new(),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn policy(&self) -> Arc<Policy> {
+        self.policy.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+
+    /// Changes what is allowed. The change and its line in the audit history are stored together or not at all.
+    fn change<T>(&self, action: &str, detail: &str, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let c = lock(&self.write);
+        let tx = c.unchecked_transaction()?;
+        let result = f(&tx)?;
+        audit(&tx, action, detail)?;
+        tx.commit()?;
+        *self.policy.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(load_policy(&c)?);
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        self.tell();
+        Ok(result)
+    }
+    /// Calls `f` after everything that a person could see change. It must return at once.
+    pub fn on_change(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.changed.set(Box::new(f));
+    }
+    fn tell(&self) {
+        if let Some(f) = self.changed.get() {
+            f();
+        }
+    }
+    pub fn set(&self, key: &str, value: i64) -> Result<()> {
+        let old = self.setting(key)?.map_or("the default".to_owned(), |v| v.to_string());
+        self.change("setting", &format!("{key} from {old} to {value}"), |c| c.execute("INSERT OR REPLACE INTO setting VALUES(?,?)", params![key, value]).map(drop))
+    }
+    pub fn setting(&self, key: &str) -> Result<Option<i64>> {
+        lock(&self.read).prepare_cached("SELECT value FROM setting WHERE key=?")?.query_row([key], |r| r.get(0)).optional()
+    }
+    /// Adds a line to the history of what was changed and by whom.
+    pub fn audit(&self, action: &str, detail: &str) -> Result<()> {
+        audit(&lock(&self.write), action, detail)
+    }
+    /// The history since a moment, newest first, and the first line that does not fit to the one before, if any.
+    pub fn history(&self, since: i64) -> Result<(Vec<Entry>, Option<i64>)> {
+        let all = self.query("SELECT id, at, actor, action, detail, hash FROM audit ORDER BY id", [], |r| {
+            Ok(Entry { id: r.get(0)?, at: r.get(1)?, actor: r.get(2)?, action: r.get(3)?, detail: r.get(4)?, hash: r.get(5)? })
+        })?;
+        let (mut before, mut broken) = (String::new(), None);
+        for (i, e) in all.iter().enumerate() {
+            if broken.is_none() && (e.id != i as i64 + 1 || e.hash != seal(&before, e.at, &e.actor, &e.action, &e.detail)) {
+                broken = Some(e.id);
+            }
+            before.clone_from(&e.hash);
+        }
+        Ok((all.into_iter().rev().filter(|e| e.at > since).collect(), broken))
+    }
+
+    /// Bookkeeping that no decision depends on.
+    pub fn state(&self, key: &str) -> Result<Option<String>> {
+        lock(&self.read).prepare_cached("SELECT value FROM state WHERE key=?")?.query_row([key], |r| r.get(0)).optional()
+    }
+    pub fn set_state(&self, key: &str, value: &str) -> Result<()> {
+        lock(&self.write).execute("INSERT OR REPLACE INTO state VALUES(?,?)", [key, value])?;
+        self.tell();
+        Ok(())
+    }
+    pub fn trust(&self, eco: &str, pattern: &str) -> Result<()> {
+        self.change("trust", &format!("{eco} {pattern}"), |c| c.execute("INSERT OR IGNORE INTO trust VALUES(?,?)", [eco, pattern]).map(drop))
+    }
+    pub fn untrust(&self, eco: &str, pattern: &str) -> Result<bool> {
+        self.change("untrust", &format!("{eco} {pattern}"), |c| Ok(c.execute("DELETE FROM trust WHERE eco=? AND pattern=?", [eco, pattern])? > 0))
+    }
+    pub fn approve(&self, a: &Approval) -> Result<()> {
+        let part = |p: &Option<String>| p.clone().unwrap_or_else(|| "any".into());
+        let until = a.expires.map_or(String::new(), |e| format!(" until {e}"));
+        self.change("allow", &format!("{} {} {}{until}", part(&a.eco), part(&a.package), part(&a.version)), |c| c.execute("INSERT INTO approval(eco,package,version,expires) VALUES(?,?,?,?)", params![a.eco, a.package, a.version, a.expires]).map(drop))
+    }
+    /// Approvals that still count: id and what it covers.
+    pub fn approvals(&self, now: i64) -> Result<Vec<(i64, Approval)>> {
+        self.query("SELECT id, eco, package, version, expires FROM approval WHERE expires IS NULL OR expires > ? ORDER BY id DESC", [now], |r| {
+            Ok((r.get(0)?, Approval { eco: r.get(1)?, package: r.get(2)?, version: r.get(3)?, expires: r.get(4)? }))
+        })
+    }
+    pub fn revoke(&self, id: i64) -> Result<bool> {
+        let what = self.query("SELECT concat_ws(' ', eco, package, version) FROM approval WHERE id=?", [id], |r| r.get::<_, String>(0))?.pop().unwrap_or_default();
+        self.change("revoke", &what, |c| Ok(c.execute("DELETE FROM approval WHERE id=?", [id])? > 0))
+    }
+    /// Ends a pause: every approval that covers all packages.
+    pub fn resume(&self) -> Result<()> {
+        self.change("resume", "new versions wait again", |c| c.execute("DELETE FROM approval WHERE eco IS NULL AND package IS NULL AND version IS NULL", []).map(drop))
+    }
+    /// The person has seen that this waits.
+    pub fn keep_waiting(&self, eco: &str, package: &str, version: &str) -> Result<()> {
+        self.flush();
+        lock(&self.write).execute("UPDATE held SET quiet=1 WHERE eco=? AND package=? AND version=?", [eco, package, version])?;
+        self.tell();
+        Ok(())
+    }
+    /// Adds an agent's reason to something that waits. Asking again brings it back to attention only once.
+    pub fn ask_for(&self, eco: &str, package: &str, version: &str, note: &str) -> Result<bool> {
+        self.flush();
+        let n = lock(&self.write).execute("UPDATE held SET asked=1, note=? WHERE eco=? AND package=? AND version=?", [note, eco, package, version])?;
+        self.tell();
+        Ok(n > 0)
+    }
+
+    /// Versions the policy still holds back, what was asked for first.
+    pub fn waiting(&self, now: i64) -> Result<Vec<Waiting>> {
+        self.flush();
+        let policy = self.policy();
+        let c = lock(&self.read);
+        let mut q = c.prepare_cached(
+            "SELECT eco, package, version, project, tool, last, published, asked, quiet, note,
+             (SELECT u.version FROM used u WHERE u.eco=h.eco AND u.package=h.package AND u.project=h.project ORDER BY u.last DESC LIMIT 1)
+             FROM held h WHERE last > ?1 ORDER BY asked DESC, last DESC",
+        )?;
+        let rows = q.query_map([now - 30 * DAY], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                Waiting {
+                    ecosystem: "",
+                    package: r.get(1)?,
+                    version: r.get(2)?,
+                    project: r.get(3)?,
+                    tool: r.get(4)?,
+                    at: r.get(5)?,
+                    published: r.get(6)?,
+                    allowed_at: None,
+                    asked: r.get(7)?,
+                    quiet: r.get(8)?,
+                    note: r.get(9)?,
+                    used: r.get(10)?,
+                    fixes: Vec::new(),
+                    publisher: String::new(),
+                },
+            ))
+        })?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (id, mut w) = row?;
+            let Some(eco) = by_id(&id) else { continue };
+            let known = advisories(&c, &id, &w.package)?;
+            let date = w.published.map_or(Date::Unknown, Date::At);
+            let Verdict::Block(Reason::TooNew { .. } | Reason::UnknownDate) = policy.evaluate(eco, &w.package, &w.version, date, &known, now) else { continue };
+            if let Some(used) = &w.used {
+                w.fixes = known.iter().filter(|a| a.affects(eco, used) && !a.affects(eco, &w.version)).map(|a| a.id.clone()).collect();
+            }
+            w.ecosystem = eco.id();
+            w.allowed_at = w.published.map(|p| p + policy.min_age);
+            w.publisher = eco.publisher(&w.package);
+            found.push(w);
+        }
+        Ok(found)
+    }
+
+    pub fn advisories(&self, eco: &dyn Ecosystem, package: &str) -> Result<Vec<Advisory>> {
+        advisories(&lock(&self.read), eco.id(), package)
+    }
+
+    /// Known publish dates. They never change, so they are kept for good.
+    pub fn published(&self, source: &str, package: &str) -> Result<Vec<(String, i64)>> {
+        let c = lock(&self.read);
+        let mut q = c.prepare_cached("SELECT version, at FROM published WHERE source=? AND package=?")?;
+        q.query_map([source, package], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+    }
+    pub fn published_at(&self, source: &str, package: &str, version: &str) -> Result<Option<i64>> {
+        let c = lock(&self.read);
+        c.prepare_cached("SELECT at FROM published WHERE source=? AND package=? AND version=?")?.query_row([source, package, version], |r| r.get(0)).optional()
+    }
+    pub fn remember_published(&self, source: &str, package: &str, dates: Vec<(String, i64)>) {
+        self.send(Job::Published { source: source.into(), package: package.into(), dates });
+    }
+
+    pub fn checked(&self, source: &str, package: &str, file: &str) -> Result<Option<Checked>> {
+        let c = lock(&self.read);
+        c.prepare_cached("SELECT version, at, exact, algorithm, digest FROM checked WHERE source=? AND package=? AND file=?")?
+            .query_row([source, package, file], |r| {
+                let at = r.get(1)?;
+                let algorithm = match r.get::<_, Option<i64>>(3)? {
+                    Some(1) => Some(Algorithm::Sha1),
+                    Some(2) => Some(Algorithm::Sha256),
+                    Some(5) => Some(Algorithm::Sha512),
+                    _ => None,
+                };
+                Ok(Checked {
+                    version: r.get(0)?,
+                    date: if r.get(2)? { Date::At(at) } else { Date::Before(at) },
+                    digest: algorithm.map(|a| r.get(4).map(|d| (a, d))).transpose()?,
+                })
+            })
+            .optional()
+    }
+    pub fn remember_checked(&self, source: &str, package: &str, file: &str, checked: Checked) {
+        self.send(Job::Checked { source: source.into(), package: package.into(), file: file.into(), checked });
+    }
+
+    pub fn listing(&self, key: &str) -> Result<Option<Listing>> {
+        let c = lock(&self.read);
+        c.prepare_cached("SELECT etag, modified, gzip, fresh_until, body FROM listing WHERE key=?")?
+            .query_row([key], |r| Ok(Listing { etag: r.get(0)?, modified: r.get(1)?, gzip: r.get(2)?, fresh_until: r.get(3)?, body: r.get(4)? }))
+            .optional()
+    }
+    pub fn save_listing(&self, key: &str, listing: Listing, now: i64) {
+        self.send(Job::Listing(key.into(), listing, now));
+    }
+    pub fn refresh_listing(&self, key: &str, until: i64, now: i64) {
+        self.send(Job::Fresh { key: key.into(), until, now });
+    }
+
+    pub fn record(&self, event: Event) {
+        self.send(Job::Event(event));
+        self.tell();
+    }
+    fn send(&self, job: Job) {
+        if let Some(tx) = &*lock(&self.log) {
+            // Cached data may be dropped when the disk cannot keep up. What was downloaded may not.
+            match job {
+                Job::Event(_) | Job::Flush(_) => drop(tx.send(job)),
+                _ => drop(tx.try_send(job)),
+            }
+        }
+    }
+    /// Waits until everything recorded so far is stored.
+    pub fn flush(&self) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.send(Job::Flush(tx));
+        let _ = rx.recv_timeout(Duration::from_secs(10));
+    }
+
+    /// Replaces all advisories of one ecosystem with those of an OSV archive.
+    pub fn import_advisories(&self, eco: &dyn Ecosystem, archive: &Path) -> std::io::Result<(usize, usize)> {
+        let mut rows = Vec::new();
+        let bad = advisory::read_archive(archive, |p| {
+            rows.extend(p.entries.into_iter().filter(|e| e.eco.id() == eco.id()).map(|e| {
+                let data = serde_json::to_string(&e.advisory).unwrap_or_default();
+                (e.package, e.advisory.id, data)
+            }));
+        })?;
+        // In key order the table is written front to back.
+        rows.sort_unstable();
+        let mut c = lock(&self.write);
+        let mut run = || -> Result<()> {
+            let tx = c.transaction()?;
+            tx.execute("DELETE FROM advisory WHERE eco=?", [eco.id()])?;
+            let mut insert = tx.prepare("INSERT OR REPLACE INTO advisory VALUES(?,?,?,?)")?;
+            for (package, id, data) in &rows {
+                insert.execute(params![eco.id(), package, id, data])?;
+            }
+            drop(insert);
+            tx.commit()
+        };
+        run().map_err(std::io::Error::other)?;
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        Ok((rows.len(), bad))
+    }
+
+    /// Another process changed the advisories.
+    pub fn advisories_changed(&self) {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Applies single changed records.
+    pub fn update_advisories(&self, records: &[Parsed]) -> Result<()> {
+        let mut c = lock(&self.write);
+        let tx = c.transaction()?;
+        for r in records {
+            tx.prepare_cached("DELETE FROM advisory WHERE id=?")?.execute([&r.id])?;
+            for e in &r.entries {
+                let data = serde_json::to_string(&e.advisory).unwrap_or_default();
+                tx.prepare_cached("INSERT OR REPLACE INTO advisory VALUES(?,?,?,?)")?.execute(params![e.eco.id(), e.package, r.id, data])?;
+            }
+        }
+        tx.commit()?;
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        Ok(())
+    }
+
+    /// Compares everything ever downloaded with the advisories. Returns only alerts that are new.
+    pub fn find_alerts(&self, now: i64) -> Result<Vec<Alert>> {
+        self.flush();
+        let mut c = lock(&self.write);
+        let tx = c.transaction()?;
+        let mut alerts = Vec::new();
+        {
+            // Only packages that have an advisory at all are read, so this stays fast with a long history.
+            let mut q = tx.prepare("SELECT DISTINCT eco, package, version FROM used u WHERE EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package)")?;
+            let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+            for row in rows {
+                let (id, package, version) = row?;
+                let Some(eco) = by_id(&id) else { continue };
+                for a in advisories(&tx, &id, &package)?.into_iter().filter(|a| a.affects(eco, &version)) {
+                    let new = tx.prepare_cached("INSERT OR IGNORE INTO alert(eco,package,version,advisory,malware,at) VALUES(?,?,?,?,?,?)")?
+                        .execute(params![id, package, version, a.id, a.malware, now])?;
+                    if new > 0 {
+                        alerts.push(Alert { eco: id.clone(), package: package.clone(), version: version.clone(), advisory: a.id, malware: a.malware });
+                    }
+                }
+            }
+        }
+        tx.commit()?;
+        drop(c);
+        if !alerts.is_empty() {
+            self.tell();
+        }
+        Ok(alerts)
+    }
+
+    /// Known problems in what was downloaded, worst first, optionally for one project.
+    pub fn findings(&self, project: Option<&str>) -> Result<Vec<Finding>> {
+        self.flush();
+        let c = lock(&self.read);
+        let mut q = c.prepare_cached(
+            "SELECT eco, package, version, json_group_array(project) FROM used u WHERE (?1 IS NULL OR project=?1)
+             AND EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package) GROUP BY eco, package, version",
+        )?;
+        let rows = q.query_map([project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (id, package, version, projects) = row?;
+            let Some(eco) = by_id(&id) else { continue };
+            let projects: Vec<String> = serde_json::from_str(&projects).unwrap_or_default();
+            for a in advisories(&c, &id, &package)?.into_iter().filter(|a| a.affects(eco, &version)) {
+                found.push(Finding {
+                    ecosystem: eco.id(),
+                    package: package.clone(),
+                    fixed_in: a.fixed_in(eco, &version).map(str::to_owned),
+                    version: version.clone(),
+                    advisory: a.id,
+                    malware: a.malware,
+                    severity: a.severity,
+                    projects: projects.iter().filter(|p| !p.is_empty()).cloned().collect(),
+                });
+            }
+        }
+        found.sort_by(|a, b| (b.malware, b.severity).cmp(&(a.malware, a.severity)).then_with(|| a.package.cmp(&b.package)));
+        Ok(found)
+    }
+
+    /// Advisories for a package, a number or words, the closest names first. Reads everything, so it has a connection
+    /// of its own: downloads must never wait for it.
+    pub fn search_advisories(&self, text: &str, eco: Option<&str>, limit: usize) -> Result<Vec<(String, String, Advisory)>> {
+        let c = Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let like = format!("%{}%", text.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let mut q = c.prepare(
+            "SELECT eco, package, id, data FROM advisory WHERE (?1 IS NULL OR eco = ?1) AND (package LIKE ?2 ESCAPE '\\' OR id LIKE ?2 ESCAPE '\\'
+               OR (data LIKE ?2 ESCAPE '\\' AND (data ->> '$.t' LIKE ?2 ESCAPE '\\' OR data ->> '$.c' LIKE ?2 ESCAPE '\\')))
+             ORDER BY package = ?3 COLLATE NOCASE DESC, package LIKE ?2 ESCAPE '\\' DESC, length(package), package, id DESC LIMIT ?4",
+        )?;
+        q.query_map(params![eco, like, text, limit as i64], |r| {
+            let mut a: Advisory = serde_json::from_str(r.get_ref(3)?.as_str()?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, e.into()))?;
+            a.id = r.get(2)?;
+            Ok((r.get(0)?, r.get(1)?, a))
+        })?
+        .collect()
+    }
+
+    /// Runs a query for reports.
+    pub fn query<T>(&self, sql: &str, args: impl rusqlite::Params, row: impl FnMut(&rusqlite::Row) -> Result<T>) -> Result<Vec<T>> {
+        lock(&self.read).prepare_cached(sql)?.query_map(args, row)?.collect()
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        lock(&self.log).take();
+        if let Some(t) = lock(&self.logger).take() {
+            let _ = t.join();
+        }
+    }
+}
+
+fn advisories(c: &Connection, eco: &str, package: &str) -> Result<Vec<Advisory>> {
+    let mut q = c.prepare_cached("SELECT id, data FROM advisory WHERE eco=? AND package=?")?;
+    let rows = q.query_map([eco, package], |r| {
+        let mut a: Advisory = serde_json::from_str(r.get_ref(1)?.as_str()?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, e.into()))?;
+        a.id = r.get(0)?;
+        Ok(a)
+    })?;
+    rows.collect()
+}
+
+/// One line of the audit history.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Entry {
+    pub id: i64,
+    pub at: i64,
+    pub actor: String,
+    pub action: String,
+    pub detail: String,
+    pub hash: String,
+}
+
+thread_local! {
+    static ACTOR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Runs `f` in the name of someone. Changes outside of this are the service's own.
+pub fn acting<T>(who: &str, f: impl FnOnce() -> T) -> T {
+    struct Restore(String);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ACTOR.with_borrow_mut(|a| std::mem::swap(a, &mut self.0));
+        }
+    }
+    let _restore = Restore(ACTOR.replace(who.to_owned()));
+    f()
+}
+
+/// Covers the line before as well, so changing or removing one breaks every later one.
+fn seal(before: &str, at: i64, actor: &str, action: &str, detail: &str) -> String {
+    let line = serde_json::json!([before, at, actor, action, detail]).to_string();
+    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, line.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn audit(c: &Connection, action: &str, detail: &str) -> Result<()> {
+    let actor = ACTOR.with_borrow(|a| if a.is_empty() { "the service".to_owned() } else { a.clone() });
+    let (id, before) = c.query_row("SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.unwrap_or((0i64, String::new()));
+    let at: i64 = c.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
+    c.execute("INSERT INTO audit VALUES(?,?,?,?,?,?)", params![id + 1, at, actor, action, detail, seal(&before, at, &actor, action, detail)])?;
+    guardian_log::info!(actor, action, detail, "changed");
+    Ok(())
+}
+
+fn load_policy(c: &Connection) -> Result<Policy> {
+    let setting = |k: &str| c.query_row("SELECT value FROM setting WHERE key=?", [k], |r| r.get::<_, i64>(0)).optional();
+    let default = Policy::default();
+    let trusted = c.prepare("SELECT eco, pattern FROM trust")?.query_map([], |r| Ok(Trust { eco: r.get(0)?, pattern: r.get(1)? }))?.collect::<Result<_>>()?;
+    let approvals = c
+        .prepare("SELECT eco, package, version, expires FROM approval")?
+        .query_map([], |r| Ok(Approval { eco: r.get(0)?, package: r.get(1)?, version: r.get(2)?, expires: r.get(3)? }))?
+        .collect::<Result<_>>()?;
+    Ok(Policy {
+        min_age: setting("min_age")?.unwrap_or(default.min_age),
+        block_critical: setting("block_critical")?.is_some_and(|v| v != 0),
+        off: setting("off")?.is_some_and(|v| v != 0),
+        trusted,
+        approvals,
+    })
+}
+
+/// Stores jobs in the order they came. Those that queue up during a write go into the next one together.
+fn log(c: &mut Connection, rx: &mpsc::Receiver<Job>) {
+    let mut written = 0;
+    while let Ok(first) = rx.recv() {
+        let mut jobs = vec![first];
+        while jobs.len() < 1024 && !matches!(jobs.last(), Some(Job::Flush(_))) {
+            match rx.try_recv() {
+                Ok(job) => jobs.push(job),
+                Err(_) => break,
+            }
+        }
+        if let Err(e) = store(c, &jobs, &mut written) {
+            guardian_log::error!("the database could not be written: {e}");
+        }
+        for job in jobs {
+            if let Job::Flush(done) = job {
+                let _ = done.send(());
+            }
+        }
+    }
+}
+
+fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
+    let tx = c.transaction()?;
+    for job in jobs {
+        match job {
+            Job::Event(e) => {
+                let held = e.result == HELD;
+                if held || matches!(e.result, "too-new" | "unknown-date") {
+                    tx.prepare_cached(
+                        "INSERT INTO held(eco,package,version,project,tool,first,last,published,asked) VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8)
+                         ON CONFLICT DO UPDATE SET last=?6, tool=?5, published=coalesce(?7, published), asked=max(asked, ?8)",
+                    )?
+                    .execute(params![e.eco, e.package, e.version, e.project, e.tool, e.at, e.published, !held])?;
+                }
+                if held {
+                    continue;
+                }
+                tx.prepare_cached("INSERT INTO event(at,eco,package,version,result,detail,project,tool) VALUES(?,?,?,?,?,?,?,?)")?
+                    .execute(params![e.at, e.eco, e.package, e.version, e.result, e.detail, e.project, e.tool])?;
+                if matches!(e.result, "ok" | "warn") {
+                    tx.prepare_cached("INSERT INTO used VALUES(?1,?2,?3,?4,?5,?5,1) ON CONFLICT DO UPDATE SET last=?5, count=count+1")?
+                        .execute(params![e.eco, e.package, e.version, e.project, e.at])?;
+                }
+                if tx.last_insert_rowid() % 4096 == 0 {
+                    tx.execute("DELETE FROM event WHERE at < ?", [e.at - 365 * DAY])?;
+                    tx.execute("DELETE FROM held WHERE last < ?", [e.at - 60 * DAY])?;
+                }
+            }
+            Job::Published { source, package, dates } => {
+                let mut q = tx.prepare_cached("INSERT OR IGNORE INTO published VALUES(?,?,?,?)")?;
+                for (version, at) in dates {
+                    q.execute(params![source, package, version, at])?;
+                }
+            }
+            Job::Checked { source, package, file, checked } => {
+                let (at, exact) = match checked.date {
+                    Date::At(t) => (t, true),
+                    Date::Before(t) => (t, false),
+                    Date::Unknown => continue,
+                };
+                let algorithm = checked.digest.as_ref().map(|(a, _)| match a {
+                    Algorithm::Md5 => 0,
+                    Algorithm::Sha1 => 1,
+                    Algorithm::Sha256 => 2,
+                    Algorithm::Sha512 => 5,
+                });
+                tx.prepare_cached("INSERT OR REPLACE INTO checked VALUES(?,?,?,?,?,?,?,?)")?
+                    .execute(params![source, package, file, checked.version, at, exact, algorithm, checked.digest.as_ref().map(|d| &d.1)])?;
+            }
+            Job::Listing(key, l, now) => {
+                tx.prepare_cached("INSERT OR REPLACE INTO listing(key,etag,modified,gzip,fresh_until,used,body) VALUES(?,?,?,?,?,?,?)")?
+                    .execute(params![key, l.etag, l.modified, l.gzip, l.fresh_until, now, l.body])?;
+                *written += l.body.len() as i64;
+            }
+            Job::Fresh { key, until, now } => {
+                tx.prepare_cached("UPDATE listing SET fresh_until=?, used=? WHERE key=?")?.execute(params![until, now, key])?;
+            }
+            Job::Flush(_) => {}
+        }
+    }
+    // Checking the size reads the whole table, so do it only after 16 MB of new data.
+    if *written > 16 << 20 {
+        *written = 0;
+        tx.execute(
+            "DELETE FROM listing WHERE id IN (SELECT id FROM (SELECT id, SUM(length(body)) OVER (ORDER BY used DESC, id DESC) AS total FROM listing) WHERE total > ?)",
+            [LISTING_LIMIT],
+        )?;
+    }
+    tx.commit()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp() -> (tempfile::TempDir, Store) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        (dir, store)
+    }
+    fn used(package: &str, version: &str, at: i64) -> Event {
+        Event { at, eco: "npm", package: package.into(), version: version.into(), result: "ok", project: "/p".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn advisories_are_found_by_name_number_and_words() {
+        let (_dir, s) = temp();
+        let record = |id: &str, package: &str, more: &str| advisory::parse(format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"{package}"}},"ranges":[{{"type":"SEMVER","events":[{{"introduced":"0"}},{{"fixed":"2.0.0"}}]}}]}}]{more}}}"#).as_bytes()).unwrap();
+        s.update_advisories(&[
+            record("GHSA-1", "left_pad", r#","summary":"Reads files outside the folder","aliases":["CVE-2026-1","PYSEC-1"]"#),
+            record("GHSA-2", "left_pad-extra", r#","details":"\n## A crash\nmore""#),
+            record("MAL-1", "leftXpad", r#","summary":"Malicious code in leftXpad""#),
+        ]).unwrap();
+        let find = |t: &str| s.search_advisories(t, None, 10).unwrap().into_iter().map(|(_, _, a)| a.id).collect::<Vec<_>>();
+        assert_eq!(find("left_pad"), ["GHSA-1", "GHSA-2"], "the exact name first, and _ is no wildcard");
+        assert_eq!(find("cve-2026-1"), ["GHSA-1"]);
+        assert_eq!(find("outside the"), ["GHSA-1"]);
+        assert_eq!(find("mal-1"), ["MAL-1"]);
+        assert!(find("introduced").is_empty() && find("PYSEC").is_empty());
+        let all = s.search_advisories("left", Some("npm"), 10).unwrap();
+        assert_eq!(all.iter().find(|a| a.2.id == "GHSA-2").unwrap().2.summary, "A crash");
+        assert!(s.search_advisories("left", Some("cargo"), 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_history_names_everyone_and_shows_when_it_was_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("h.db")).unwrap();
+        s.set("min_age", 86_400).unwrap();
+        acting("a person", || s.trust("npm", "@a/*")).unwrap();
+        s.audit("start", "").unwrap();
+        let (h, broken) = s.history(0).unwrap();
+        assert_eq!(h.iter().map(|e| (e.actor.as_str(), e.action.as_str())).collect::<Vec<_>>(), [("the service", "start"), ("a person", "trust"), ("the service", "setting")]);
+        assert_eq!((h[2].detail.as_str(), broken), ("min_age from the default to 86400", None));
+        for (change, id) in [("UPDATE audit SET detail='npm @b/*' WHERE id=2", 2), ("DELETE FROM audit WHERE id=1", 2)] {
+            lock(&s.write).execute(change, []).unwrap();
+            assert_eq!(s.history(0).unwrap().1, Some(id), "{change}");
+        }
+    }
+
+    #[test]
+    fn alerts_once_when_something_used_turns_bad() {
+        let (_dir, s) = temp();
+        s.record(used("a", "1.0.0", 1));
+        s.record(used("a", "1.0.0", 2));
+        s.record(used("a", "2.0.0", 2));
+        assert_eq!(s.find_alerts(3).unwrap(), []);
+        let mal = |body: &str| advisory::parse(body.as_bytes()).unwrap();
+        s.update_advisories(&[mal(r#"{"id":"MAL-1","affected":[{"package":{"ecosystem":"npm","name":"a"},"versions":["1.0.0"]}]}"#)]).unwrap();
+        let expected = Alert { eco: "npm".into(), package: "a".into(), version: "1.0.0".into(), advisory: "MAL-1".into(), malware: true };
+        assert_eq!(s.find_alerts(4).unwrap(), [expected]);
+        assert_eq!(s.find_alerts(5).unwrap(), []);
+        let f = s.findings(Some("/p")).unwrap();
+        assert_eq!((f.len(), f[0].malware, &f[0].projects[..]), (1, true, &["/p".to_owned()][..]));
+        assert_eq!(s.findings(Some("/q")).unwrap(), []);
+        assert_eq!(s.query("SELECT count, first, last FROM used WHERE version='1.0.0'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap(), [(2, 1, 2)]);
+        s.update_advisories(&[mal(r#"{"id":"MAL-1","withdrawn":"x"}"#)]).unwrap();
+        assert!(s.advisories(by_id("npm").unwrap(), "a").unwrap().is_empty());
+    }
+
+    #[test]
+    fn policy_changes_apply_at_once_and_survive_a_restart() {
+        let (dir, s) = temp();
+        let before = s.epoch();
+        s.set("min_age", 3 * DAY).unwrap();
+        s.trust("npm", "@a/*").unwrap();
+        s.approve(&Approval { eco: Some("npm".into()), package: Some("b".into()), version: None, expires: Some(9) }).unwrap();
+        assert!(s.epoch() > before);
+        drop(s);
+        let p = Store::open(&dir.path().join("t.db")).unwrap().policy();
+        assert_eq!((p.min_age, p.trusted.len(), p.approvals.len()), (3 * DAY, 1, 1));
+    }
+
+    #[test]
+    fn listings_and_dates_are_kept() {
+        let (_dir, s) = temp();
+        let l = Listing { etag: Some("e".into()), modified: None, gzip: false, fresh_until: 5, body: vec![1, 2] };
+        s.save_listing("k", l, 1);
+        s.refresh_listing("k", 9, 2);
+        s.remember_published("h", "a:b", vec![("1".into(), 7)]);
+        s.flush();
+        let l = s.listing("k").unwrap().unwrap();
+        assert_eq!((l.fresh_until, l.body), (9, vec![1, 2]));
+        assert_eq!(s.published_at("h", "a:b", "1").unwrap(), Some(7));
+        assert_eq!(s.published("h", "a:b").unwrap().len(), 1);
+    }
+}

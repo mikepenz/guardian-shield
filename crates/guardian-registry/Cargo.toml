@@ -1,0 +1,14 @@
+[package]
+name = "guardian-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+memchr.workspace = true
+pep440_rs.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true

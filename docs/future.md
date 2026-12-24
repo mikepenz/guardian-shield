@@ -1,0 +1,77 @@
+# Ideas for later versions
+
+Not planned in detail yet. Each needs its own design before work starts.
+
+## Look up a package by hand
+Type a package and version, or paste a link or a lockfile line, and see what is known: advisories, malware, publish date, the fixed version, and which projects use it. Works from the local database, so no name leaves the Mac. In the app, and as `guardian lookup <ecosystem> <package> [version]`.
+- Open: should a package that was never downloaded also show its publish date? That needs a request to its registry.
+
+## Offline mode
+One switch that prevents every package download, on the Mac and in containers. Tools fail at once with a clear reason, and what is in their own caches keeps working. Useful while investigating an incident.
+- Turning it on makes things stricter, so the command line and agents may do it. Turning it off needs Touch ID.
+- Open: also a mode that still serves versions checked before? That would need stored package files, which we do not keep today.
+
+## Command line tool for GitHub Actions and other places
+One binary without the app, extension or background service: `guardian run -- npm ci` starts the proxy, points the tool at it, applies a policy file and ends with a report.
+- Engine, proxy and policy are already separate from macOS parts. To check for Linux: certificates, process lookup and file permissions.
+- Needs a way to fail a build, a report for pull requests, and the advisory database kept in the cache of the build service.
+- Needs the policy file below.
+
+## Policy export
+Save the rules of the app as one file: waiting time, trusted publishers, approvals and denials, mirrors without their tokens. The command line tool and other Macs can use it, and it can be reviewed like code.
+- Needs explicit denials, which do not exist yet: "never this package" or "never this version".
+- Approvals that end keep their end date. Malware stays blocked whatever the file says.
+- An import that weakens protection shows the differences and needs Touch ID.
+- Open: signed files, so a build can tell that nobody changed the policy.
+
+## Certificates in container image builds
+`container run` gets the certificate through a wrapper. `container build` does not: commands in a Dockerfile that download packages fail with a certificate error, unless the image already trusts the certificate.
+- Possible: a build secret with the certificate, or a changed copy of the Dockerfile. The certificate must not end up in an image that is published.
+
+## Automatic removal after a serious alert
+When something already on the Mac turns out to be malware or has a serious vulnerability, remove it: from `node_modules`, the caches of npm, Cargo, Gradle and uv, and virtual environments.
+- Malware first, since there the case is clear. Vulnerable versions only if the user chose it, since removing them breaks projects.
+- Move to a quarantine folder instead of deleting, with a list of what was moved and a way back.
+- Removal does not undo what malware already did. The alert has to say so, and list the secrets that were within reach and should be replaced.
+
+## More protection for secrets
+### Git hook
+Stops a commit that contains a token, password or private key. Uses the rules of the secret scan, looks only at added lines, and has to be fast enough to go unnoticed.
+- Set up for all repositories through `core.hooksPath`, but it must still run the hooks a project already has.
+- Hooks can be skipped with `--no-verify`, so this prevents accidents, not intent. The build service tool can run the same check.
+
+### Allowed strings
+Mark a string as harmless, such as a dummy password in a test. Valid for one file, one project or everywhere. Stored as a fingerprint, and part of the policy export.
+- Agents may suggest one, only the user can accept it. Otherwise an agent could wave a real secret through.
+
+### Mark a secret as at risk
+`guardian secret at-risk`, also for agents: "I have seen this", "this was leaked". The app then lists it with the reason, where it is used and how to replace it, until that is done.
+- The secret itself is never stored. Kept are its first characters, so people recognise it, and a fingerprint, so it can be found again.
+- The fingerprint needs a key from the keychain (HMAC). With a plain hash plus the first characters, short passwords could be guessed.
+- Show at most 4 characters, and none for short secrets.
+- Read from standard input, never from an argument, since arguments are visible to other programs and stay in the shell history.
+- Marking something is always allowed. Clearing the mark is up to the user.
+
+### Remove secrets from agent sessions
+Finds secrets in the files agents keep on disk, such as transcripts, logs, shell snapshots and caches, and replaces them with a placeholder. One module per agent, like the ecosystems.
+- Shows what it found first. Skips sessions that are still running, since their files are being written.
+- The files must stay valid, so a session can still be opened.
+- Copies can remain in backups, Time Machine snapshots and with the provider. So the advice is always to replace the secret as well.
+
+## Post-quantum certificates
+The key exchange is post-quantum already (X25519MLKEM768), so recorded traffic stays private. Our certificates use ECDSA P-384, which is fine until a quantum computer exists that can forge one while we are connecting.
+- Tested on 2026-12-24 with an ML-DSA-65 certificate. Accepted by Node 26 and uv 0.14. Refused by Java 17, 21, 25 and 27, Cargo and the curl of macOS, so Gradle and Cargo would stop working.
+- Offering both kinds does not help: while a tool also trusts the classic certificate, that is the one an attacker would forge.
+- Try again when a new Java or macOS version comes out.
+- Changing then is easy, since the certificate belongs to this Mac only. It is made again and trusted again.
+
+## Errors that name the way out
+When a version is refused, the error says which version to use instead, so a person or an agent can switch at once: "lodash 4.17.20 has a serious vulnerability. Use 4.17.21: published 5 years ago, no known problems."
+- First choice: the closest newer version that passes everything, meaning old enough, no advisory, no malware. A version the user approved before counts as passing the age check.
+- Prefer the same major version. If only a new major version is clean, say that it can break things.
+- An older version is offered only if nothing newer passes, it has no known problems either, and it is close to the requested one.
+- If nothing passes, say so and when the next version becomes old enough, instead of suggesting something weak.
+- Needs the setting to refuse vulnerable versions, not only to warn. Critical ones can be refused already.
+- The same answer goes to `guardian` and the MCP server in a form that programs can read.
+- Built only from our own words and version numbers. Text from a registry could carry instructions for an agent.
+- To check: which tools show the text of a refusal. Gradle does. For the others, the agent needs to know to ask `guardian`.

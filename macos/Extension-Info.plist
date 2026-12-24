@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+	<key>NSSystemExtensionUsageDescription</key><string>Checks packages your developer tools download. Other traffic is not touched.</string>
+	<key>NetworkExtension</key><dict>
+		<key>NEMachServiceName</key><string>$(TeamIdentifierPrefix)com.mikepenz.guardianshield.network</string>
+		<key>NEProviderClasses</key><dict>
+			<key>com.apple.networkextension.app-proxy</key><string>$(PRODUCT_MODULE_NAME).ProxyProvider</string>
+		</dict>
+	</dict>
+</dict></plist>

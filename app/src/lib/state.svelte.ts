@@ -1,0 +1,114 @@
+import { ask, call, explain, on, type Overview, type Setup, type Waiting } from './api';
+
+export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'agents' | 'settings' | 'setup' | 'history';
+export interface Sheet { title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; add: string[] }[]; done: (days: number) => unknown }
+
+export const app = $state({
+  screen: 'overview' as Screen,
+  /** What a screen shows in detail. */
+  chosen: '',
+  filter: 'all',
+  ecosystem: 'all',
+  project: 'all',
+  /** The version whose details are open. */
+  details: null as { ecosystem: string; package: string; version: string } | null,
+  running: true,
+  data: null as Overview | null,
+  setup: null as Setup | null,
+  /** Goes up with every change, so open screens ask again. */
+  version: 0,
+  toast: '',
+  sheet: null as Sheet | null,
+});
+
+export function go(screen: Screen, chosen = '', filter = 'all', ecosystem = 'all', project = 'all') {
+  Object.assign(app, { screen, chosen, filter, ecosystem, project, details: null });
+}
+
+let timer: ReturnType<typeof setTimeout>;
+/** What went wrong needs more time to read, and to act on. */
+export const fail = (e: unknown) => toast(explain(e), 12_000);
+export function toast(text: string, time = 3200) {
+  if (!text) return;
+  app.toast = text;
+  clearTimeout(timer);
+  timer = setTimeout(() => (app.toast = ''), time);
+}
+
+export async function refresh() {
+  try {
+    app.data = await ask<Overview>('overview');
+    app.running = true;
+  } catch {
+    app.running = false;
+  }
+  app.version++;
+}
+
+/** Does something and says so. The service tells when to show the result. */
+export async function act(done: string, command: string, args: Record<string, unknown> = {}) {
+  try {
+    await ask(command, args);
+    toast(done);
+    await refresh();
+    return true;
+  } catch (e) {
+    fail(e);
+    return false;
+  }
+}
+
+export const inspect = () => call<Setup>('setup_state').then((s) => { app.setup = s; }).catch((e) => fail(e));
+export const outdated = () => !!app.setup && ((app.setup.installed && (!app.setup.service || !app.setup.trusted)) || app.setup.extension_old);
+
+export function start() {
+  void refresh();
+  void inspect();
+  on('changed', () => void refresh());
+  // Ages and times move on without any download.
+  setInterval(() => { if (!document.hidden) void refresh(); }, 60_000);
+}
+
+export interface Held extends Waiting { id: string; projects: string[] }
+/** One entry per version, with every project that wants it. */
+export function held(all: Waiting[]): Held[] {
+  const found = new Map<string, Held>();
+  for (const w of all) {
+    const id = `${w.ecosystem} ${w.package} ${w.version}`;
+    const known = found.get(id);
+    if (!known) found.set(id, { ...w, id, projects: w.project ? [w.project] : [] });
+    else {
+      if (w.project && !known.projects.includes(w.project)) known.projects.push(w.project);
+      known.asked ||= w.asked;
+      known.quiet ||= w.quiet;
+      known.note ||= w.note;
+      known.used ??= w.used;
+      known.fixes = [...new Set([...known.fixes, ...w.fixes])];
+    }
+  }
+  return [...found.values()];
+}
+export const asking = () => held(app.data?.waiting ?? []).filter((w) => w.asked && !w.quiet);
+export const isOff = () => !!app.data && (app.data.status.off || app.data.status.protection === 'off');
+
+export const link = (url: string) => call('open_link', { url }).catch((e) => fail(e));
+/** Trust has no end and covers versions nobody has seen yet, so it needs a second look. */
+export const trust = (ecosystem: string, name: string, patterns: string[], done?: () => unknown) => (app.sheet = {
+  title: `Always trust ${name}?`, bad: true, button: 'Always trust',
+  text: `${patterns.some((p) => p.endsWith('*')) ? `New versions of every package under ${patterns.join(' and ')} come through at once, also of packages that don’t exist yet.` : 'Every new version comes through the moment it is published.'} If someone takes over the publisher’s account, nothing holds their version back until it is reported as malware. To get one version, allow only that version instead.`,
+  done: async () => { for (const pattern of patterns) if (!(await act(`${name} is trusted`, 'trust', { ecosystem, pattern }))) return; await done?.(); },
+});
+export const allowAll = () => (app.sheet = {
+  title: 'Allow everything for 1 hour?', bad: true, button: 'Allow everything',
+  text: 'Every new version comes through without the wait, in every project and container, also for tools and agents that run in the background. Known malware is still blocked. To get one package, allow only that one.',
+  done: () => act('New versions come through for 1 hour', 'allow-all', { minutes: 60 }),
+});
+export const allow = (w: Waiting) => act(`Allowed ${w.package} ${w.version}. Run the install again.`, 'allow', { ecosystem: w.ecosystem, package: w.package, version: w.version });
+export const wait = (w: Waiting) => act('It stays in the list until it is old enough', 'keep-waiting', { ecosystem: w.ecosystem, package: w.package, version: w.version });
+export const pause = () => (app.data?.status.paused_until ? act('New versions wait again', 'resume') : act('New versions come through for 15 minutes', 'allow-all', { minutes: 15 }));
+export const turnOn = () => act('Protection is on', 'protection', { on: true });
+export const openSettings = () => call('open_settings').catch((e) => fail(e));
+export async function copy(text: string, what: string) {
+  await navigator.clipboard.writeText(text);
+  toast(`${what} copied`);
+}

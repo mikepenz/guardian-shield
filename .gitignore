@@ -1,0 +1,8 @@
+target/
+macos/build/
+xcuserdata/
+.DS_Store
+.remember/
+node_modules/
+dist/
+dist-preview/

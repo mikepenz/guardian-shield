@@ -1,0 +1,68 @@
+<script lang="ts">
+  import Icon from '../lib/Icon.svelte';
+  import { app, asking, go, isOff, outdated } from '../lib/state.svelte';
+  import { ago, clock, folder, plural, words } from '../lib/text';
+
+  const d = $derived(app.data!);
+  const waiting = $derived(asking());
+  const total = $derived(d.lanes.reduce((a, l) => a + l.bars.reduce((x, y) => x + y, 0), 0));
+  const malware = $derived(d.blocked.filter((b) => b.reason === 'malware' && d.now - b.at < 86_400).length);
+  const title = $derived(
+    isOff() ? 'Protection is off.'
+      : d.status.paused_until ? `The ${d.status.wait_days}-day wait is paused.`
+      : d.malware.length ? `${words(d.malware.length, 'package is', 'packages are')} malware.`
+      : waiting.length ? `${words(waiting.length, 'package is', 'packages are')} waiting for you.`
+      : 'Nothing needs you.');
+  const text = $derived(
+    isOff() ? 'Packages download unchecked, malware included.'
+      : d.status.paused_until ? `New versions come through until ${clock(d.status.paused_until)}. Known malware is still blocked.`
+      : d.malware.length ? 'They were downloaded before this was known. Look at them first.'
+      : (total ? `${plural(total, 'download')} came through checked in the last 24 hours.` : 'No package was downloaded in the last 24 hours.')
+        + (malware ? ` ${words(malware, 'malware download was', 'malware downloads were')} stopped.` : ''));
+  const label = (hours: number) => clock(d.now - hours * 3600);
+  const rows = $derived([
+    ...(outdated() ? [{ title: 'Finish the update', text: 'A part of Guardian Shield is still the old version', go: () => go('setup') }] : []),
+    ...d.malware.map((m) => ({ title: `${m.package} is malware`, text: m.projects.map(folder).join(', ') || m.version, go: () => go('packages', '', 'problem') })),
+    ...waiting.slice(0, 4).map((w) => ({ title: w.package, text: w.fixes.length ? 'Fixes a known problem' : w.published ? `Came out ${ago(w.published, d.now)}` : 'Has no known publish date', go: () => go('approvals', w.id) })),
+    ...(d.problems ? [{ title: `${plural(d.problems, 'package has', 'packages have')} known problems`, text: d.fixable === d.problems ? 'All have a fixed version' : `${d.fixable.toLocaleString('en-US')} have a fixed version`, go: () => go('packages', '', 'problem') }] : []),
+    ...[...new Map(d.not_set_up.map((t) => [t.tool.split(' > ').at(-1), t])).entries()].slice(0, 3).map(([tool, t]) => ({ title: `${tool || 'A program'} isn’t set up yet`, text: `It rejects the certificate for ${t.host}`, go: () => go('setup') })),
+  ]);
+</script>
+
+<div class="head"><div><h1>{title}</h1><p class="lead">{text}</p></div></div>
+<div class="cols">
+  <div>
+    <section class="sec">
+      <header><h3>Last 24 hours</h3><span>Files downloaded</span></header>
+      <div class="card">
+        {#each d.lanes as l (l.id)}
+          {@const max = Math.max(...l.bars, 1)}
+          {@const n = l.bars.reduce((a, b) => a + b, 0)}
+          <button class="lane" onclick={() => go('packages', '', 'all', l.id)} aria-label="{l.name}: {n} files in 24 hours">
+            <span><b>{l.name}</b><small>{l.projects ? plural(l.projects, 'project') : n ? '' : 'Quiet'}</small></span>
+            <span class="track">
+              {#each l.bars as b, i}{#if b}<i style="left:{(i / 24) * 100 + 0.5}%;height:{Math.max(10, (b / max) * 84)}%"></i>{/if}{/each}
+              {#each l.marks as m}<u class:bad={m.bad} style="left:{((m.hour + 0.5) / 24) * 100}%"></u>{/each}
+            </span>
+            <span class="num">{n.toLocaleString('en-US')}</span>
+          </button>
+        {/each}
+        <div class="axis"><span></span><div>{#each [24, 12] as h}<span>{label(h)}</span>{/each}<em>Now</em></div><span></span></div>
+      </div>
+      <div class="key"><span><i></i>Checked and passed</span><span><i class="h"></i>Had to wait</span><span><i class="b"></i>Blocked</span></div>
+      <p class="key">Homebrew, Swift and Ruby packages aren’t protected yet.</p>
+    </section>
+  </div>
+  <div>
+    <section class="sec">
+      <header><h3>Needs you</h3></header>
+      <div class="card">
+        {#each rows as r}
+          <button class="row" onclick={r.go}><span class="m"><b>{r.title}</b><small>{r.text}</small></span><Icon name="chev" size={15} tone="dim" /></button>
+        {:else}
+          <p class="empty">All done.</p>
+        {/each}
+      </div>
+    </section>
+  </div>
+</div>

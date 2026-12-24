@@ -1,0 +1,488 @@
+//! The app: windows, menu bar icon and notifications. All decisions are made by the background service.
+
+mod bridge;
+mod service;
+
+use serde_json::{Value, json};
+use std::{
+    path::PathBuf,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicI64, Ordering},
+    },
+    time::{Duration, SystemTime},
+};
+use tauri::{
+    ActivationPolicy, AppHandle, Theme, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    image::Image,
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    window::{Effect, EffectState, EffectsBuilder},
+};
+
+type Result<T> = std::result::Result<T, String>;
+static APP: OnceLock<AppHandle> = OnceLock::new();
+/// Only one round of notifications at a time, or one could be shown twice.
+static NOTICING: AtomicBool = AtomicBool::new(false);
+/// When the pause ends that the menu bar icon shows. 0 without one.
+static PAUSED_UNTIL: AtomicI64 = AtomicI64::new(0);
+/// Where the menu bar icon is, so the small window can hang below it.
+static ICON: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+fn main() {
+    if let Some(home) = std::env::var_os("HOME") {
+        let folder = PathBuf::from(home).join("Library/Logs/Guardian Shield");
+        let _ = std::fs::create_dir_all(&folder).and_then(|()| guardian_log::start(&folder.join("app.log")));
+    }
+    let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
+    let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![ask, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, open_link, theme, confirm_with, login])
+        .on_window_event(|window, event| match event {
+            // The menu bar icon stays, so protection and notifications go on.
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                api.prevent_close();
+                let _ = window.hide();
+                let _ = window.app_handle().set_activation_policy(ActivationPolicy::Accessory);
+            }
+            WindowEvent::Focused(false) if window.label() == "menu" => drop(window.hide()),
+            _ => {}
+        })
+        .setup(move |app| {
+            let app = app.handle().clone();
+            let _ = APP.set(app.clone());
+            app.set_activation_policy(ActivationPolicy::Accessory)?;
+            if let Some(command) = command.clone() {
+                // For `guardian on` and `guardian off`: no window, one line as the answer.
+                tauri::async_runtime::spawn(async move {
+                    println!("{}", match protection(command == "on").await {
+                        Ok(()) => "ok".to_owned(),
+                        Err(e) => explain(&e),
+                    });
+                    app.exit(0);
+                });
+                return Ok(());
+            }
+            start(&app)?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("the app starts");
+    app.run(|app, event| {
+        // A click on the icon in the Dock or in Finder.
+        if let RunEvent::Reopen { .. } = event {
+            show(app, "");
+        }
+    });
+}
+
+fn start(app: &AppHandle) -> tauri::Result<()> {
+    app.set_theme(look(&saved_theme(app)));
+    TrayIconBuilder::with_id("tray")
+        .icon_templated(icon("ok"))
+        .tooltip("Guardian Shield")
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
+                let (at, size) = (rect.position.to_physical::<f64>(1.0), rect.size.to_physical::<f64>(1.0));
+                *ICON.lock().unwrap() = Some((at.x + size.width / 2.0, at.y + size.height));
+                toggle_menu(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    let menu = WebviewWindowBuilder::new(app, "menu", WebviewUrl::App("index.html#menu".into()))
+        .title("Guardian Shield")
+        .inner_size(336.0, 300.0)
+        .decorations(false)
+        .transparent(true)
+        .shadow(true)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(false)
+        .effects(EffectsBuilder::new().effect(Effect::Popover).state(EffectState::Active).radius(14.0).build());
+    menu.build()?;
+    bridge::notifications(chosen);
+    let handle = app.clone();
+    std::thread::spawn(move || service::watch(|running| changed(&handle, running)));
+    show(app, "");
+    Ok(())
+}
+
+fn icon(state: &str) -> Image<'static> {
+    let png: &[u8] = match state {
+        "waiting" => include_bytes!("../icons/tray-waiting.png"),
+        "paused" => include_bytes!("../icons/tray-paused.png"),
+        "off" => include_bytes!("../icons/tray-off.png"),
+        _ => include_bytes!("../icons/tray-ok.png"),
+    };
+    Image::from_bytes(png).expect("our own icon")
+}
+
+/// Shows the main window, optionally at one screen.
+fn show(app: &AppHandle, screen: &str) {
+    let _ = app.set_activation_policy(ActivationPolicy::Regular);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = (w.show(), w.unminimize(), w.set_focus());
+        if !screen.is_empty() {
+            let _ = app.emit_to("main", "go", screen);
+        }
+        return;
+    }
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(format!("index.html#{screen}").into()))
+        .title("Guardian Shield")
+        .inner_size(1120.0, 780.0)
+        .min_inner_size(640.0, 480.0)
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .transparent(true)
+        .effects(EffectsBuilder::new().effect(Effect::Sidebar).state(EffectState::FollowsWindowActiveState).build())
+        .center();
+    if let Ok(w) = window.build() {
+        let _ = w.set_focus();
+    }
+}
+
+fn toggle_menu(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("menu") else { return };
+    if w.is_visible().unwrap_or(false) {
+        let _ = w.hide();
+        return;
+    }
+    place_menu(app);
+    let _ = (w.show(), w.set_focus());
+}
+
+fn place_menu(app: &AppHandle) {
+    let (Some(w), Some((x, y))) = (app.get_webview_window("menu"), *ICON.lock().unwrap()) else { return };
+    let Ok(size) = w.outer_size() else { return };
+    let (mut left, mut gap) = (x - f64::from(size.width) / 2.0, 6.0);
+    // On the screen with the icon, and never beyond its right edge.
+    let screens = w.available_monitors().unwrap_or_default();
+    if let Some(m) = screens.iter().find(|m| (f64::from(m.position().x)..f64::from(m.position().x) + f64::from(m.size().width)).contains(&x)) {
+        gap *= m.scale_factor();
+        left = left.min(f64::from(m.position().x) + f64::from(m.size().width) - f64::from(size.width) - gap);
+    }
+    let _ = w.set_position(PhysicalPosition::new(left, y + gap));
+}
+
+/// The service has something new, or it came or went.
+fn changed(app: &AppHandle, running: bool) {
+    let _ = app.emit("changed", running);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if NOTICING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (state, waiting) = notice(&app, running).await;
+        NOTICING.store(false, Ordering::Release);
+        if let Some(tray) = app.tray_by_id("tray") {
+            let _ = tray.set_icon_templated(Some(icon(state)));
+            let _ = tray.set_tooltip(Some(match state {
+                "waiting" => "Guardian Shield: a package waits for you",
+                "paused" => "Guardian Shield: the wait is paused",
+                "off" => "Guardian Shield: protection is off",
+                _ => "Guardian Shield",
+            }));
+        }
+        // The number on the icon in the Dock. It belongs to the app, so any window will do.
+        if let Some(w) = app.get_webview_window("menu") {
+            let _ = w.set_badge_count(i64::try_from(waiting).ok().filter(|n| *n > 0));
+        }
+    });
+}
+
+/// The service does not tell when a pause runs out, so look again then.
+fn look_again(app: &AppHandle, until: i64) {
+    if PAUSED_UNTIL.swap(until, Ordering::AcqRel) == until || until == 0 {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let end = SystemTime::UNIX_EPOCH + Duration::from_secs(until.unsigned_abs() + 1);
+        // In short steps, as a timer stands still while the Mac sleeps.
+        while let Ok(left) = end.duration_since(SystemTime::now()) {
+            tokio::time::sleep(left.min(Duration::from_secs(20))).await;
+            if PAUSED_UNTIL.load(Ordering::Acquire) != until {
+                return;
+            }
+        }
+        changed(&app, true);
+    });
+}
+
+/// Tells about what is new since the last time, also if the app was not running then. Returns the state of the icon and how many packages wait for an answer.
+async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
+    let file = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("/nonexistent")).join("noticed");
+    let since = std::fs::read_to_string(&file).ok().and_then(|t| t.trim().parse::<i64>().ok());
+    if !running {
+        return ("off", 0);
+    }
+    let Ok(n) = service::ask(json!({ "command": "notices", "since": since.unwrap_or(i64::MAX) })).await else { return ("off", 0) };
+    if let (Some(folder), Some(now)) = (file.parent(), n["now"].as_i64()) {
+        let _ = std::fs::create_dir_all(folder);
+        let _ = std::fs::write(&file, now.to_string());
+    }
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
+    let list = |k: &str| n[k].as_array().cloned().unwrap_or_default();
+    let place = |v: &Value| v["project"].as_str().and_then(|p| p.rsplit('/').next()).filter(|p| !p.is_empty()).map_or("Something on this Mac".to_owned(), str::to_owned);
+    let mut out = Vec::new();
+    for w in list("waiting").iter().take(3) {
+        let old = w["used"].as_str().map_or(String::new(), |v| format!(" {v} still works."));
+        let agent = if text(w, "note").is_empty() { "" } else { "An agent asks for it. " };
+        out.push(("waiting", w.clone(), format!("{} {} waits", text(w, "package"), text(w, "version")), format!("{agent}{} asked for it, but it is too new.{old}", place(w))));
+    }
+    for b in list("blocked").iter().take(3) {
+        let why = if b["reason"] == "malware" { "It is known malware." } else { "It was changed after it was published." };
+        out.push(("bad", b.clone(), format!("{} {} was blocked", text(b, "package"), text(b, "version")), format!("{why} {} asked for it.", place(b))));
+    }
+    if n["confirmation_reset"] == true {
+        out.push(("bad", json!({ "screen": "settings" }), "Your password can confirm again".into(), "An administrator reset “Fingerprint only”. If that wasn’t you, look into it.".into()));
+    }
+    let alerts = list("alerts");
+    for a in alerts.iter().filter(|a| a["malware"] == true).take(3) {
+        out.push(("bad", a.clone(), format!("{} {} is malware", text(a, "package"), text(a, "version")), "You downloaded it before this was known. See which projects use it.".into()));
+    }
+    // Many at once say one thing: have a look.
+    let rest = alerts.iter().filter(|a| a["malware"] != true).count();
+    if rest > 0 {
+        out.push(("bad", json!({ "screen": "packages" }), format!("{rest} new known {}", if rest == 1 { "problem" } else { "problems" }), "In packages your projects use.".into()));
+    }
+    for (kind, about, title, body) in out {
+        let id = format!("{}{}{}", text(&about, "ecosystem"), text(&about, "package"), text(&about, "version"));
+        let _ = bridge::call("notify", &json!({ "id": id, "kind": kind, "title": title, "body": body, "about": about.to_string() }).to_string()).await;
+    }
+    look_again(app, n["paused_until"].as_i64().unwrap_or(0));
+    if n["off"] == true || n["protection"] == "off" {
+        return ("off", 0);
+    }
+    let all = service::ask(json!({ "command": "notices", "since": 0 })).await.unwrap_or_default();
+    match all["waiting"].as_array().map_or(0, Vec::len) {
+        0 if n["paused_until"].is_i64() => ("paused", 0),
+        0 => ("ok", 0),
+        waiting => ("waiting", waiting),
+    }
+}
+
+/// A button of a notification was pressed.
+fn chosen(answer: &str) {
+    let (action, about) = answer.split_once(' ').unwrap_or((answer, "{}"));
+    let about: Value = serde_json::from_str(about).unwrap_or_default();
+    let command = |name: &str| json!({ "command": name, "ecosystem": about["ecosystem"], "package": about["package"], "version": about["version"] });
+    let command = match action {
+        "allow" => command("allow"),
+        "wait" => command("keep-waiting"),
+        _ => {
+            if let Some(app) = APP.get() {
+                show(app, about["screen"].as_str().unwrap_or("approvals"));
+            }
+            return;
+        }
+    };
+    tauri::async_runtime::spawn(service::act(command));
+}
+
+/// For the few errors that need more than their own words.
+fn explain(e: &str) -> String {
+    match e {
+        "cancelled" => "Cancelled. Nothing was changed.".into(),
+        "not-running" => "The background service is not running.".into(),
+        "needs-approval" => "macOS asks for your permission first: System Settings > General > Login Items & Extensions > Network Extensions.".into(),
+        "needs-restart" => "Restart the Mac to finish.".into(),
+        "no-fingerprint" => "Touch ID is not available. If it stays that way: sudo guardian reset-confirmation".into(),
+        "fingerprints-changed" => "The fingerprints of this Mac changed. If that was you: sudo guardian reset-confirmation".into(),
+        _ => e.into(),
+    }
+}
+
+/// Every question and command of the windows for the service.
+#[tauri::command]
+async fn ask(command: Value) -> Result<Value> {
+    if command["command"] == "protection" {
+        // The network extension belongs to it.
+        return protection(command["on"] == true).await.map(|()| json!({ "ok": true }));
+    }
+    service::act(command).await
+}
+
+#[tauri::command]
+async fn protection(on: bool) -> Result<()> {
+    let done = switch(on).await;
+    match &done {
+        Ok(()) => guardian_log::info!(on, "protection was switched"),
+        Err(e) => guardian_log::error!(on, "protection was not switched: {e}"),
+    }
+    done
+}
+
+async fn switch(on: bool) -> Result<()> {
+    if on {
+        bridge::call("activate", "").await?;
+        bridge::call("start", "").await?;
+        return service::act(json!({ "command": "protection", "on": true })).await.map(drop);
+    }
+    // Works without the service as well: then registries cannot be reached at all, and this is the way out.
+    match service::act(json!({ "command": "protection", "on": false })).await {
+        Err(e) if e != "not-running" => return Err(e),
+        _ => {}
+    }
+    bridge::call("stop", "").await.map(drop)
+}
+
+#[tauri::command]
+fn open_screen(app: AppHandle, screen: String) {
+    if let Some(w) = app.get_webview_window("menu") {
+        let _ = w.hide();
+    }
+    show(&app, &screen);
+}
+
+#[tauri::command]
+async fn open_settings() -> Result<()> {
+    bridge::call("open", "x-apple.systempreferences:com.apple.LoginItems-Settings.extension").await.map(drop)
+}
+
+/// Pages about packages and reports, in the browser.
+#[tauri::command]
+async fn open_link(url: String) -> Result<()> {
+    if !url.starts_with("https://") {
+        return Err("only web pages can be opened".into());
+    }
+    bridge::call("open", &url).await.map(drop)
+}
+
+fn theme_file(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_data_dir().ok()?.join("theme"))
+}
+
+fn saved_theme(app: &AppHandle) -> String {
+    theme_file(app).and_then(|f| std::fs::read_to_string(f).ok()).filter(|t| look(t).is_some()).unwrap_or_else(|| "system".into())
+}
+
+fn look(name: &str) -> Option<Theme> {
+    match name {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    }
+}
+
+/// Which look the windows have. With a name, changes it.
+#[tauri::command]
+fn theme(app: AppHandle, name: Option<String>) -> Result<String> {
+    if let Some(name) = name {
+        let file = theme_file(&app).ok_or("no folder for settings")?;
+        std::fs::create_dir_all(file.parent().ok_or("no folder for settings")?).and_then(|()| std::fs::write(&file, &name)).map_err(|e| e.to_string())?;
+        app.set_theme(look(&name));
+    }
+    Ok(saved_theme(&app))
+}
+
+/// The small window is as high as its content.
+#[tauri::command]
+fn menu_size(app: AppHandle, height: f64) {
+    if let Some(w) = app.get_webview_window("menu") {
+        let _ = w.set_size(LogicalSize::new(336.0, height.clamp(80.0, 700.0)));
+        place_menu(&app);
+    }
+}
+
+fn tools() -> Result<Vec<guardian_setup::Tool>> {
+    let home = std::env::var_os("HOME").ok_or("no home folder")?;
+    guardian_setup::check(&PathBuf::from(home), &std::env::var("SHELL").unwrap_or_default(), &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn setup_state() -> Result<Value> {
+    use guardian_setup::State;
+    let running = guardian_setup::service::is_running();
+    let tools: Vec<Value> = if running { tools()? } else { Vec::new() }
+        .iter()
+        .map(|t| {
+            let (state, why) = match &t.state {
+                State::Ready => ("ready", ""),
+                State::Change { .. } => ("change", ""),
+                State::Conflict(why) => ("conflict", why.as_str()),
+            };
+            json!({ "name": t.name, "file": t.file.display().to_string(), "lines": t.lines, "state": state, "why": why })
+        })
+        .collect();
+    let current = || {
+        let ours = std::env::current_exe().ok()?.with_file_name("guardiand");
+        Some(std::fs::read(ours).ok()? == std::fs::read(format!("{}/bin/guardiand", guardian_setup::FOLDER)).ok()?)
+    };
+    Ok(json!({
+        "service": running && current() == Some(true),
+        "installed": running,
+        "trusted": guardian_setup::service::is_trusted(),
+        "extension": bridge::call("extension", "").await.unwrap_or_default(),
+        "extension_old": bridge::call("extension-version", "").await.is_ok_and(|v| v == "old"),
+        "command": guardian_setup::service::is_linked(),
+        "fingerprint": bridge::call("has-fingerprint", "").await.is_ok(),
+        "tools": tools,
+        "login": bridge::call("login", "").await.unwrap_or_default() == "on",
+    }))
+}
+
+/// Changes the settings files as shown before.
+#[tauri::command]
+fn setup_apply() -> Result<()> {
+    for t in tools()? {
+        if matches!(t.state, guardian_setup::State::Change { .. }) {
+            guardian_setup::apply(&t).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn confirm_with(fingerprint: bool) -> Result<Value> {
+    service::confirm_with(fingerprint).await
+}
+
+#[tauri::command]
+async fn install_service() -> Result<()> {
+    use guardian_setup::service;
+    as_admin("service install without-trust", "Guardian Shield installs its background service.").await?;
+    if service::is_trusted() {
+        return Ok(());
+    }
+    let trusted = tauri::async_runtime::spawn_blocking(|| service::trust().map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
+    trusted.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))
+}
+
+#[tauri::command]
+async fn install_command() -> Result<()> {
+    as_admin("command install", "Guardian Shield adds the guardian command to your terminal.").await
+}
+
+#[tauri::command]
+async fn remove_command() -> Result<()> {
+    as_admin("command remove", "Guardian Shield removes the guardian command from your terminal.").await
+}
+
+/// Takes our lines out of the settings files again.
+#[tauri::command]
+fn setup_undo() -> Result<()> {
+    let home = std::env::var_os("HOME").ok_or("no home folder")?;
+    let files = guardian_setup::undo(&PathBuf::from(home)).map_err(|e| e.to_string())?;
+    guardian_log::info!("tools disconnected: {files:?}");
+    Ok(())
+}
+
+/// macOS asks for an administrator. The program next to this one does the rest.
+async fn as_admin(command: &'static str, prompt: &'static str) -> Result<()> {
+    let program = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("guardian");
+    // The path goes in as an argument and is quoted there, so nothing in it can become a command.
+    let script = format!("on run a\ndo shell script quoted form of (item 1 of a) & \" {command}\" with prompt \"{prompt}\" with administrator privileges\nend run");
+    let run = move || std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).arg(program).output();
+    let out = tauri::async_runtime::spawn_blocking(run).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let why = String::from_utf8_lossy(&out.stderr);
+    guardian_log::error!(command, "as administrator: {}", why.trim());
+    Err(if why.contains("-128") { "cancelled".into() } else { why.trim().to_owned() })
+}
+
+#[tauri::command]
+async fn login(on: bool) -> Result<bool> {
+    bridge::call("login", if on { "on" } else { "off" }).await.map(|s| s == "on")
+}

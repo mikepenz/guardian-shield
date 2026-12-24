@@ -1,0 +1,9 @@
+#!/bin/sh
+# Faster local builds: nightly Cargo decides by content, not file time, what to rebuild.
+# The compiler stays the stable one from rust-toolchain.toml. Without the nightly, plain Cargo runs.
+NIGHTLY=nightly-2026-12-14
+cd "$(dirname "$0")/.." || exit 1
+stable=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+case "$1" in clippy|fmt) exec cargo "$@" ;; esac
+rustc=$(rustup which rustc --toolchain "$stable" 2>/dev/null) && rustup run "$NIGHTLY" cargo --version >/dev/null 2>&1 || exec cargo "$@"
+RUSTC=$rustc RUSTDOC=${rustc%rustc}rustdoc CARGO_UNSTABLE_CHECKSUM_FRESHNESS=true exec cargo "+$NIGHTLY" "$@"

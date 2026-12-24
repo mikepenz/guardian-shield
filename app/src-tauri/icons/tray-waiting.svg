@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" width="36" height="36">
+<mask id="dot" maskUnits="userSpaceOnUse" x="0" y="0" width="36" height="36"><path fill="#fff" d="M0 0H36V36H0Z"/><circle cx="30.500" cy="5.500" r="7.500"/></mask>
+<g mask="url(#dot)">
+<path fill-rule="evenodd" d="M18 1.5L32 6V17C32 25.200 26.500 31.200 18 34.500C9.500 31.200 4 25.200 4 17V6ZM18 4.700L29 8.200V17C29 23.500 24.800 28.400 18 31.300C11.200 28.400 7 23.500 7 17V8.200Z"/>
+</g>
+<path d="M10 10H14V13H16V9H20V13H22V10H26V17H10Z"/>
+<path d="M12 19H24V22H22V32L18 33.500L14 32V22H12Z"/>
+<circle cx="30.500" cy="5.500" r="5"/>
+</svg>

@@ -1,0 +1,55 @@
+<script lang="ts">
+  import { ask, type Packages } from '../lib/api';
+  import Icon from '../lib/Icon.svelte';
+  import Pick from '../lib/Pick.svelte';
+  import { app } from '../lib/state.svelte';
+  import { folder, home, names, span, tone } from '../lib/text';
+
+  let search = $state('');
+  let data = $state<Packages | null>(null);
+  const or = (v: string) => (v === 'all' ? null : v);
+  $effect(() => {
+    void app.version;
+    const question = { search, ecosystem: or(app.ecosystem), project: or(app.project), state: app.filter };
+    let current = true;
+    // Waits for the end of a word.
+    const timer = setTimeout(async () => {
+      const answer = await ask<Packages>('packages', question).catch(() => null);
+      if (current && answer) data = answer;
+    }, search ? 120 : 0);
+    return () => { current = false; clearTimeout(timer); };
+  });
+  const STATES = [['all', 'All'], ['problem', 'Known problems'], ['waiting', 'Waiting'], ['blocked', 'Blocked']];
+  const filtered = $derived(!!search || app.filter !== 'all' || app.ecosystem !== 'all' || app.project !== 'all');
+  function reset() { search = ''; Object.assign(app, { filter: 'all', ecosystem: 'all', project: 'all' }); }
+</script>
+
+<div class="head"><div><h1>Packages</h1><p class="lead">Everything your projects have used, checked against new reports.</p></div></div>
+<div class="bar">
+  <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Find a package" aria-label="Search packages" bind:value={search} /></label>
+  <Pick label="Project" all="All projects" value={app.project} options={(data?.projects ?? []).map((p) => ({ id: p.path, name: folder(p.path), note: home(p.path), n: p.n }))} pick={(id) => (app.project = id)} />
+  <Pick label="Ecosystem" all="All ecosystems" value={app.ecosystem} options={data?.ecosystems ?? []} pick={(id) => (app.ecosystem = id)} />
+  <span class="sp"></span>
+  <div class="seg" role="group" aria-label="State">
+    {#each STATES as [id, name]}<button aria-pressed={app.filter === id} onclick={() => (app.filter = id)}>{name}</button>{/each}
+  </div>
+</div>
+{#if data}
+  <div class="card">
+    {#each data.packages as p}
+      <button class="row" onclick={() => (app.details = { ecosystem: p.ecosystem, package: p.package, version: p.version })}>
+        <span class="eco">{p.name}</span>
+        <span class="m"><b>{p.package} <span class="tag">{p.version}</span></b><small>{names(p.projects)}{(p.problems ?? 0) > 1 ? `, ${p.problems} known problems` : ''}</small></span>
+        {#if p.state === 'problem'}
+          <span class="tag">{p.fixed_in ? `Update to ${p.fixed_in}` : 'No full fix yet'}</span><span class="st {tone(p)}">{p.malware ? 'Malware' : p.severity === 'Unknown' ? 'Not rated' : p.severity}</span>
+        {:else if p.state === 'waiting'}<span class="st held">{p.allowed_at ? `${span(p.allowed_at - app.data!.now)} left` : 'No date'}</span>
+        {:else if p.state === 'blocked'}<span class="st bad">{p.reason === 'malware' ? 'Malware blocked' : 'Blocked'}</span>
+        {:else}<span class="st">Fine</span>{/if}
+        <Icon name="chev" size={14} tone="dim" />
+      </button>
+    {:else}
+      <div class="empty"><p>{filtered ? 'No packages match.' : 'Nothing here yet.'}</p>{#if filtered}<button class="btn sm" style="margin-top:12px" onclick={reset}>Clear filters</button>{/if}</div>
+    {/each}
+  </div>
+  {#if data.total > data.packages.length}<p class="key">Showing {data.packages.length} of {data.total.toLocaleString('en-US')}. Search or filter to find the others.</p>{/if}
+{/if}

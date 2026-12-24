@@ -1,0 +1,192 @@
+import AppKit
+import LocalAuthentication
+import NetworkExtension
+import ServiceManagement
+import SystemExtensions
+import UserNotifications
+
+// Everything that only Apple's Swift frameworks offer. Rust calls `gs_bridge` and gets exactly one answer per call.
+
+public typealias Reply = @convention(c) (UInt64, Bool, UnsafePointer<CChar>) -> Void
+public typealias Chosen = @convention(c) (UnsafePointer<CChar>) -> Void
+private let extensionID = "com.mikepenz.guardianshield.network"
+
+private struct Call {
+    let id: UInt64, reply: Reply
+    func callAsFunction(_ ok: Bool, _ text: String = "") { text.withCString { reply(id, ok, $0) } }
+}
+
+@_cdecl("gs_bridge") public func bridge(_ command: UnsafePointer<CChar>, _ argument: UnsafePointer<CChar>, _ id: UInt64, _ reply: @escaping Reply) {
+    let command = String(cString: command), argument = String(cString: argument), call = Call(id: id, reply: reply)
+    DispatchQueue.main.async {
+        switch command {
+        case "confirm": confirm(argument, .deviceOwnerAuthentication, call)
+        case "fingerprint": confirm(argument, .deviceOwnerAuthenticationWithBiometrics, call)
+        case "has-fingerprint": call(LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil))
+        case "extension-version": version(call)
+        case "activate": Request.submit(.activationRequest(forExtensionWithIdentifier: extensionID, queue: .main), call)
+        case "start": start(call)
+        case "stop": stop(call)
+        case "extension": status(call)
+        case "notify": notify(argument, call)
+        case "open": call(URL(string: argument).map(NSWorkspace.shared.open) ?? false)
+        case "login": login(argument, call)
+        default: call(false, "unknown command")
+        }
+    }
+}
+
+// MARK: Touch ID, or the password of the Mac
+
+/// With a fingerprint, the answer says which set of fingerprints this Mac knows. It changes when one is added.
+private func confirm(_ reason: String, _ policy: LAPolicy, _ call: Call) {
+    let context = LAContext(), finger = policy == .deviceOwnerAuthenticationWithBiometrics
+    // No button for the password.
+    if finger { context.localizedFallbackTitle = "" }
+    context.evaluatePolicy(policy, localizedReason: reason) { ok, error in
+        if ok { return call(true, finger ? context.domainState.biometry.stateHash?.base64EncodedString() ?? "" : "") }
+        switch (error as? LAError)?.code {
+        case .userCancel, .appCancel, .systemCancel: call(false, "cancelled")
+        case .biometryLockout: call(false, "Too many attempts. Lock the screen, unlock it with your password, then try again")
+        case .biometryNotAvailable, .biometryNotEnrolled: call(false, "no-fingerprint")
+        default: call(false, error?.localizedDescription ?? "not confirmed")
+        }
+    }
+}
+
+// MARK: Network extension
+
+private final class Request: NSObject, OSSystemExtensionRequestDelegate {
+    /// macOS does not keep them alive.
+    private static var running: [Request] = []
+    private var call: Call?
+    static func submit(_ request: OSSystemExtensionRequest, _ call: Call) {
+        let me = Request()
+        me.call = call
+        running.append(me)
+        request.delegate = me
+        OSSystemExtensionManager.shared.submitRequest(request)
+    }
+    private func finish(_ ok: Bool, _ text: String = "") {
+        call?(ok, text)
+        call = nil
+        Self.running.removeAll { $0 === self }
+    }
+    /// Whether the version that runs is the one in this app.
+    func request(_ r: OSSystemExtensionRequest, foundProperties found: [OSSystemExtensionProperties]) {
+        let ours = Bundle(url: Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions/\(extensionID).systemextension"))
+        let version = ours?.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        let active = found.first { $0.isEnabled && !$0.isUninstalling }
+        finish(true, active == nil || version == nil ? "" : active!.bundleVersion == version ? "current" : "old")
+    }
+    func request(_ r: OSSystemExtensionRequest, actionForReplacingExtension old: OSSystemExtensionProperties,
+                 withExtension new: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction { .replace }
+    func requestNeedsUserApproval(_ r: OSSystemExtensionRequest) { finish(false, "needs-approval") }
+    func request(_ r: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        finish(result == .completed, result == .completed ? "" : "needs-restart")
+    }
+    func request(_ r: OSSystemExtensionRequest, didFailWithError error: Error) { finish(false, error.localizedDescription) }
+}
+
+private func version(_ call: Call) { Request.submit(.propertiesRequest(forExtensionWithIdentifier: extensionID, queue: .main), call) }
+
+private func manager(_ call: Call, _ body: @escaping (NETransparentProxyManager?) -> Void) {
+    NETransparentProxyManager.loadAllFromPreferences { list, error in
+        if let error { return call(false, error.localizedDescription) }
+        body(list?.first as? NETransparentProxyManager)
+    }
+}
+
+private func start(_ call: Call) {
+    manager(call) { existing in
+        let m = existing ?? NETransparentProxyManager()
+        let config = NETunnelProviderProtocol()
+        config.providerBundleIdentifier = extensionID
+        config.serverAddress = "Guardian Shield"
+        m.protocolConfiguration = config
+        m.localizedDescription = "Guardian Shield"
+        m.isEnabled = true
+        m.saveToPreferences { error in
+            if let error { return call(false, error.localizedDescription) }
+            m.loadFromPreferences { error in
+                if let error { return call(false, error.localizedDescription) }
+                do { try m.connection.startVPNTunnel() } catch { return call(false, error.localizedDescription) }
+                wait(m, .connected, call)
+            }
+        }
+    }
+}
+
+private func stop(_ call: Call) {
+    manager(call) { m in
+        guard let m, m.connection.status != .disconnected, m.connection.status != .invalid else { return call(true) }
+        m.connection.stopVPNTunnel()
+        wait(m, .disconnected, call)
+    }
+}
+
+private func wait(_ m: NETransparentProxyManager, _ wanted: NEVPNStatus, _ call: Call, _ tries: Int = 60) {
+    if m.connection.status == wanted { return call(true) }
+    if tries == 0 { return call(false, "the network extension did not answer") }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { wait(m, wanted, call, tries - 1) }
+}
+
+private func status(_ call: Call) {
+    manager(call) { m in call(true, m == nil ? "missing" : m!.connection.status == .connected ? "on" : "off") }
+}
+
+// MARK: Start with the Mac
+
+private func login(_ argument: String, _ call: Call) {
+    do {
+        if argument == "on" { try SMAppService.mainApp.register() }
+        if argument == "off" { try SMAppService.mainApp.unregister() }
+        call(true, SMAppService.mainApp.status == .enabled ? "on" : "off")
+    } catch { call(false, error.localizedDescription) }
+}
+
+// MARK: Notifications
+
+private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = Notifications()
+    var chosen: Chosen?
+    /// Reports the button that was pressed, together with what the notification was about.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let about = response.notification.request.content.userInfo["about"] as? String ?? "{}"
+        let action = response.actionIdentifier == UNNotificationDefaultActionIdentifier ? "open" : response.actionIdentifier
+        if response.actionIdentifier != UNNotificationDismissActionIdentifier { "\(action) \(about)".withCString { chosen?($0) } }
+        done()
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list, .sound])
+    }
+}
+
+@_cdecl("gs_notifications") public func notifications(_ chosen: @escaping Chosen) {
+    let center = UNUserNotificationCenter.current()
+    Notifications.shared.chosen = chosen
+    center.delegate = Notifications.shared
+    center.setNotificationCategories([
+        UNNotificationCategory(identifier: "waiting", actions: [
+            UNNotificationAction(identifier: "allow", title: "Allow this version"),
+            UNNotificationAction(identifier: "wait", title: "Keep waiting"),
+        ], intentIdentifiers: []),
+        UNNotificationCategory(identifier: "bad", actions: [UNNotificationAction(identifier: "open", title: "See what to do", options: .foreground)], intentIdentifiers: []),
+    ])
+}
+
+/// Takes `id`, `title`, `body`, `kind` and `about`. The same id replaces an earlier notification.
+private func notify(_ json: String, _ call: Call) {
+    guard let n = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String] else { return call(false, "unreadable") }
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+        guard allowed else { return call(false, "not allowed") }
+        let content = UNMutableNotificationContent()
+        content.title = n["title"] ?? ""
+        content.body = n["body"] ?? ""
+        content.categoryIdentifier = n["kind"] ?? ""
+        content.userInfo = ["about": n["about"] ?? "{}"]
+        if n["kind"] == "bad" { content.sound = .default }
+        center.add(UNNotificationRequest(identifier: n["id"] ?? UUID().uuidString, content: content, trigger: nil)) { call($0 == nil, $0?.localizedDescription ?? "") }
+    }
+}

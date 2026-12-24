@@ -1,0 +1,6 @@
+# Our own dependencies follow the rule the app enforces: nothing younger than 7 days.
+[registry]
+global-min-publish-age = "7 days"
+
+[resolver]
+incompatible-publish-age = "deny"
