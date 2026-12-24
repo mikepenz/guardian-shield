@@ -146,6 +146,8 @@ fn show(app: &AppHandle, screen: &str) {
         .title("Guardian Shield")
         .inner_size(1120.0, 780.0)
         .min_inner_size(640.0, 480.0)
+        // On a small screen the window would start larger than it.
+        .prevent_overflow()
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .transparent(true)

@@ -170,6 +170,9 @@ private func start(_ call: Call) {
         m.protocolConfiguration = config
         m.localizedDescription = "Guardian Shield"
         m.isEnabled = true
+        // Otherwise it stays off after a crash, and nothing is checked until somebody notices.
+        m.onDemandRules = [NEOnDemandRuleConnect()]
+        m.isOnDemandEnabled = true
         m.saveToPreferences { error in
             if let error { return call(false, error.localizedDescription) }
             m.loadFromPreferences { error in
@@ -183,9 +186,19 @@ private func start(_ call: Call) {
 
 private func stop(_ call: Call) {
     manager(call) { m in
-        guard let m, m.connection.status != .disconnected, m.connection.status != .invalid else { return call(true) }
-        m.connection.stopVPNTunnel()
-        wait(m, .disconnected, call)
+        guard let m else { return call(true) }
+        let end = {
+            guard m.connection.status != .disconnected, m.connection.status != .invalid else { return call(true) }
+            m.connection.stopVPNTunnel()
+            wait(m, .disconnected, call)
+        }
+        guard m.isOnDemandEnabled else { return end() }
+        // First, or macOS starts it again at once.
+        m.isOnDemandEnabled = false
+        m.saveToPreferences { error in
+            if let error { return call(false, error.localizedDescription) }
+            end()
+        }
     }
 }
 

@@ -168,6 +168,8 @@ The code contains no telemetry, crash reporting or update check. These are the c
 - Maven downloads are not verified unless you allow only signed ones, and their dates rest on file dates that the server reports.
 - One exception is built in: the Android emulator, identified by its code signature, reaches `dl.google.com` unchecked (`crates/guardiand/src/exceptions`). Google signs it in a way that lets other programs of the same user load code into it, so such a program can use this exception too. It leads to Google's server only.
 - A connection to a registry that names another server in its greeting, or none, is refused. If macOS tells us only an address, that is not possible, since other sites can share it with a registry. HTTP/3 to a registry is refused, so tools go on with TCP. Containers can still use it.
+- Connections are recognized by the name a program asks macOS for. A program that connects straight to an address that it found in another way can reach a registry unchecked. Package managers ask macOS. Watching the addresses as well would put unrelated sites that share them behind the service, and refuse them while it is not running.
+- When the extension ends unexpectedly, macOS starts it again. In our test, connections were refused for about a second meanwhile, and none got past.
 - When the service ends in an orderly way, such as during an update, containers reach registries directly until it runs again. After a crash they reach nothing until then.
 - A configured mirror is trusted completely.
 - **Homebrew:** its ready-made packages (bottles) are compared with their checksum, dated and recorded. New versions do not wait unless you turn that on, since Homebrew cannot install an older one. There is no public list of known problems for Homebrew packages, so malware among them is not recognized. Apps (casks) and packages that are built from source come from other servers and are not checked.
@@ -176,7 +178,7 @@ The code contains no telemetry, crash reporting or update check. These are the c
 - `ghcr.io` also serves container images. Only connections of Homebrew's own Ruby, and what it starts, are read there; all others are passed on unread. A program can avoid that check by not being Homebrew (`Ecosystem::only_for`). While the service is not running, all connections of this Mac to `ghcr.io` are refused.
 - The history detects careless changes, not a determined administrator.
 - The service handles untrusted data as root, without a sandbox of its own.
-- Behavior that depends on macOS, such as how the extension matches connections and how name constraints are enforced, was taken as documented and not tested for this document.
+- How the extension matches connections, and what happens when it or the service is killed, was tried in a virtual machine with macOS 27 and System Integrity Protection off. How macOS enforces name constraints was taken as documented. A test that finds nothing does not prove that there is nothing.
 
 ## How to report a vulnerability
 
