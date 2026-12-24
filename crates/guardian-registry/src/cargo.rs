@@ -1,10 +1,13 @@
 //! crates.io: sparse index and crate downloads.
 
-use crate::{Algorithm, Ecosystem, Listing, Proof, Registry, Release, Request, text};
+use crate::{Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, text};
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Ordering};
 
 pub struct Cargo;
+
+/// How `Cargo.lock` names crates.io, with the Git index and with the sparse one.
+const CRATES_IO: [&str; 2] = ["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"];
 
 #[derive(Deserialize)]
 struct Line<'a> {
@@ -105,6 +108,45 @@ impl Ecosystem for Cargo {
         let line = lines(listing).filter_map(|l| serde_json::from_slice::<Line>(l).ok()).find(|l| l.vers == version)?;
         Some(Proof { algorithm: Algorithm::Sha256, digest: text::hex(&line.cksum)?, signature: None })
     }
+
+    fn lockfiles(&self) -> &'static [&'static str] { &["Cargo.lock"] }
+    fn locked(&self, _file: &str, body: &[u8]) -> Vec<Pin> {
+        let (mut pins, mut entry) = (Vec::new(), None::<[&str; 3]>);
+        // The extra table at the end closes the last package.
+        for line in std::str::from_utf8(body).unwrap_or_default().lines().chain(["["]) {
+            if line.starts_with('[') {
+                if let Some([name, version, source]) = entry.take()
+                    && CRATES_IO.contains(&source)
+                    && !name.is_empty()
+                    && !version.is_empty()
+                {
+                    pins.push(Pin { package: self.normalize(name), version: String::from(version) });
+                }
+                entry = (line.trim_end() == "[[package]]").then_some([""; 3]);
+            } else if let Some(entry) = &mut entry
+                && let Some((key, value)) = line.split_once(" = ")
+                && let Some(i) = ["name", "version", "source"].iter().position(|k| *k == key)
+            {
+                entry[i] = value.trim_end().trim_matches('"');
+            }
+        }
+        pins.sort_unstable();
+        pins.dedup();
+        pins
+    }
+
+    fn caches(&self) -> &'static [Cache] { &[Cache { folder: ".cargo/registry/cache", depth: 1, read: false }] }
+    fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> {
+        let (index, file) = path.split_once('/')?;
+        // Other registries have folders here too. The second name is crates.io through Git.
+        if !index.starts_with("index.crates.io-") && index != "github.com-1ecc6299db9ec823" {
+            return None;
+        }
+        let file = file.strip_suffix(".crate").filter(|f| !f.contains('/'))?;
+        // Names and versions can both have hyphens, as in `a-1-2.0.0-rc.1`.
+        let (at, _) = file.match_indices('-').find(|(i, _)| semver::Version::parse(&file[i + 1..]).is_ok())?;
+        (at > 0).then(|| Pin { package: self.normalize(&file[..at]), version: file[at + 1..].into() })
+    }
 }
 
 #[cfg(test)]
@@ -132,5 +174,41 @@ mod tests {
         assert_eq!((l.releases[0].published, l.releases[1].published), (Some(1_704_067_200), None));
         assert_eq!(Cargo.hide(body, &[false, true]).unwrap(), body[..body.iter().position(|b| *b == b'\n').unwrap() + 1]);
         assert_eq!(Cargo.proof(body, "1.0.0", "").unwrap().digest, [0, 255]);
+    }
+
+    fn pin(package: &str, version: &str) -> Pin {
+        Pin { package: package.into(), version: version.into() }
+    }
+
+    #[test]
+    fn lockfile_pins_only_crates_io() {
+        let entry = |name: &str, version: &str, source: &str| format!("[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n{source}dependencies = [\n \"other\",\n]\n\n");
+        let from = |s: &str| format!("source = \"{s}\"\n");
+        let body = [
+            "# generated\nversion = 4\n\n".into(),
+            entry("zeta", "2.0.0", &from(CRATES_IO[1])),
+            entry("Alpha-One", "1.0.0-rc.1+b", &from(CRATES_IO[0])),
+            entry("zeta", "2.0.0", &from(CRATES_IO[0])),
+            entry("local", "0.1.0", ""),
+            entry("forked", "0.1.0", &from("git+https://example.invalid/forked#abc")),
+            entry("private", "0.1.0", &from("registry+https://example.invalid/index")),
+            format!("[[patch.unused]]\nname = \"unused\"\nversion = \"1.0.0\"\n{}", from(CRATES_IO[0])),
+            entry("last", "3.0.0", &from(CRATES_IO[1])),
+        ]
+        .concat();
+        let expected = [pin("alpha-one", "1.0.0-rc.1+b"), pin("last", "3.0.0"), pin("zeta", "2.0.0")];
+        assert_eq!(Cargo.locked("Cargo.lock", body.as_bytes()), expected);
+        assert_eq!(Cargo.locked("Cargo.lock", body.replace('\n', "\r\n").as_bytes()), expected);
+    }
+
+    #[test]
+    fn cached_crates() {
+        let c = |p| Cargo.cached(&Cargo.caches()[0], p, b"");
+        assert_eq!(c("index.crates.io-0123456789abcdef/Some_Name-1.2.3.crate"), Some(pin("some_name", "1.2.3")));
+        assert_eq!(c("github.com-1ecc6299db9ec823/ab-1-0.10.0.crate"), Some(pin("ab-1", "0.10.0")));
+        assert_eq!(c("index.crates.io-0123456789abcdef/a-b-1.0.0-rc.1+x-2.crate"), Some(pin("a-b", "1.0.0-rc.1+x-2")));
+        for p in ["example.invalid-0123456789abcdef/a-1.0.0.crate", "github.com-0000000000000000/a-1.0.0.crate", "index.crates.io-0/a.crate", "index.crates.io-0/-1.0.0.crate", "index.crates.io-0/a-1.0.0.tmp", "a-1.0.0.crate"] {
+            assert_eq!(c(p), None, "{p}");
+        }
     }
 }

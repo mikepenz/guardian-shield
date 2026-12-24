@@ -1,6 +1,6 @@
 //! Maven repositories, used by Gradle and Maven.
 
-use crate::{Algorithm, Dates, Ecosystem, Listing, Registry, Release, Request, text};
+use crate::{Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Registry, Release, Request, text};
 use std::{cmp::Ordering, collections::HashSet};
 
 pub struct Maven;
@@ -15,6 +15,10 @@ fn base(host: &str) -> &'static str {
 }
 
 const PACKAGES: [&str; 7] = [".jar", ".aar", ".pom", ".module", ".war", ".klib", ".zip"];
+
+const GRADLE: Cache = Cache { folder: ".gradle/caches/modules-2/files-2.1", depth: 4, read: false };
+/// Read, to tell downloads from what was published on this Mac.
+const M2: Cache = Cache { folder: ".m2/repository", depth: 16, read: true };
 
 impl Ecosystem for Maven {
     fn id(&self) -> &'static str { "maven" }
@@ -88,7 +92,6 @@ impl Ecosystem for Maven {
         let (group, artifact) = package.split_once(':')?;
         let base = ["/dl/android/maven2/", "/m2/", "/maven2/"].into_iter().find(|b| path.starts_with(b))?;
         // Versions come from a document, so make sure they stay one part of the path.
-        let safe = |s: &str| s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b)) && !s.contains("..");
         (safe(group) && safe(artifact) && safe(version)).then(|| format!("{base}{}/{artifact}/{version}/{artifact}-{version}.pom", group.replace('.', "/")))
     }
 
@@ -119,6 +122,76 @@ impl Ecosystem for Maven {
         }
         Some(out.into_bytes())
     }
+
+    fn lockfiles(&self) -> &'static [&'static str] { &["gradle.lockfile", "buildscript-gradle.lockfile", "verification-metadata.xml"] }
+    fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> {
+        let text = std::str::from_utf8(body).unwrap_or_default();
+        let mut pins: Vec<Pin> = if file == "verification-metadata.xml" {
+            components(text).filter_map(|[group, name, version]| pin(group, name, version)).collect()
+        } else {
+            // `group:artifact:version=configurations`. Comments and `empty=` are not three parts.
+            let coordinate = |line: &str| {
+                let mut parts = line.split_once('=')?.0.split(':');
+                match (parts.next(), parts.next(), parts.next(), parts.next()) {
+                    (Some(group), Some(artifact), Some(version), None) => pin(group, artifact, version),
+                    _ => None,
+                }
+            };
+            text.lines().filter_map(coordinate).collect()
+        };
+        pins.sort_unstable();
+        pins.dedup();
+        pins
+    }
+
+    // A version counts when a package file of it was downloaded. Descriptions are also fetched for versions that are never
+    // used, so a version with only a .pom or .module is left out, and with it BOMs and parents, which hold no code.
+    fn caches(&self) -> &'static [Cache] { &[GRADLE, M2] }
+    fn cached(&self, cache: &Cache, path: &str, body: &[u8]) -> Option<Pin> {
+        let is_code = |file: &str| self.is_package(file) && !file.ends_with("-sources.jar") && !file.ends_with("-javadoc.jar");
+        if *cache == M2 {
+            // Maven notes next to each download where it came from. Publishing on this Mac names no repository,
+            // or leaves no note at all.
+            let mut parts = path.rsplitn(4, '/');
+            let ("_remote.repositories", version, artifact, group) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?) else { return None };
+            let downloaded = |line: &str| line.trim_end().strip_suffix('=').and_then(|l| l.split_once('>')).is_some_and(|(file, from)| !from.is_empty() && is_code(file));
+            std::str::from_utf8(body).ok()?.lines().any(downloaded).then(|| pin(&group.replace('/', "."), artifact, version))?
+        } else {
+            let mut parts = path.split('/');
+            match (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) {
+                (Some(group), Some(artifact), Some(version), Some(_hash), Some(file), None) if is_code(file) => pin(group, artifact, version),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Whether text from outside is fine as one part of a coordinate or a path.
+fn safe(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b)) && !s.contains("..")
+}
+
+/// `None` for SNAPSHOTs, which change in place, and for what is not a plain coordinate.
+fn pin(group: &str, artifact: &str, version: &str) -> Option<Pin> {
+    let plain = [group, artifact, version].into_iter().all(safe) && !version.ends_with("-SNAPSHOT");
+    plain.then(|| Pin { package: Maven.normalize(&format!("{group}:{artifact}")), version: version.to_owned() })
+}
+
+/// Group, name and version of every `<component>` in Gradle's verification file.
+fn components(xml: &str) -> impl Iterator<Item = [&str; 3]> {
+    xml.split("<component").skip(1).filter_map(|rest| {
+        // Not `<components>`.
+        let tag = rest.split_once('>')?.0.strip_prefix(char::is_whitespace)?;
+        let mut found = [""; 3];
+        // Every other piece between quotes is a value, and the one before it ends with the name.
+        let mut pieces = tag.split('"');
+        while let (Some(key), Some(value)) = (pieces.next(), pieces.next()) {
+            if let Some(i) = ["group=", "name=", "version="].iter().position(|k| key.trim() == *k) {
+                found[i] = value;
+            }
+        }
+        Some(found)
+    })
 }
 
 /// Position and text of the first `<name>` element.
@@ -260,5 +333,69 @@ mod tests {
         }
         assert_eq!(compare("1.0", "1.0.0"), Ordering::Equal);
         assert_eq!(compare("1.0.final", "1"), Ordering::Equal);
+    }
+
+    fn found(package: &str, version: &str) -> Pin {
+        Pin { package: package.into(), version: version.into() }
+    }
+
+    #[test]
+    fn gradle_lockfiles() {
+        let body = b"# Comment: a:b=c\r\norg.example:zeta:2.0=runtimeClasspath\r\norg.example:alpha:1.0-jre=compileClasspath,runtimeClasspath\norg.example:zeta:2.0=testRuntimeClasspath\norg.example:moving:1.0-SNAPSHOT=runtimeClasspath\norg.example:short=x\nno.equals:a:1\nempty=annotationProcessor\n";
+        for file in ["gradle.lockfile", "buildscript-gradle.lockfile"] {
+            assert_eq!(Maven.locked(file, body), [found("org.example:alpha", "1.0-jre"), found("org.example:zeta", "2.0")]);
+        }
+    }
+
+    #[test]
+    fn verification_metadata() {
+        let body = br#"<verification-metadata>
+   <configuration>
+      <trusted-artifacts><trust group="org.trusted" name="not-a-pin" version="1"/></trusted-artifacts>
+   </configuration>
+   <components>
+      <component group="org.example" name="zeta" version="2.0">
+         <artifact name="zeta-2.0.jar"><sha256 value="00"/></artifact>
+      </component>
+      <component  version="1.0"
+         name="alpha" group="org.example"/>
+      <component group="org.example" name="moving" version="1.0-SNAPSHOT"></component>
+      <component group="org.example" name="unversioned"></component>
+      <component group="org.example" name="cut""#;
+        assert_eq!(Maven.locked("verification-metadata.xml", body), [found("org.example:alpha", "1.0"), found("org.example:zeta", "2.0")]);
+    }
+
+    #[test]
+    fn gradle_cache() {
+        let c = |p: &str| Maven.cached(&GRADLE, p, b"");
+        for file in ["lib-1.0.jar", "lib-release.aar", "lib.klib"] {
+            assert_eq!(c(&format!("org.example/lib/1.0/0a1b/{file}")), Some(found("org.example:lib", "1.0")));
+        }
+        for p in [
+            "org.example/lib/1.0/0a1b/lib-1.0.pom",
+            "org.example/lib/1.0/0a1b/lib-1.0.module",
+            "org.example/lib/1.0/0a1b/lib-1.0-sources.jar",
+            "org.example/lib/1.0/0a1b/lib-1.0-javadoc.jar",
+            "org.example/lib/1.0-SNAPSHOT/0a1b/lib-1.0-SNAPSHOT.jar",
+            "org.example/lib/1.0/lib-1.0.jar",
+            "org.example/lib/1.0/0a1b/more/lib-1.0.jar",
+        ] {
+            assert_eq!(c(p), None, "{p}");
+        }
+    }
+
+    #[test]
+    fn maven_folder_counts_downloads_only() {
+        let c = |p, b: &str| Maven.cached(&M2, p, b.as_bytes());
+        let note = "org/example/deep/lib/1.0/_remote.repositories";
+        let downloaded = "#Comment\r\nlib-1.0.pom>central=\r\nlib-1.0.jar>central=\r\n";
+        assert_eq!(c(note, downloaded), Some(found("org.example.deep:lib", "1.0")));
+        for body in ["lib-1.0.jar>=\nlib-1.0.pom>=\n", "lib-1.0.pom>central=\n", "lib-1.0-sources.jar>central=\n", ""] {
+            assert_eq!(c(note, body), None, "{body}");
+        }
+        // Without the note there is no telling.
+        assert_eq!(c("org/example/lib/1.0/lib-1.0.jar", downloaded), None);
+        assert_eq!(c("lib/1.0/_remote.repositories", downloaded), None);
+        assert_eq!(c("org/example/lib/1.0-SNAPSHOT/_remote.repositories", downloaded), None);
     }
 }
