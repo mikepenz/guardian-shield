@@ -32,26 +32,47 @@ const overview: Overview = {
   folders: [{ path: base + 'harbor-web-cart', name: '', part_of: base + 'harbor-web', kind: 'worktree' }, { path: '/private/tmp/agent/app', name: 'Upload test', part_of: base + 'harbor-web', kind: 'scratch' }],
 };
 const day = (i: number) => new Date((now - i * D) * 1000).toLocaleDateString('sv-SE');
+/** More states of the details panel: ?details=many, malware, nofix, clean, whole, long or commit. */
+function sampleDetails(state: string, c: Record<string, any>) {
+  const levels = ['Medium', 'High', 'Unknown', 'Critical', 'Medium', 'High', 'Low', 'Medium', 'High', 'Medium', 'Low', 'Medium'];
+  const summaries = ['A crafted pattern with the `ignore` option makes matching take minutes', 'The command line runs names of matched files in a shell when `--cmd` is used', 'A crafted document can make the parser read files outside its folder'];
+  const one = (i: number, fixed_in: string | null) => ({ id: `GHSA-xxxx-sample-${i + 1}`, summary: summaries[i % 3], cves: i % 4 === 2 ? [] : i === 1 ? ['CVE-0000-0001', 'CVE-0000-0002'] : ['CVE-0000-0000'], malware: false, severity: levels[i], fixed_in, url: 'https://example.com' });
+  const reports = {
+    many: levels.map((_, i) => one(i, i % 5 === 4 ? '14.0.6' : '13.0.9')), clean: [],
+    malware: [{ ...one(0, null), id: 'MAL-0000-0000', summary: '', cves: [], malware: true, severity: 'Critical' }],
+    nofix: [one(2, null)], whole: [one(0, '14.0.6'), one(1, null)],
+  }[state] ?? [one(0, '14.0.6')];
+  const projects = ['harbor-web', 'lantern-android/tools/release-notes-generator/packages/changelog-site', 'ferry-api', 'tide-cli', 'survey-notebooks'];
+  const count = { many: 20, clean: 0, malware: 1 }[state] ?? 2;
+  const version = state === 'whole' ? '' : state === 'commit' ? '0.0.0-20240101120000-abcdef123456' : '13.0.7';
+  return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version, page: 'https://example.com',
+    update_to: version && state !== 'nofix' && state !== 'malware' && reports.length ? '14.0.6' : null, reports,
+    uses: Array.from({ length: count }, (_, i) => ({ project: i === 6 ? '' : base + projects[(i + 1) % 5] + (i < 5 ? '' : `-${i}`), version: i % 2 ? '13.0.7' : '12.1.0', first: now - 9 * D, last: now - H - i * 7 * H })) };
+}
 export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, fingerprint: true, tools: [
     { name: 'Gradle', file: '/Users/me/.gradle/gradle.properties', lines: ['systemProp.javax.net.ssl.trustStore=/Library/GuardianShield/java-trust.jks'], state: 'change', why: '' },
     { name: 'uv', file: '/Users/me/.config/uv/uv.toml', lines: [], state: 'ready', why: '' }] };
+  if (name === 'import_state') return { folders: [], usual: ['/Users/me/Development', '/Users/me/Projects'], at: flag === 'new' ? null : now - 3 * H, projects: 41, packages: 8210, running: false };
   if (name === 'theme') return args.name ?? 'system';
   if (name !== 'ask') return null;
   const c = args.command;
   switch (c.command) {
     case 'overview': return overview;
-    case 'packages': return { total: 1204, ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, n: [640, 402, 131, 31][i] })), projects: ['lantern-android', 'harbor-web', 'tide-cli'].map((p, i) => ({ path: base + p, n: [318, 186, 64][i] })), packages: [
+    case 'packages': if (new URLSearchParams(location.search).get('details') === 'long') return { total: 1, ecosystems: [], projects: [], packages: [{ ecosystem: 'maven', name: NAMES.maven, package: 'org.codehaus.plexus:plexus-utils', version: '13.0.7', projects: [], state: 'ok' }] };
+    else return { total: 1204, ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, n: [640, 402, 131, 31][i] })), projects: ['lantern-android', 'harbor-web', 'tide-cli'].map((p, i) => ({ path: base + p, n: [318, 186, 64][i] })), packages: [
       ...problems.map((p, i) => ({ ...p, problems: i === 0 ? 2 : 1, name: NAMES[p.ecosystem], state: 'problem' })),
       { ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', projects: [base + 'harbor-web'], state: 'ok' },
       { ecosystem: 'pypi', name: 'Python', package: 'gridmason', version: '2.2.0', projects: [], state: 'ok' },
     ].filter((p) => (!c.ecosystem || p.ecosystem === c.ecosystem) && (!c.project || p.projects.includes(c.project)) && (c.state === 'all' || p.state === c.state) && p.package.includes(c.search)) };
     case 'details': {
+      const state = new URLSearchParams(location.search).get('details');
+      if (state) return sampleDetails(state, c);
       const all = problems.filter((p) => p.package === c.package).map(report);
       return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version: c.version, page: 'https://example.com', update_to: c.version ? (all[0]?.fixed_in ?? null) : null, reports: all, uses: [{ project: base + 'lantern-android', version: '2.14.0', first: now - 9 * D, last: now - H }, { project: base + 'ferry-api', version: '2.14.0', first: now - 9 * D, last: now - 3 * D }] };
     }
     case 'advisories': return { more: false, found: problems.filter((p) => p.package.includes(c.search)).map((p, i) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, affected: i ? [] : [p.version], used: true })) };
-    case 'projects': return { projects: ['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now, problems: problems.filter((v) => v.projects.includes(p)) })) };
+    case 'projects': return { projects: ['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })) };
     case 'statistics': return { now, step: c.days > 90 ? 'month' : 'day', series: Array.from({ length: 30 }, (_, i) => ({ at: c.days > 90 ? day(i * 30).slice(0, 7) : day(i), ecosystem: 'npm', kind: 'checked', n: i % 7 < 2 ? 12 : 200 + ((i * 97) % 260) })).concat([{ at: day(3), ecosystem: 'maven', kind: 'checked', n: 88 }, { at: day(3), ecosystem: 'npm', kind: 'waited', n: 2 }, { at: day(3), ecosystem: 'npm', kind: 'blocked', n: 1 }]),
       ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90][i], first: [210, 96, 40, 9][i], held: [6, 9, 3, 1][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1][i] })), projects: [{ project: base + 'lantern-android', n: 3180 }, { project: base + 'harbor-web', n: 1860 }] };
     case 'history': return { now, changed_at: null, entries: [

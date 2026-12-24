@@ -1,13 +1,20 @@
 <script lang="ts">
   import { ask, type Details } from './api';
+  import Reports from './details/Reports.svelte';
+  import Uses from './details/Uses.svelte';
+  import Verdict from './details/Verdict.svelte';
   import Icon from './Icon.svelte';
-  import Project from './Project.svelte';
   import { app, copy, fail, link } from './state.svelte';
-  import { moment, tone } from './text';
 
   let d = $state<Details | null>(null);
   let box: HTMLElement | undefined = $state();
+  let scroller: HTMLElement | undefined = $state();
+  let scrolled = $state(false);
   const before = document.activeElement as HTMLElement | null;
+  // The panel is made new for every package, so the name is there before the answer.
+  const asked = app.details!.package;
+  // The group of a Maven name, or the scope of an npm one, is set smaller than the name itself.
+  const [, group, name] = asked.match(/^(.*[:/])([^:/]+)$/) ?? ['', '', asked];
   const close = () => (app.details = null);
   $effect(() => {
     void app.version;
@@ -16,7 +23,8 @@
     void ask<Details>('details', { ...app.details }).then((a) => { if (current) d = a; }).catch((e) => { fail(e); close(); });
     return () => { current = false; };
   });
-  $effect(() => { box?.focus(); return () => before?.focus(); });
+  // The part that scrolls has the focus, so arrow keys move it.
+  $effect(() => { scroller?.focus(); return () => before?.focus(); });
   function key(e: KeyboardEvent) {
     if (app.sheet) return;
     if (e.key === 'Escape') close();
@@ -29,38 +37,57 @@
 </script>
 
 <svelte:window onkeydown={key} />
-<div class="layer side-layer">
+<div class="layer side-layer clear-view">
   <button class="behind" tabindex="-1" aria-label="Close" onclick={close}></button>
-  <div class="drawer glass" role="dialog" aria-modal="true" aria-labelledby="details" tabindex="-1" bind:this={box}>
-    {#if d}
-      <header>
-        <div><p class="tag">{d.name}</p><h2 id="details">{d.package}</h2>{#if d.version}<p class="lead">Version {d.version}</p>{/if}</div>
-        <button class="icon" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
-      </header>
-      <div class="acts"><button class="btn sm" onclick={() => link(d!.page)}><Icon name="open" size={14} />Package page</button>
-        {#if d.version && d.reports.length}<button class="btn sm" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={14} />Copy prompt for an agent</button>{/if}</div>
-      {#if d.version}
-        {#if d.reports.some((r) => r.malware)}<div class="callout bad"><Icon name="stop" /><span>This is known malware. Remove it, and replace every password and key it could read.</span></div>
-        {:else if d.update_to}<div class="callout ok"><Icon name="shieldok" /><span>Update to <b>{d.update_to}</b> or later. That fixes {d.reports.length === 1 ? 'this problem' : `all ${d.reports.length} problems`}.</span></div>
-        {:else if d.reports.length}<div class="callout held"><Icon name="warn" /><span>No version without {d.reports.length === 1 ? 'this problem' : 'these problems'} is known yet.</span></div>
-        {:else}<div class="callout ok"><Icon name="shieldok" /><span>No known problems.</span></div>{/if}
+  <div class="drawer glass frost" role="dialog" aria-modal="true" aria-labelledby="details" tabindex="-1" bind:this={box}>
+    <header class:over={scrolled}>
+      <div>
+        <p class="eco">{d?.name ?? ''}</p>
+        <h2 id="details">{#if group}<span class="ns">{group}</span><wbr />{/if}{name}</h2>
+      </div>
+      <button class="icon" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
+    </header>
+    <div class="scroll" tabindex="-1" bind:this={scroller} onscroll={() => (scrolled = scroller!.scrollTop > 0)}>
+      {#if d}
+        <Verdict {d} />
+        <div class="actions">
+          {#if d.version && d.reports.length}
+            <button class="btn primary main-act" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
+          {/if}
+          <button class="btn" onclick={() => link(d!.page)}><Icon name="open" size={14} />Package page</button>
+        </div>
+        <Uses uses={d.uses} versions={!d.version} now={app.data?.now ?? Math.floor(Date.now() / 1000)} />
+        {#if d.reports.length}<Reports {d} />{/if}
       {/if}
-      {#if d.reports.length}
-        <section class="sec"><header><h3>{d.version ? 'Known problems' : 'All reports'}</h3></header>
-          {#each d.reports as r (r.id)}
-            <div class="report">
-              <div class="line"><span class="st {tone(r)}">{r.malware ? 'Malware' : r.severity === 'Unknown' ? 'Not rated' : r.severity}</span><span class="tag">{[r.id, ...r.cves].join(', ')}</span></div>
-              <p>{r.malware ? 'This package was published to harm whoever installs it.' : r.summary || 'The report has no short description.'}</p>
-              <div class="line"><button class="link" onclick={() => link(r.url)}>Read the report<Icon name="open" size={13} /></button>{#if d.version}<span class="tag">{r.fixed_in ? `Fixed in ${r.fixed_in}` : 'No fix yet'}</span>{/if}</div>
-            </div>
-          {/each}
-        </section>
-      {/if}
-      <section class="sec"><header><h3>Used by</h3></header>
-        {#each d.uses as u}
-          <div class="use">{#if u.project}<Project path={u.project} />{:else}<span class="tag">No project known</span>{/if}<small class="tag">{d.version ? '' : `${u.version}, `}last downloaded {moment(u.last, app.data?.now ?? u.last)}</small></div>
-        {:else}<p class="tag">Nothing on this Mac downloaded it through Guardian Shield.</p>{/each}
-      </section>
-    {/if}
+    </div>
   </div>
 </div>
+
+<style>
+  /* Little dimming and no blur of its own: a blur here would also keep the panel from seeing the page. */
+  .side-layer.clear-view { grid-template-rows: minmax(0, 1fr); background: rgb(18 18 20 / .12); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* As tall as what it says, so no empty glass covers the list. */
+  .drawer.frost { display: flex; flex-direction: column; align-self: start; max-height: calc(100% - 16px); padding: 0; overflow: hidden; border-radius: var(--r-l);
+    background: color-mix(in srgb, var(--raised) 60%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8);
+    box-shadow: var(--float), inset 0 0 0 1px var(--edge), inset 0 1px 0 var(--edge); }
+  @media (prefers-color-scheme: dark) {
+    .side-layer.clear-view { background: rgb(0 0 0 / .22); }
+    /* A little light in the tint, or dark glass on a dark page looks solid. The quietest text gets some too. */
+    .drawer.frost { background: color-mix(in srgb, #303038 56%, transparent); --edge: rgb(255 255 255 / .13); --text-3: #a9a8b3; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .drawer.frost { background: var(--raised); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  }
+  .drawer.frost > header { flex: none; margin: 0; padding: 18px 16px 14px 20px; border-bottom: 1px solid transparent; }
+  /* Says that something has moved up out of sight. */
+  .drawer.frost > header.over { border-color: color-mix(in srgb, var(--text) 12%, transparent); }
+  .eco { min-height: 18px; color: var(--text-2); font-size: 12.5px; }
+  h2 { overflow-wrap: anywhere; }
+  .ns { font: 500 16px var(--sans); color: var(--text-2); }
+  .scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 20px 20px; }
+  .scroll:focus { outline: 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .actions .btn { min-height: 36px; }
+  .main-act { flex: 1; }
+  .scroll :global(.sec) { margin: 18px 0 0; padding-top: 16px; border-top: 1px solid color-mix(in srgb, var(--text) 12%, transparent); }
+</style>
