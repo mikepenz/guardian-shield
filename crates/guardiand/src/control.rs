@@ -68,9 +68,9 @@ pub fn protection(store: &Store) -> Result<String, Error> {
     Ok(store.state(STATE)?.as_deref().map_or("unknown", |s| s.split(' ').next().unwrap_or_default()).to_owned())
 }
 
-/// Tools that ended the connection when they saw our certificate.
+/// Tools that ended the connection when they saw our certificate. The Android emulator did before its exception.
 pub fn not_set_up(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
-    Ok(store.query("SELECT tool, project, detail, MAX(at) FROM event WHERE at > ?1 AND result = 'untrusted' GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 50", [since], |r| {
+    Ok(store.query("SELECT tool, project, detail, MAX(at) FROM event WHERE at > ?1 AND result = 'untrusted' AND NOT (detail = 'dl.google.com' AND tool LIKE '%qemu-system-%') GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 50", [since], |r| {
         Ok(json!({"tool": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?, "host": r.get::<_, String>(2)?, "at": r.get::<_, i64>(3)?}))
     })?)
 }

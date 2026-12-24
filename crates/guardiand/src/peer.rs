@@ -1,4 +1,4 @@
-//! Who is on the other end of a socket. Only our own app may change what is allowed.
+//! Which program is on the other end. Only our own app may change what is allowed.
 
 use core_foundation::{base::TCFType, data::CFData};
 use security_framework::os::macos::code_signing::{Flags, GuestAttributes, SecCode, SecRequirement};
@@ -7,6 +7,27 @@ use std::{os::fd::AsRawFd, sync::OnceLock};
 /// Our app, signed by us. A build that a debugger may enter could be steered by any program.
 const APP: &str = "anchor apple generic and identifier \"com.mikepenz.guardianshield\" and certificate leaf[subject.OU] = \"6H5PB3KS9X\" \
                    and !(entitlement[\"com.apple.security.get-task-allow\"] exists)";
+
+/// The Android emulator, signed by Google for use outside the App Store.
+const EMULATOR: &str = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[subject.OU] = \"EQHXZ8M8AV\" \
+                        and (identifier \"qemu-system-aarch64\" or identifier \"qemu-system-aarch64-headless\" or identifier \"qemu-system-armel\" \
+                        or identifier \"qemu-system-armel-headless\" or identifier \"qemu-system-x86_64\" or identifier \"qemu-system-x86_64-headless\")";
+/// Android itself downloads from here and accepts no certificate but Google's. Only this host is left alone, and only for the emulator.
+pub const EMULATOR_HOST: &str = "dl.google.com";
+
+pub fn is_emulator(pid: i32) -> bool {
+    // The name is quick to look up, and rules out nearly everything. The signature decides.
+    if !crate::process::path(pid).is_some_and(|p| p.rsplit('/').next().is_some_and(|n| n.starts_with("qemu-system-"))) {
+        return false;
+    }
+    let mut who = GuestAttributes::new();
+    who.set_pid(pid);
+    EMULATOR.parse().is_ok_and(|rule| runs_as(&who, &rule))
+}
+
+fn runs_as(who: &GuestAttributes, rule: &SecRequirement) -> bool {
+    SecCode::copy_guest_with_attribues(None, who, Flags::NONE).is_ok_and(|code| code.check_validity(Flags::NONE, rule).is_ok())
+}
 
 pub fn is_app(stream: &tokio::net::UnixStream) -> bool {
     static RULE: OnceLock<Option<SecRequirementBox>> = OnceLock::new();
@@ -31,12 +52,34 @@ fn matches(stream: &tokio::net::UnixStream, rule: &SecRequirement) -> bool {
     let token = CFData::from_buffer(&token);
     let mut who = GuestAttributes::new();
     who.set_audit_token(token.as_concrete_TypeRef());
-    SecCode::copy_guest_with_attribues(None, &who, Flags::NONE).is_ok_and(|code| code.check_validity(Flags::NONE, rule).is_ok())
+    runs_as(&who, rule)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_alone_makes_no_emulator() {
+        assert!(EMULATOR.parse::<SecRequirement>().is_ok(), "the rule can be read");
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("qemu-system-aarch64");
+        std::fs::copy("/bin/sleep", &fake).unwrap();
+        // macOS does not start a copy of its own programs unless it is signed anew.
+        assert!(std::process::Command::new("codesign").args(["-f", "-s", "-", "-i", "qemu-system-aarch64"]).arg(&fake).output().unwrap().status.success());
+        let mut child = std::process::Command::new(&fake).arg("20").spawn().unwrap();
+        let pid = child.id() as i32;
+        let named = crate::process::path(pid).is_some_and(|p| p.ends_with("/qemu-system-aarch64"));
+        let mut who = GuestAttributes::new();
+        who.set_pid(pid);
+        let runs = runs_as(&who, &"identifier \"qemu-system-aarch64\"".parse().unwrap());
+        let accepted = is_emulator(pid);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(named && runs, "it does look like one");
+        assert!(!accepted, "but Google did not sign it");
+        assert!(!is_emulator(std::process::id() as i32));
+    }
 
     #[tokio::test]
     async fn only_our_signed_app_is_accepted() {
