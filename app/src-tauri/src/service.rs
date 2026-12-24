@@ -39,17 +39,35 @@ pub async fn ask(command: Value) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || send(&command)).await.map_err(|e| e.to_string())?
 }
 
+/// Whether a setting only gets stricter than it is now, or has nothing to do with protection.
+fn stricter(c: &Value, now: &Value) -> bool {
+    let key = c["key"].as_str().unwrap_or_default();
+    let Some(new) = c["value"].as_i64() else { return false };
+    match key {
+        "detailed_log" => true,
+        // The service tells the wait in days, and takes it in seconds.
+        "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
+        "block_critical" => new != 0,
+        "advisory_interval" => now["interval"].as_i64().is_some_and(|i| new <= i),
+        _ => false,
+    }
+}
+
 /// What macOS shows after "Guardian Shield is trying to", or nothing if the command loosens nothing.
-fn confirmation(c: &Value) -> Option<String> {
+/// `now` is how the settings are at the moment.
+fn confirmation(c: &Value, now: &Value) -> Option<String> {
     let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
     match c["command"].as_str().unwrap_or_default() {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" => None,
+        // Names and lists allow nothing.
+        "name-project" | "import" => None,
         "keep-waiting" | "resume" | "revoke" | "untrust" => None,
         "protection" if c["on"] == true => None,
         "protection" => Some("turn off all protection, so packages download unchecked".into()),
         "allow" => Some(format!("allow {} {}", text("package"), text("version"))),
         "allow-all" => Some(format!("allow new versions without waiting for {} minutes", c["minutes"])),
         "trust" => Some(format!("always trust new versions of {}", text("pattern"))),
+        "set" if stricter(c, now) => None,
         // Anything new asks, until someone decides that it need not.
         _ => Some("change how packages are checked".into()),
     }
@@ -59,7 +77,8 @@ fn confirmation(c: &Value) -> Option<String> {
 pub async fn act(mut command: Value) -> Result<Value> {
     // The service writes this into its history, so no window may set it.
     command.as_object_mut().map(|c| c.remove("confirmed"));
-    if let Some(reason) = confirmation(&command) {
+    let now = if command["command"] == "set" { ask(json!({ "command": "settings" })).await? } else { Value::Null };
+    if let Some(reason) = confirmation(&command, &now) {
         command["confirmed"] = confirm(&reason).await.inspect_err(|e| guardian_log::info!(reason, "not confirmed: {e}"))?.into();
     }
     ask(command).await.inspect_err(|e| guardian_log::warn!("the service answered: {e}"))
@@ -140,21 +159,35 @@ mod tests {
 
     #[test]
     fn everything_that_loosens_protection_needs_a_person() {
+        let now = json!({ "min_age": 7, "block_critical": true, "interval": 3600 });
         for c in [
             json!({ "command": "allow", "package": "a", "version": "1" }),
             json!({ "command": "allow-all", "minutes": 15 }),
             json!({ "command": "trust", "pattern": "@a/*" }),
             json!({ "command": "protection", "on": false }),
             json!({ "command": "protection" }),
-            json!({ "command": "set", "key": "min_age", "value": 86400 }),
+            json!({ "command": "set", "key": "min_age", "value": 6 * 86400 }),
+            json!({ "command": "set", "key": "min_age", "value": 0 }),
+            json!({ "command": "set", "key": "block_critical", "value": 0 }),
+            json!({ "command": "set", "key": "advisory_interval", "value": 86400 }),
+            json!({ "command": "set", "key": "something-new", "value": 1 }),
             json!({ "command": "confirm-with" }),
             json!({ "command": "something-new" }),
             json!({}),
         ] {
-            assert!(confirmation(&c).is_some(), "{c}");
+            assert!(confirmation(&c, &now).is_some() && confirmation(&c, &Value::Null).is_some(), "{c}");
         }
-        for c in [json!({ "command": "overview" }), json!({ "command": "revoke", "id": 1 }), json!({ "command": "protection", "on": true })] {
-            assert!(confirmation(&c).is_none(), "{c}");
+        for c in [
+            json!({ "command": "overview" }),
+            json!({ "command": "revoke", "id": 1 }),
+            json!({ "command": "protection", "on": true }),
+            json!({ "command": "name-project", "path": "/p", "name": "x" }),
+            json!({ "command": "set", "key": "min_age", "value": 14 * 86400 }),
+            json!({ "command": "set", "key": "block_critical", "value": 1 }),
+            json!({ "command": "set", "key": "advisory_interval", "value": 3600 }),
+            json!({ "command": "set", "key": "detailed_log", "value": 0 }),
+        ] {
+            assert!(confirmation(&c, &now).is_none(), "{c}");
         }
     }
 }

@@ -28,7 +28,8 @@ export interface Details {
   uses: { project: string; version: string; first: number; last: number }[];
 }
 export interface Found extends Report { ecosystem: string; name: string; package: string; affected: string[]; used: boolean }
-export interface Project { path: string; ecosystems: string[]; packages: number; last: number; problems: Problem[] }
+export interface Import { folders: string[]; usual: string[]; at: number | null; projects: number; packages: number; running: boolean }
+export interface Project { path: string; gone?: boolean; ecosystems: string[]; packages: number; last: number; problems: Problem[] }
 export interface Statistics {
   now: number; step: 'day' | 'month'; series: { at: string; ecosystem: string; kind: 'checked' | 'waited' | 'blocked'; n: number }[];
   ecosystems: { id: string; name: string; checked: number; first: number; held: number; malware: number; problems: number }[];

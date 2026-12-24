@@ -57,6 +57,20 @@ pub fn is_temporary(path: &Path) -> bool {
     ["/private/tmp", "/tmp", "/private/var/tmp", "/private/var/folders", "/var/folders"].iter().any(|t| path.starts_with(t))
 }
 
+/// The part of a temporary path that one program made for itself, such as the scratch folder of one agent session.
+/// Whatever else is below it belongs together.
+pub fn scratch_root(path: &Path) -> Option<PathBuf> {
+    // Below `folders`, macOS has three levels of its own. Agents sort by person and then by session.
+    let (base, own) = [("/private/tmp", 3), ("/tmp", 3), ("/private/var/folders", 4), ("/var/folders", 4)].into_iter().find(|(b, _)| path.starts_with(b))?;
+    let root: PathBuf = path.components().take(Path::new(base).components().count() + own).collect();
+    (root != path && root.starts_with(base)).then_some(root)
+}
+
+/// How some agents write the path of a project into the name of its scratch folder.
+pub fn folder_name(project: &str) -> String {
+    project.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
 /// The project someone works on while they use a temporary folder: that of the first parent that is somewhere else.
 /// Build services such as Gradle's have no such parent, so whoever else works in the folder is asked as well.
 pub fn owner(pid: Option<i32>, folder: &Path) -> Option<PathBuf> {

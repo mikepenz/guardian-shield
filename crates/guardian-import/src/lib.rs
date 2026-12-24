@@ -2,7 +2,7 @@
 //!
 //! It runs as the person who is logged in, never as root. It only reads, and it does not follow links.
 
-use guardian_registry::{Cache, Ecosystem, Pin, is_manifest};
+use guardian_registry::{Cache, Ecosystem, Pin, Read as Wanted, is_manifest};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -187,7 +187,12 @@ fn caches_in(ecosystems: &[&'static dyn Ecosystem], home: &Path, stop: &AtomicBo
                     more.push(Shelf { ecosystem, cache, path: shelf.path.join(name), below, depth: shelf.depth + 1 });
                 }
             } else if kind.is_file() {
-                let pin = if cache.read {
+                let wanted = match cache.read {
+                    Wanted::Nothing => false,
+                    Wanted::Named(only) => name == only,
+                    Wanted::All => true,
+                };
+                let pin = if wanted {
                     read(&shelf.path.join(name), MAX_CACHE_ENTRY).and_then(|(body, at)| Some((ecosystem.cached(cache, &below, &body)?, at)))
                 } else {
                     // Most files are of no interest, so their time is asked for only afterwards.

@@ -159,6 +159,8 @@ pub struct Finding {
     pub severity: Severity,
     pub fixed_in: Option<String>,
     pub projects: Vec<String>,
+    /// It lies in a cache, and no project is known to use it.
+    pub only_cached: bool,
 }
 
 fn open(path: &Path) -> Result<Connection> {
@@ -179,6 +181,10 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let write = open(path)?;
         write.execute_batch(SCHEMA)?;
+        // A project had the version once and its lockfile has another one now. Newer than the first databases.
+        if write.prepare("SELECT gone FROM used").is_err() {
+            write.execute_batch("ALTER TABLE used ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")?;
+        }
         let policy = load_policy(&write)?;
         let mut own = open(path)?;
         let (tx, rx) = mpsc::sync_channel(4096);
@@ -536,15 +542,15 @@ impl Store {
         self.flush();
         let c = lock(&self.read);
         let mut q = c.prepare_cached(
-            "SELECT eco, package, version, json_group_array(project) FROM used u WHERE (?1 IS NULL OR project=?1)
+            "SELECT eco, package, version, json_group_array(project) FILTER (WHERE gone = 0), MAX(count > 0 AND gone = 0) FROM used u WHERE (?1 IS NULL OR project=?1)
              AND EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package) GROUP BY eco, package, version",
         )?;
-        let rows = q.query_map([project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
+        let rows = q.query_map([project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, bool>(4)?)))?;
         let mut found = Vec::new();
         for row in rows {
-            let (id, package, version, projects) = row?;
+            let (id, package, version, projects, downloaded) = row?;
             let Some(eco) = by_id(&id) else { continue };
-            let projects: Vec<String> = serde_json::from_str(&projects).unwrap_or_default();
+            let projects: Vec<String> = serde_json::from_str::<Vec<String>>(&projects).unwrap_or_default().into_iter().filter(|p| !p.is_empty()).collect();
             for a in advisories(&c, &id, &package)?.into_iter().filter(|a| a.affects(eco, &version)) {
                 found.push(Finding {
                     ecosystem: eco.id(),
@@ -554,12 +560,34 @@ impl Store {
                     advisory: a.id,
                     malware: a.malware,
                     severity: a.severity,
-                    projects: projects.iter().filter(|p| !p.is_empty()).cloned().collect(),
+                    only_cached: projects.is_empty() && !downloaded,
+                    projects: projects.clone(),
                 });
             }
         }
         found.sort_by(|a, b| (b.malware, b.severity).cmp(&(a.malware, a.severity)).then_with(|| a.package.cmp(&b.package)));
         Ok(found)
+    }
+
+    /// Adds what was on the Mac before, or came around us. `project` is empty for a cache.
+    /// `pins` is everything the lockfiles of that project name, so what is older and missing there is not used any more.
+    pub fn import(&self, eco: &str, project: &str, at: i64, pins: &[(String, String)]) -> Result<()> {
+        self.flush();
+        let c = lock(&self.write);
+        let tx = c.unchecked_transaction()?;
+        if !project.is_empty() {
+            tx.execute("UPDATE used SET gone=1 WHERE eco=?1 AND project=?2 AND last <= ?3", params![eco, project, at])?;
+        }
+        for (package, version) in pins {
+            tx.prepare_cached(
+                "INSERT INTO used(eco,package,version,project,first,last,count) VALUES(?1,?2,?3,?4,?5,?5,0) ON CONFLICT DO UPDATE SET last=MAX(last,?5), gone=0",
+            )?
+            .execute(params![eco, package, version, project, at])?;
+        }
+        tx.commit()?;
+        drop(c);
+        self.tell();
+        Ok(())
     }
 
     /// Advisories for a package, a number or words, the closest names first. Reads everything, so it has a connection
@@ -705,7 +733,7 @@ fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
                 tx.prepare_cached("INSERT INTO event(at,eco,package,version,result,detail,project,tool) VALUES(?,?,?,?,?,?,?,?)")?
                     .execute(params![e.at, e.eco, e.package, e.version, e.result, e.detail, e.project, e.tool])?;
                 if matches!(e.result, "ok" | "warn") {
-                    tx.prepare_cached("INSERT INTO used VALUES(?1,?2,?3,?4,?5,?5,1) ON CONFLICT DO UPDATE SET last=?5, count=count+1")?
+                    tx.prepare_cached("INSERT INTO used(eco,package,version,project,first,last,count) VALUES(?1,?2,?3,?4,?5,?5,1) ON CONFLICT DO UPDATE SET last=?5, count=count+1, gone=0")?
                         .execute(params![e.eco, e.package, e.version, e.project, e.at])?;
                 }
                 if tx.last_insert_rowid() % 4096 == 0 {
@@ -803,6 +831,26 @@ mod tests {
             lock(&s.write).execute(change, []).unwrap();
             assert_eq!(s.history(0).unwrap().1, Some(id), "{change}");
         }
+    }
+
+    #[test]
+    fn an_import_adds_what_was_there_and_notices_what_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let bad = r#"{"id":"GHSA-1","affected":[{"package":{"ecosystem":"npm","name":"a"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"2.0.0"}]}]}]}"#;
+        s.update_advisories(&[crate::advisory::parse(bad.as_bytes()).unwrap()]).unwrap();
+        s.record(used("a", "1.0.0", 10));
+        let pin = |v: &str| vec![("a".to_owned(), v.to_owned())];
+        s.import("npm", "/p", 5, &pin("2.0.0")).unwrap();
+        assert_eq!(s.findings(None).unwrap().len(), 1, "downloaded after the lockfile was written");
+        s.import("npm", "/p", 20, &pin("2.0.0")).unwrap();
+        assert!(s.findings(None).unwrap()[0].projects.is_empty(), "the lockfile has the fixed version now");
+        s.import("npm", "", 20, &pin("1.5.0")).unwrap();
+        assert!(s.findings(None).unwrap().iter().all(|f| f.only_cached));
+        s.record(used("a", "1.0.0", 30));
+        assert!(s.findings(None).unwrap().iter().any(|f| f.version == "1.0.0" && f.projects == ["/p"]), "it came back");
+        drop(s);
+        Store::open(&dir.path().join("t.db")).unwrap();
     }
 
     #[test]

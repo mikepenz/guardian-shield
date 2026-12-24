@@ -1,13 +1,13 @@
 use super::*;
-use guardian_registry::{Listing, Registry, Request};
+use guardian_registry::{Listing, Read, Registry, Request};
 use std::{cmp::Ordering, os::unix::fs::symlink, time::SystemTime};
 
 /// An ecosystem with the simplest possible files: a lockfile has one `name version` per line.
 struct Fake;
 
 static FAKE: &[&dyn Ecosystem] = &[&Fake];
-const BY_PATH: Cache = Cache { folder: ".fake/files", depth: 2, read: false };
-const BY_CONTENT: Cache = Cache { folder: ".fake/index", depth: 1, read: true };
+const BY_PATH: Cache = Cache { folder: ".fake/files", depth: 2, read: Read::Nothing };
+const BY_CONTENT: Cache = Cache { folder: ".fake/index", depth: 1, read: Read::All };
 
 fn pin(package: &str, version: &str) -> Pin {
     Pin { package: package.into(), version: version.into() }
@@ -60,7 +60,7 @@ impl Ecosystem for Fake {
         &[BY_PATH, BY_CONTENT]
     }
     fn cached(&self, cache: &Cache, path: &str, body: &[u8]) -> Option<Pin> {
-        if cache.read {
+        if cache.read == Read::All {
             return self.locked("", body).pop();
         }
         let mut parts = path.split('/');

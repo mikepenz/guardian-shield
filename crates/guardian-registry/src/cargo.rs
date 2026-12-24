@@ -1,6 +1,6 @@
 //! crates.io: sparse index and crate downloads.
 
-use crate::{Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, text};
+use crate::{Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Read, Registry, Release, Request, text};
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Ordering};
 
@@ -135,7 +135,7 @@ impl Ecosystem for Cargo {
         pins
     }
 
-    fn caches(&self) -> &'static [Cache] { &[Cache { folder: ".cargo/registry/cache", depth: 1, read: false }] }
+    fn caches(&self) -> &'static [Cache] { &[Cache { folder: ".cargo/registry/cache", depth: 1, read: Read::Nothing }] }
     fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> {
         let (index, file) = path.split_once('/')?;
         // Other registries have folders here too. The second name is crates.io through Git.

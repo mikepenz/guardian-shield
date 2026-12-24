@@ -31,6 +31,7 @@ private struct Call {
         case "notify": notify(argument, call)
         case "open": call(URL(string: argument).map(NSWorkspace.shared.open) ?? false)
         case "login": login(argument, call)
+        case "choose-folder": chooseFolder(call)
         default: call(false, "unknown command")
         }
     }
@@ -135,7 +136,20 @@ private func status(_ call: Call) {
     manager(call) { m in call(true, m == nil ? "missing" : m!.connection.status == .connected ? "on" : "off") }
 }
 
+// MARK: Folders
+
+private func chooseFolder(_ call: Call) {
+    let panel = NSOpenPanel()
+    (panel.canChooseFiles, panel.canChooseDirectories, panel.prompt) = (false, true, "Choose")
+    panel.begin { call(true, $0 == .OK ? panel.url?.path ?? "" : "") }
+}
+
 // MARK: Start with the Mac
+
+@_cdecl("gs_opened_at_login") public func openedAtLogin() -> Bool {
+    let event = NSAppleEventManager.shared().currentAppleEvent
+    return event?.eventID == kAEOpenApplication && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+}
 
 private func login(_ argument: String, _ call: Call) {
     do {

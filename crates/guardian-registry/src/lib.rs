@@ -115,7 +115,7 @@ pub trait Ecosystem: Sync {
         &[]
     }
     /// The version a file of a cache belongs to. `path` is relative to the folder of the cache, with `/` between its parts.
-    /// `body` is empty unless [`Cache::read`] is set.
+    /// `body` is empty unless [`Cache::read`] asks for it.
     fn cached(&self, _cache: &Cache, _path: &str, _body: &[u8]) -> Option<Pin> {
         None
     }
@@ -139,8 +139,15 @@ pub struct Cache {
     pub folder: &'static str,
     /// How many folders below it files can be.
     pub depth: usize,
-    /// The path does not tell enough, so the content is needed.
-    pub read: bool,
+    pub read: Read,
+}
+
+/// Which files of a cache tell something by their content. All others are known by their path.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Read {
+    Nothing,
+    Named(&'static str),
+    All,
 }
 
 /// Joins parts of an address. Names come from outside, so everything unusual in them is escaped.

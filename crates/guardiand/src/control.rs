@@ -96,7 +96,7 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
                 "open_alerts": count("SELECT COUNT(*) FROM alert WHERE done = ?1", 0)?,
             })
         }
-        Question::Vulnerabilities { project } => json!({ "vulnerabilities": store.findings(project.as_deref())?, "folders": store.folders()? }),
+        Question::Vulnerabilities { project } => json!({ "vulnerabilities": crate::app::findings(store, project.as_deref())?, "folders": store.folders()? }),
         Question::WhatsNew { since } => {
             store.flush();
             let since = since.unwrap_or(now() - DAY);
@@ -108,7 +108,7 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
             let alerts = store.query("SELECT eco, package, version, advisory, malware, at FROM alert WHERE at > ?1 ORDER BY malware DESC, at DESC LIMIT 200", [since], |r| {
                 Ok(json!({"ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)?, "at": r.get::<_, i64>(5)?}))
             })?;
-            let new = store.query("SELECT eco, package, version, MIN(first) FROM used GROUP BY 1,2,3 HAVING MIN(first) > ?1 ORDER BY 4 DESC LIMIT 500", [since], |r| {
+            let new = store.query("SELECT eco, package, version, MIN(first) FROM used GROUP BY 1,2,3 HAVING MIN(first) > ?1 AND MAX(count) > 0 ORDER BY 4 DESC LIMIT 500", [since], |r| {
                 Ok(json!({"ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?}))
             })?;
             json!({ "since": since, "not_set_up": not_set_up(store, since)?, "alerts": alerts, "blocked": blocked, "new_packages": new })

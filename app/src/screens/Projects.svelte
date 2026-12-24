@@ -1,21 +1,31 @@
 <script lang="ts">
-  import { ask, type Project } from '../lib/api';
+  import { ask, call, type Import as Found, type Project } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
+  import Import from '../lib/Import.svelte';
   import Pick from '../lib/Pick.svelte';
   import { act, app, copy, go } from '../lib/state.svelte';
-  import { home, known, own, plural, relation, tone } from '../lib/text';
+  import { ago, home, known, own, plural, relation, tone } from '../lib/text';
 
   let projects = $state<Project[] | null>(null);
   $effect(() => {
     void app.version;
     void ask<{ projects: Project[] }>('projects').then((a) => (projects = a.projects)).catch(() => {});
   });
-  const current = $derived(projects?.find((p) => p.path === app.chosen) ?? projects?.[0]);
+  let search = $state(''), only = $state<'all' | 'fix'>('all'), removed = $state(false);
+  /** Shown until someone looked for existing projects once. */
+  let fresh = $state(false);
+  void call<Found>('import_state').then((i) => (fresh = !i?.at)).catch(() => {});
+  const gone = $derived((projects ?? []).filter((p) => p.gone && !p.problems.some((v) => v.malware)).length);
+  const shown = $derived((projects ?? []).filter((p) => (removed || !p.gone || p.problems.some((v) => v.malware)) && (only === 'all' || p.problems.length)
+    && `${own(p.path)} ${relation(p.path)} ${p.path} ${p.ecosystems.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase())));
   /** Every project, followed by its worktrees and scratch folders. */
   const rows = $derived.by(() => {
-    const all = projects ?? [], of = (p: Project) => known(p.path)?.part_of ?? '', top = all.filter((p) => !all.some((o) => o.path === of(p)));
-    return top.flatMap((p) => [{ p, inner: false }, ...all.filter((c) => of(c) === p.path).map((c) => ({ p: c, inner: true }))]);
+    const all = shown, of = (p: Project) => known(p.path)?.part_of ?? '', top = all.filter((p) => !all.some((o) => o.path === of(p)));
+    // A project is as recent as the last thing that happened in any of its folders.
+    return top.map((p) => { const inner = all.filter((c) => of(c) === p.path); return { p, inner, last: Math.max(p.last, ...inner.map((c) => c.last)) }; })
+      .sort((a, b) => b.last - a.last).flatMap((g) => [{ p: g.p, inner: false }, ...g.inner.map((c) => ({ p: c, inner: true }))]);
   });
+  const current = $derived(shown.find((p) => p.path === app.chosen) ?? rows[0]?.p);
   /** The project whose name is being changed. */
   let editing = $state(''), title = $state(''), part = $state('all');
   function edit(path: string) { const f = known(path); editing = path; title = f?.name ?? ''; part = f?.part_of || 'all'; }
@@ -31,16 +41,23 @@
 </script>
 
 <div class="head"><div><h1>Projects</h1><p class="lead">Which project uses what, and what to fix first.</p></div></div>
+{#if fresh && projects}<section class="sec"><Import /></section>{/if}
+{#if projects && projects.length > 5}
+  <div class="bar">
+    <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Find a project" aria-label="Find a project" bind:value={search} /></label><span class="sp"></span>
+    <div class="seg" role="group" aria-label="Which projects"><button aria-pressed={only === 'all'} onclick={() => (only = 'all')}>All</button><button aria-pressed={only === 'fix'} onclick={() => (only = 'fix')}>To fix</button></div>
+  </div>
+{/if}
 {#if projects && current}
   <div class="split">
-    <div class="card" role="listbox" aria-label="Projects">
+    <div><div class="card" role="listbox" aria-label="Projects">
       {#each rows as { p, inner } (p.path)}
         <button class="row" class:inner role="option" aria-selected={p === current} onclick={() => (app.chosen = p.path)}>
-          <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small></span>
+          <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small><small>{p.gone ? 'Folder was deleted' : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
           {#if p.problems.length}<span class="st {p.problems.some((v) => v.malware) ? 'bad' : 'held'}">{p.problems.length} to fix</span>{/if}
         </button>
       {/each}
-    </div>
+    </div>{#if gone}<button class="btn sm ghost" onclick={() => (removed = !removed)}>{removed ? 'Hide' : 'Show'} {plural(gone, 'deleted folder')}</button>{/if}</div>
     <div>
       {#if editing === current.path}
         <form class="card naming" onsubmit={(e) => { e.preventDefault(); void save(); }}>
@@ -69,5 +86,5 @@
     </div>
   </div>
 {:else if projects}
-  <div class="card"><p class="empty">Projects show up here after their first download.</p></div>
+  <div class="card"><p class="empty">{projects.length ? 'No project fits.' : 'Projects show up here after their first download.'}</p></div>{#if gone && !removed}<button class="btn sm ghost" onclick={() => (removed = true)}>Show {plural(gone, 'deleted folder')}</button>{/if}
 {/if}

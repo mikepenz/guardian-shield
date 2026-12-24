@@ -1,6 +1,6 @@
 //! Maven repositories, used by Gradle and Maven.
 
-use crate::{Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Registry, Release, Request, text};
+use crate::{Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Release, Request, text};
 use std::{cmp::Ordering, collections::HashSet};
 
 pub struct Maven;
@@ -16,9 +16,9 @@ fn base(host: &str) -> &'static str {
 
 const PACKAGES: [&str; 7] = [".jar", ".aar", ".pom", ".module", ".war", ".klib", ".zip"];
 
-const GRADLE: Cache = Cache { folder: ".gradle/caches/modules-2/files-2.1", depth: 4, read: false };
+const GRADLE: Cache = Cache { folder: ".gradle/caches/modules-2/files-2.1", depth: 4, read: Read::Nothing };
 /// Read, to tell downloads from what was published on this Mac.
-const M2: Cache = Cache { folder: ".m2/repository", depth: 16, read: true };
+const M2: Cache = Cache { folder: ".m2/repository", depth: 16, read: Read::Named("_remote.repositories") };
 
 impl Ecosystem for Maven {
     fn id(&self) -> &'static str { "maven" }

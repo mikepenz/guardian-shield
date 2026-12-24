@@ -9,6 +9,7 @@ use tokio::sync::oneshot;
 
 unsafe extern "C" {
     fn gs_bridge(command: *const c_char, argument: *const c_char, id: u64, reply: extern "C" fn(u64, bool, *const c_char));
+    fn gs_opened_at_login() -> bool;
     fn gs_notifications(chosen: extern "C" fn(*const c_char));
 }
 
@@ -48,6 +49,12 @@ pub async fn call(command: &str, argument: &str) -> Answer {
     // SAFETY: Swift copies both strings before it returns, and answers once.
     unsafe { gs_bridge(command.as_ptr(), argument.as_ptr(), id, reply) };
     rx.await.unwrap_or_else(|_| Err("no answer".into()))
+}
+
+/// macOS says so only while the app starts, so this has to be asked during setup.
+pub fn opened_at_login() -> bool {
+    // SAFETY: this call has no conditions.
+    unsafe { gs_opened_at_login() }
 }
 
 /// `chosen` gets the pressed button and what the notification was about.

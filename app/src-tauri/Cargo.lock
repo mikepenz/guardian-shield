@@ -1138,12 +1138,22 @@ dependencies = [
 name = "guardian-app"
 version = "0.0.1"
 dependencies = [
+ "guardian-import",
  "guardian-log",
  "guardian-setup",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tokio",
+]
+
+[[package]]
+name = "guardian-import"
+version = "0.0.1"
+dependencies = [
+ "guardian-registry",
+ "serde",
 ]
 
 [[package]]
@@ -1152,6 +1162,18 @@ version = "0.0.1"
 dependencies = [
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "guardian-registry"
+version = "0.0.1"
+dependencies = [
+ "base64 0.23.1",
+ "memchr",
+ "pep440_rs",
+ "semver",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2064,6 +2086,18 @@ dependencies = [
  "redox_syscall",
  "smallvec",
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "pep440_rs"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31095ca1f396e3de32745f42b20deef7bc09077f918b085307e8eab6ddd8fb9c"
+dependencies = [
+ "once_cell",
+ "serde",
+ "unicode-width",
+ "unscanny",
 ]
 
 [[package]]
@@ -3348,6 +3382,18 @@ name = "unicode-segmentation"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "unscanny"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9df2af067a7953e9c3831320f35c1cc0600c30d44d9f7a12b01db1cd88d6b47"
 
 [[package]]
 name = "url"

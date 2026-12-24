@@ -1,18 +1,18 @@
 //! What the app can ask and do. Everything that loosens protection is only here, behind a check of who is asking.
 //! The app asks for Touch ID before it sends such a command.
 
-use crate::{control, health::Health};
+use crate::{control, health::Health, process};
 use guardian_core::{
     DAY, Reason, Store,
     advisory::{Advisory, update_to},
     policy::Approval,
-    store::acting,
+    store::{Finding, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
 use guardian_registry::{ALL, by_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -33,6 +33,8 @@ enum Command {
     /// Searches the whole advisory database.
     Advisories { search: String, ecosystem: Option<String> },
     Projects,
+    /// Everything the lockfiles of a project name, or what lies in a cache if the project is empty.
+    Import { ecosystem: String, project: String, at: i64, pins: Vec<(String, String)> },
     /// Names a project folder. Without `part_of`, what it belongs to stays as it is.
     NameProject { path: String, name: String, part_of: Option<String> },
     Statistics { days: i64 },
@@ -69,7 +71,7 @@ pub fn reset_confirmation(store: &Store) -> Result<Value, Error> {
 pub async fn serve(listener: UnixListener, health: Arc<Health>, changes: watch::Receiver<()>) {
     while let Ok((stream, _)) = listener.accept().await {
         if !crate::peer::is_app(&stream) {
-            let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| crate::process::chain(p).join(" > ")).unwrap_or_default();
+            let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| process::chain(p).join(" > ")).unwrap_or_default();
             guardian_log::warn!(who, "refused a program that pretends to be the app");
             continue;
         }
@@ -81,7 +83,8 @@ pub async fn serve(listener: UnixListener, health: Arc<Health>, changes: watch::
 async fn talk(stream: UnixStream, health: Arc<Health>, mut changes: watch::Receiver<()>) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
-    while (&mut stream).take(1 << 16).read_line(&mut line).await? > 0 {
+    // A lockfile can name thousands of packages.
+    while (&mut stream).take(1 << 24).read_line(&mut line).await? > 0 {
         let message: Value = serde_json::from_str(&line).unwrap_or_default();
         // How the person agreed, for the history. Only our app gets here, so it can be believed.
         let who = message["confirmed"].as_str().map_or("the app".to_owned(), |how| format!("a person, with {how}"));
@@ -119,6 +122,10 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         Command::Details { ecosystem, package, version } => details(store, &ecosystem, &package, &version),
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
         Command::Projects => projects(store),
+        Command::Import { ecosystem, project, at, pins } => {
+            store.import(&eco(&ecosystem)?, &project, at.min(now), &pins)?;
+            done
+        }
         Command::NameProject { path, name, part_of } => {
             let folders = store.folders()?;
             if let Some(p) = part_of.as_deref().filter(|p| !p.is_empty())
@@ -239,8 +246,8 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
                 "tool": r.get::<_, String>(4)?, "reason": r.get::<_, String>(5)?, "advisory": r.get::<_, String>(6)?, "at": r.get::<_, i64>(7)? }))
         },
     )?;
-    find_worktrees(store)?;
-    let findings = store.findings(None)?;
+    find_owners(store)?;
+    let findings = findings(store, None)?;
     let mut status = control::status(store)?;
     status["off"] = store.policy().off.into();
     status["paused_until"] = paused_until(store, now)?.into();
@@ -252,12 +259,43 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     }))
 }
 
-/// Looks for worktrees among the folders that nothing is known about yet.
-fn find_worktrees(store: &Store) -> Result<(), Error> {
+fn is_gone(path: &str) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Known problems that matter now. Malware always does: it may have run already.
+/// Other problems do not in a folder that was deleted, or in a cache that nobody uses.
+pub fn findings(store: &Store, project: Option<&str>) -> Result<Vec<Finding>, Error> {
+    let (mut gone, mut found) = (HashMap::new(), store.findings(project)?);
+    found.retain_mut(|f| {
+        if f.malware {
+            return true;
+        }
+        let known = !f.projects.is_empty();
+        f.projects.retain(|p| !*gone.entry(p.clone()).or_insert_with(|| is_gone(p)));
+        !f.only_cached && !(known && f.projects.is_empty())
+    });
+    Ok(found)
+}
+
+/// Finds out what folders belong to that nothing is known about yet: worktrees, and scratch folders that name their
+/// project or lie next to one that is known.
+fn find_owners(store: &Store) -> Result<(), Error> {
     let new = store.query("SELECT project FROM (SELECT DISTINCT project FROM used UNION SELECT project FROM held) WHERE project != '' AND project NOT IN (SELECT path FROM folder WHERE kind != '')", [], |r| r.get::<_, String>(0))?;
-    for path in new {
-        if let Some(main) = crate::process::worktree(std::path::Path::new(&path)) {
-            store.link_folder(&path, &main.to_string_lossy(), "worktree")?;
+    let known = if new.iter().any(|p| process::is_temporary(Path::new(p))) { store.folders()? } else { Vec::new() };
+    for path in &new {
+        let folder = Path::new(path);
+        if let Some(main) = process::worktree(folder) {
+            store.link_folder(path, &main.to_string_lossy(), "worktree")?;
+        } else if process::is_temporary(folder) {
+            let named = || new.iter().filter(|p| !process::is_temporary(Path::new(p))).find(|p| folder.iter().any(|part| part == process::folder_name(p).as_str()));
+            let beside = || {
+                let root = process::scratch_root(folder)?;
+                known.iter().find(|f| !f.part_of.is_empty() && f.kind != "worktree" && Path::new(&f.path).starts_with(&root)).map(|f| &f.part_of)
+            };
+            if let Some(owner) = named().or_else(beside) {
+                store.link_folder(path, owner, "scratch")?;
+            }
         }
     }
     Ok(())
@@ -291,7 +329,7 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
     if state == "all" || state == "problem" {
         // One row per version, with its worst problem, which comes first.
         let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
-        let findings = store.findings(None)?;
+        let findings = findings(store, None)?;
         for f in findings.iter().filter(|f| fits(f.ecosystem, &f.package, &f.projects)) {
             if let Some(row) = seen.get(&(f.ecosystem, f.package.as_str(), f.version.as_str())) {
                 let row: &mut Value = &mut rows[*row];
@@ -327,7 +365,7 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
         let known: std::collections::HashSet<String> = rows.iter().map(|r| format!("{} {} {}", r["ecosystem"], r["package"], r["version"])).collect();
         let used = store.query(
             "SELECT eco, package, version, json_group_array(project), MAX(last), COUNT(*) OVER () FROM used
-             WHERE (?1 IS NULL OR eco = ?1) AND (?4 IS NULL OR project = ?4) AND (package LIKE ?2 ESCAPE '\\' OR project LIKE ?2 ESCAPE '\\') GROUP BY 1,2,3 ORDER BY 5 DESC LIMIT ?3",
+             WHERE gone = 0 AND (?1 IS NULL OR eco = ?1) AND (?4 IS NULL OR project = ?4) AND (package LIKE ?2 ESCAPE '\\' OR project LIKE ?2 ESCAPE '\\') GROUP BY 1,2,3 ORDER BY 5 DESC LIMIT ?3",
             (eco, format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")), (ROWS + known.len()) as i64, project),
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(5)?)),
         )?;
@@ -341,8 +379,8 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
     }
     rows.truncate(ROWS);
     let count = |sql: &str| store.query(sql, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)));
-    let used: HashMap<String, i64> = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM used) GROUP BY 1")?.into_iter().collect();
-    let projects = count("SELECT project, COUNT(*) FROM used WHERE project != '' GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 500")?;
+    let used: HashMap<String, i64> = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM used WHERE gone = 0) GROUP BY 1")?.into_iter().collect();
+    let projects = count("SELECT project, COUNT(*) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 500")?;
     Ok(json!({ "total": total, "packages": rows,
         "ecosystems": ALL.iter().map(|e| json!({ "id": e.id(), "name": e.name(), "n": used.get(e.id()).unwrap_or(&0) })).collect::<Vec<_>>(),
         "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n })).collect::<Vec<_>>() }))
@@ -361,7 +399,7 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     all.retain(|a| version.is_empty() || a.affects(eco, version));
     all.sort_by_key(|a| std::cmp::Reverse((a.malware, a.severity)));
     let uses = store.query(
-        "SELECT project, version, MIN(first), MAX(last) FROM used WHERE eco=?1 AND package=?2 AND (?3 = '' OR version = ?3) GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 50",
+        "SELECT project, version, MIN(first), MAX(last) FROM used WHERE eco=?1 AND package=?2 AND gone = 0 AND (?3 = '' OR version = ?3) GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 50",
         (eco.id(), &package, version),
         |r| Ok(json!({ "project": r.get::<_, String>(0)?, "version": r.get::<_, String>(1)?, "first": r.get::<_, i64>(2)?, "last": r.get::<_, i64>(3)? })),
     )?;
@@ -393,15 +431,15 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
 }
 
 fn projects(store: &Store) -> Result<Value, Error> {
-    let findings = store.findings(None)?;
-    let rows = store.query("SELECT project, json_group_array(DISTINCT eco), COUNT(*), MAX(last) FROM used WHERE project != '' GROUP BY 1 ORDER BY 4 DESC LIMIT 500", [], |r| {
+    let findings = findings(store, None)?;
+    let rows = store.query("SELECT project, json_group_array(DISTINCT eco), COUNT(*), MAX(last) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY 4 DESC LIMIT 2000", [], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
     })?;
     let mut projects = Vec::new();
     for (path, ecos, packages, last) in rows {
         let ecos: Vec<String> = serde_json::from_str(&ecos)?;
         let problems: Vec<_> = findings.iter().filter(|f| f.projects.contains(&path)).collect();
-        projects.push(json!({ "path": path, "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
+        projects.push(json!({ "path": path, "gone": is_gone(&path), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
     }
     Ok(json!({ "projects": projects }))
 }
@@ -419,11 +457,11 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
     )?;
     let count = |sql: &str| -> Result<HashMap<String, i64>, Error> { Ok(store.query(sql, [since], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect()) };
     let checked = count("SELECT eco, COUNT(*) FROM event WHERE at > ?1 AND result IN ('ok','warn') GROUP BY 1")?;
-    let first = count("SELECT eco, COUNT(*) FROM (SELECT eco FROM used GROUP BY eco, package, version HAVING MIN(first) > ?1) GROUP BY 1")?;
+    let first = count("SELECT eco, COUNT(*) FROM (SELECT eco FROM used GROUP BY eco, package, version HAVING MIN(first) > ?1 AND MAX(count) > 0) GROUP BY 1")?;
     let held = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM held WHERE first > ?1) GROUP BY 1")?;
     let malware = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM event WHERE at > ?1 AND result = 'malware') GROUP BY 1")?;
     let mut problems: HashMap<&str, std::collections::HashSet<(String, String)>> = HashMap::new();
-    for f in store.findings(None)? {
+    for f in findings(store, None)? {
         problems.entry(f.ecosystem).or_default().insert((f.package, f.version));
     }
     let of = |m: &HashMap<String, i64>, id: &str| *m.get(id).unwrap_or(&0);
@@ -506,8 +544,15 @@ mod tests {
     use super::*;
     use guardian_core::store::{Event, HELD};
 
+    /// A folder that exists, since problems in deleted ones do not count.
+    static SHOP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let dir = std::env::temp_dir().join("guardian-shield-test/shop");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.display().to_string()
+    });
+
     fn event(package: &str, version: &str, result: &'static str, published: Option<i64>) -> Event {
-        Event { at: now() - 60, eco: "npm", package: package.into(), version: version.into(), result, project: "/p/shop".into(), tool: "npm".into(), published, ..Default::default() }
+        Event { at: now() - 60, eco: "npm", package: package.into(), version: version.into(), result, project: SHOP.clone(), tool: "npm".into(), published, ..Default::default() }
     }
 
     #[test]
@@ -549,12 +594,12 @@ mod tests {
         assert_eq!(run(json!({ "command": "packages", "search": "SHOP", "ecosystem": null, "state": "all" }))["packages"].as_array().unwrap().len(), 1);
         assert_eq!(run(json!({ "command": "packages", "search": "", "ecosystem": "cargo", "state": "blocked" }))["packages"], json!([]));
         assert_eq!(run(json!({ "command": "projects" }))["projects"][0]["packages"], 1);
-        run(json!({ "command": "name-project", "path": "/p/shop", "name": " Web shop " }));
-        store.link_folder("/p/shop", "/p/main", "worktree").unwrap();
-        run(json!({ "command": "name-project", "path": "/p/shop", "name": "Web shop", "part_of": "" }));
-        store.link_folder("/p/shop", "/p/main", "worktree").unwrap();
-        assert_eq!(run(json!({ "command": "overview" }))["folders"], json!([{ "path": "/p/shop", "name": "Web shop", "part_of": "", "kind": "chosen" }]), "a person has the last word");
-        let own = json!({ "command": "name-project", "path": "/p/shop", "name": "", "part_of": "/p/shop" });
+        run(json!({ "command": "name-project", "path": *SHOP, "name": " Web shop " }));
+        store.link_folder(&SHOP, "/p/main", "worktree").unwrap();
+        run(json!({ "command": "name-project", "path": *SHOP, "name": "Web shop", "part_of": "" }));
+        store.link_folder(&SHOP, "/p/main", "worktree").unwrap();
+        assert_eq!(run(json!({ "command": "overview" }))["folders"], json!([{ "path": *SHOP, "name": "Web shop", "part_of": "", "kind": "chosen" }]), "a person has the last word");
+        let own = json!({ "command": "name-project", "path": *SHOP, "name": "", "part_of": *SHOP });
         assert!(answer(&store, serde_json::from_value(own).unwrap()).is_err());
         let s = run(json!({ "command": "statistics", "days": 7 }));
         assert_eq!((&s["series"][0]["n"], s["ecosystems"].as_array().unwrap().iter().map(|e| e["held"].as_i64().unwrap()).sum::<i64>()), (&json!(1), 2));
@@ -563,14 +608,32 @@ mod tests {
 
         store.update_advisories(&["GHSA-1", "GHSA-2"].map(|id| guardian_core::advisory::parse(json!({ "id": id, "summary": "Reads too much", "affected": [{ "package": { "ecosystem": "npm", "name": "a" },
             "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": if id == "GHSA-1" { "1.0.5" } else { "1.2.0" } }] }] }] }).to_string().as_bytes()).unwrap())).unwrap();
-        let p = run(json!({ "command": "packages", "search": "", "project": "/p/shop", "state": "problem" }));
+        let p = run(json!({ "command": "packages", "search": "", "project": *SHOP, "state": "problem" }));
         assert_eq!((p["packages"].as_array().unwrap().len(), &p["packages"][0]["problems"], &p["packages"][0]["fixed_in"]), (1, &json!(2), &json!("1.2.0")), "one row per version");
-        assert_eq!(p["projects"], json!([{ "path": "/p/shop", "n": 1 }]));
+        assert_eq!(p["projects"], json!([{ "path": *SHOP, "n": 1 }]));
         assert_eq!(run(json!({ "command": "packages", "search": "", "project": "/p", "state": "all" }))["packages"], json!([]));
         let d = run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "1.0.0" }));
-        assert_eq!((&d["update_to"], &d["reports"][0]["summary"], &d["uses"][0]["project"]), (&json!("1.2.0"), &json!("Reads too much"), &json!("/p/shop")));
+        assert_eq!((&d["update_to"], &d["reports"][0]["summary"], &d["uses"][0]["project"]), (&json!("1.2.0"), &json!("Reads too much"), &json!(*SHOP)));
         let found = run(json!({ "command": "advisories", "search": "reads" }));
         assert_eq!((&found["found"][0]["affected"], &found["more"]), (&json!(["1.0.0"]), &json!(false)));
+    }
+
+    #[test]
+    fn scratch_folders_find_their_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let session = "/private/tmp/agent-1/s/42/scratchpad";
+        for p in ["/Users/me/web.shop".to_owned(), format!("{session}/a"), format!("{session}/b/c"), "/private/tmp/agent-1/s/43/x".into(), "/private/tmp/agent-1/-Users-me-web-shop/7/y".into()] {
+            store.record(Event { project: p, ..event("a", "1.0.0", "ok", None) });
+        }
+        store.flush();
+        store.name_folder(&format!("{session}/a"), "", Some("/Users/me/web.shop")).unwrap();
+        find_owners(&store).unwrap();
+        let folders = store.folders().unwrap();
+        let of = |p: &str| folders.iter().find(|f| f.path == p).map(|f| f.part_of.as_str());
+        assert_eq!(of(&format!("{session}/b/c")), Some("/Users/me/web.shop"), "next to one that a person assigned");
+        assert_eq!(of("/private/tmp/agent-1/-Users-me-web-shop/7/y"), Some("/Users/me/web.shop"), "has the project in its name");
+        assert_eq!(of("/private/tmp/agent-1/s/43/x"), None, "another session");
     }
 
     #[test]

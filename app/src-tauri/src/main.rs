@@ -1,6 +1,7 @@
 //! The app: windows, menu bar icon and notifications. All decisions are made by the background service.
 
 mod bridge;
+mod import;
 mod service;
 
 use serde_json::{Value, json};
@@ -35,7 +36,7 @@ fn main() {
     }
     let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ask, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, open_link, theme, confirm_with, login])
+        .invoke_handler(tauri::generate_handler![ask, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop])
         .on_window_event(|window, event| match event {
             // The menu bar icon stays, so protection and notifications go on.
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
@@ -102,7 +103,11 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     bridge::notifications(chosen);
     let handle = app.clone();
     std::thread::spawn(move || service::watch(|running| changed(&handle, running)));
-    show(app, "");
+    import::repeat(app.clone());
+    // With the Mac it starts quietly in the menu bar.
+    if !bridge::opened_at_login() {
+        show(app, "");
+    }
     Ok(())
 }
 
@@ -346,6 +351,12 @@ async fn open_link(url: String) -> Result<()> {
         return Err("only web pages can be opened".into());
     }
     bridge::call("open", &url).await.map(drop)
+}
+
+/// Empty if the person chose none.
+#[tauri::command]
+async fn choose_folder() -> Result<String> {
+    bridge::call("choose-folder", "").await
 }
 
 fn theme_file(app: &AppHandle) -> Option<PathBuf> {

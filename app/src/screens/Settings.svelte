@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ask, call, type Settings } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
+  import Import from '../lib/Import.svelte';
   import { act, app, fail, go, inspect, isOff, outdated, refresh, toast, trust, turnOn, update } from '../lib/state.svelte';
   import { ago, clock } from '../lib/text';
 
@@ -126,10 +127,14 @@
     </div>
   </section>
   <section class="sec">
+    <header><h3>Existing projects</h3><span>Repeats every 6 hours</span></header>
+    <Import />
+  </section>
+  <section class="sec">
     <header><h3>This app</h3></header>
     <div class="card">
       <div class="row"><span class="m"><b>Appearance</b></span><div class="seg" role="group" aria-label="Appearance">{#each LOOKS as [id, name]}<button aria-pressed={look === id} onclick={() => setLook(id)}>{name}</button>{/each}</div></div>
-      <div class="row"><span class="m"><b>Open at login</b><small>Protection also runs without the app. The app tells you when something waits.</small></span>{@render toggle(login, 'Open at login', toggleLogin)}</div>
+      <div class="row"><span class="m"><b>Open at login</b><small>Starts quietly in the menu bar, without a window, and tells you when something waits. Protection runs either way.</small></span>{@render toggle(login, 'Open at login', toggleLogin)}</div>
       <button class="row" onclick={() => go('history')}><span class="m"><b>History</b><small>What was allowed or changed, when and by whom</small></span><Icon name="chev" size={15} tone="dim" /></button>
       <div class="row"><span class="m"><b>Detailed log</b><small>Writes down every download. Turn it on while you look for a problem.</small></span>{@render toggle(s.detailed_log, 'Detailed log', () => act('Saved', 'set', { key: 'detailed_log', value: s!.detailed_log ? 0 : 1 }))}</div>
     </div>
