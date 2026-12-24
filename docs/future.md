@@ -19,7 +19,7 @@ One binary without the app, extension or background service: `guardian run -- np
 
 ## Policy export
 Save the rules of the app as one file: waiting time, trusted publishers, approvals and denials, mirrors without their tokens. The command line tool and other Macs can use it, and it can be reviewed like code.
-- Needs explicit denials, which do not exist yet: "never this package" or "never this version".
+- Denials exist for a package or a publisher ("Never allow"), not yet for a single version.
 - Approvals that end keep their end date. Malware stays blocked whatever the file says.
 - An import that weakens protection shows the differences and needs Touch ID.
 - Open: signed files, so a build can tell that nobody changed the policy.
@@ -27,6 +27,13 @@ Save the rules of the app as one file: waiting time, trusted publishers, approva
 ## Certificates in container image builds
 `container run` gets the certificate through a wrapper. `container build` does not: commands in a Dockerfile that download packages fail with a certificate error, unless the image already trusts the certificate.
 - Possible: a build secret with the certificate, or a changed copy of the Dockerfile. The certificate must not end up in an image that is published.
+
+## Swift packages
+They come from Git servers, so there is no registry to stand in front of. Start with reading `Package.resolved` in projects and reporting known problems, for which OSV has data. Holding back new versions would need a look into Git traffic, and is a later question.
+
+## Docker and other container apps
+- First, packages downloaded inside Docker Desktop, OrbStack and Colima, as is done for Apple's `container`. Each has a network of its own that needs testing.
+- Then the images: record where they come from, warn about tags that move, and let new ones wait. Known problems inside an image need a scan of its content.
 
 ## Automatic removal after a serious alert
 When something already on the Mac turns out to be malware or has a serious vulnerability, remove it: from `node_modules`, the caches of npm, Cargo, Gradle and uv, and virtual environments.

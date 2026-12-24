@@ -1,6 +1,6 @@
 import { ask, call, explain, on, type Overview, type Setup, type Waiting } from './api';
 
-export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'agents' | 'settings' | 'setup' | 'history';
+export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'agents' | 'settings' | 'setup' | 'history';
 export interface Sheet { title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; add: string[] }[]; done: (days: number) => unknown }
 
 export const app = $state({
@@ -114,6 +114,13 @@ export const trust = (ecosystem: string, name: string, patterns: string[], done?
   text: `${patterns.some((p) => p.endsWith('*')) ? `New versions of every package under ${patterns.join(' and ')} come through at once, also of packages that don’t exist yet.` : 'Every new version comes through the moment it is published.'} If someone takes over the publisher’s account, nothing holds their version back until it is reported as malware. To get one version, allow only that version instead.`,
   done: async () => { for (const pattern of patterns) if (!(await act(`${name} is trusted`, 'trust', { ecosystem, pattern }))) return; await done?.(); },
 });
+/** Everything else stays checked, so this asks once and explains what is lost. */
+export const allowUnsigned = (ecosystem: string, name: string) => (app.sheet = {
+  title: `Allow ${name} without a signature?`, bad: true, button: 'Allow without',
+  text: 'New versions still wait, and known malware stays blocked. But nobody can tell whether a file comes from its publisher or was changed later.',
+  done: () => act(`${name} needs no signature`, 'rule', { kind: 'unsigned', ecosystem, pattern: name, on: true }),
+});
+export const deny = (ecosystem: string, name: string) => act(`${name} is blocked from now on`, 'rule', { kind: 'deny', ecosystem, pattern: name, on: true });
 export const allowAll = () => (app.sheet = {
   title: 'Allow everything for 1 hour?', bad: true, button: 'Allow everything',
   text: 'Every new version comes through without the wait, in every project and container, also for tools and agents that run in the background. Known malware is still blocked. To get one package, allow only that one.',

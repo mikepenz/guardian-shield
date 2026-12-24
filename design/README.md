@@ -12,10 +12,10 @@ Open `spike/index.html` in a browser. It needs no build or server. All data is m
 | "Allow this version" is the primary action | The narrowest exception should be the easiest |
 | Malware can never be approved | Shown with what to do instead |
 | "Keep waiting" ends the reminder, not the wait | The package stays listed under Approvals |
-| Trusting and allowing everything ask twice | They have no end or cover everything, so a warning comes before Touch ID |
+| Trusting and allowing everything ask twice | They have no end or cover everything, so a warning comes before the confirmation |
 | Filters are lists, not rows of buttons | They still fit with twenty ecosystems or a hundred projects |
-| Pause stops only the age wait, for 15 minutes | Known malware stays blocked |
-| Turning off all protection is in Settings, under Danger | Needs typed words and Touch ID, and shows everywhere while off |
+| Pause stops only the age wait, for 15 minutes | Known malware stays blocked, and critical problems too if you block those |
+| Turning off all protection is in Settings, under Danger | Needs typed words and a confirmation, and shows everywhere while off |
 | A registry mirror is set once per registry in Settings | Applies to every project and container, without changing them |
 | Agents can ask for approval, never give it | Same limit in the CLI and MCP |
 
@@ -85,6 +85,22 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 - Escape closes the question first, then the panel.
 - A long project list scrolls past the chosen project, which stays in place. In a narrow window the list scrolls by itself above it.
 
+## Repositories
+
+- A section in Settings, only there when the app found repositories besides the public ones. One row each: address, where it is used, state and one action.
+- "Not checked" is neutral, since it is a fine decision. "Refused, no https" is red, one that was allowed without https is amber.
+- A server that this Mac doesn't trust can't be checked. That is said before macOS asks for a password, and nothing changes.
+- The Overview names unchecked ones until the person has seen the list. After that it stays quiet.
+- Checking more never asks for a fingerprint, but macOS asks before it trusts the certificate. Stopping, allowing http and skipping the wait do ask.
+- "Require https" is on by default, under Packages. Turning it off takes a typed confirmation.
+
+## Signatures and the list of what is never allowed
+
+- "Only signed packages" is one switch for all kinds, with a list behind it for exceptions. It stays off until someone turns it on.
+- A version without a signature says "Not signed", one with an unknown key "New key". Both are amber, since a person decides. A wrong signature is red and can't be allowed.
+- "Allow without a signature" and "Always trust" are separate: the first keeps the wait.
+- "Never allow" in Settings has a name or everything below a scope or group. Adding needs no confirmation, removing does. It wins over everything else. Approvals and the details panel offer it for one package.
+
 ## Mirrors
 
 - A section in Settings. While no mirror is set it is one line that says packages come from the public registries, and opens the list of registries. Most people never need it.
@@ -107,6 +123,24 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 - The title is one sentence for the worst finding: easy to get, could be safer, could not be checked, or set up well. "Set up well" also says what was looked at.
 - Findings, worst first. Weak and bad ones say why it matters and what to do. Good ones are one quiet line. What could not be checked has a grey question mark and never counts as good.
 - The app changes nothing. The person makes each change and can copy the command or line. The settings of sudo are only edited with `sudo visudo`, which checks them first.
-- No prompt for an agent here, ever. Agents can't see the results.
+- Agents never see the results about administrator rights. Those about macOS and the package managers they can ask for.
+- Only the first finding and those that are not safe are open. The others open with a click. Good ones are grouped by area.
 - It checks again when the window gets the focus, so coming back from Terminal shows the result.
 - A new check needs nothing here. Steps for its fix go in `lib/mac/guides.ts`, the title sentences of a new group in `lib/mac/areas.ts`.
+
+## Secrets
+
+- Nothing is read before someone asks once. Only that fact, the chosen password manager and the ids marked as not a secret are remembered. Findings are dropped with the screen.
+- The title counts the secrets that any program can read. "Nothing found" never covers files that could not be read.
+- Findings are listed by file, `.env` files by project folder, worst first. The steps stand beside the list, as in Projects.
+- The person does every step. The app changes nothing and does not look again on its own when the window gets the focus, so steps don't vanish while they are followed.
+- What a new look no longer finds stays until removed by hand, since replacing the old secret comes last.
+- Never the secret itself on screen, and no prompt for an agent. Agents can't ask for this list.
+- A source that is listed in its own way has a rule in `lib/secrets/list.ts`.
+
+## Removing the app
+
+- In Settings under Danger, and in the setup screen if the service doesn't run. Needs a typed word, a confirmation, and an administrator.
+- Until the administrator agrees, cancelling puts everything back. After that it never stops halfway.
+- The last page names what macOS did not let go of, and how to remove it by hand. It never says that all is gone if it isn't.
+- In the preview, type "remove" in Settings. `?state=left` shows what can be left.

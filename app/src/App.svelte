@@ -14,15 +14,18 @@
   import Overview from './screens/Overview.svelte';
   import Packages from './screens/Packages.svelte';
   import Projects from './screens/Projects.svelte';
+  import Secrets from './screens/Secrets.svelte';
   import Settings from './screens/Settings.svelte';
   import Setup from './screens/Setup.svelte';
+  import Removed from './screens/Removed.svelte';
+  import { removal } from './lib/uninstall/uninstall.svelte';
   import Start from './screens/Start.svelte';
   import { starting } from './lib/start/first.svelte';
   import Statistics from './screens/Statistics.svelte';
   import ThisMac from './screens/ThisMac.svelte';
 
-  const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['statistics', 'Statistics'], ['mac', 'This Mac'], ['agents', 'Agents']];
-  const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, agents: Agents, settings: Settings, setup: Setup, history: History };
+  const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['statistics', 'Statistics'], ['mac', 'This Mac'], ['secrets', 'Secrets'], ['agents', 'Agents']];
+  const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, secrets: Secrets, agents: Agents, settings: Settings, setup: Setup, history: History };
   const open = (hash: string) => { const [screen, chosen] = hash.split(':'); if (screen in SCREENS) go(screen as Screen, chosen && decodeURIComponent(chosen)); };
   open(location.hash.slice(1));
   on('go', (screen) => open(String(screen)));
@@ -42,7 +45,8 @@
 
 <div class="drag" data-tauri-drag-region></div>
 <!-- On a new Mac the first run takes the whole window. Until the state is known, a Mac without the service shows neither. -->
-{#if starting()}<Start />
+{#if removal.step}<Removed />
+{:else if starting()}<Start />
 {:else if app.setup || app.running}
 <div class="win">
   <nav class="side" aria-label="Main" use:glide={'[aria-current]'}>

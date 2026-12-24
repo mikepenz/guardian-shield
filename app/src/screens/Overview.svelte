@@ -1,17 +1,20 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte';
   import { rise } from '../lib/motion';
+  import { repositories, unseen } from '../lib/settings/known.svelte';
   import { app, asking, go, isOff } from '../lib/state.svelte';
   import { ago, clock, folder, plural, words } from '../lib/text';
 
   const d = $derived(app.data!);
+  $effect(() => { void app.version; void repositories.load(); });
   const waiting = $derived(asking());
   const total = $derived(d.lanes.reduce((a, l) => a + l.bars.reduce((x, y) => x + y, 0), 0));
   const malware = $derived(d.blocked.filter((b) => b.reason === 'malware' && d.now - b.at < 86_400).length);
   const rows = $derived([
     ...d.malware.map((m) => ({ title: `${m.package} is malware`, text: m.projects.map(folder).join(', ') || m.version, go: () => go('packages', '', 'problem') })),
-    ...waiting.slice(0, 4).map((w) => ({ title: w.package, text: w.fixes.length ? 'Fixes a known problem' : w.published ? `Came out ${ago(w.published, d.now)}` : 'Has no known publish date', go: () => go('approvals', w.id) })),
+    ...waiting.slice(0, 4).map((w) => ({ title: w.package, text: w.fixes.length ? 'Fixes a known problem' : w.why === 'other-signer' ? 'Signed with a new key' : w.why ? 'Not signed' : w.published ? `Came out ${ago(w.published, d.now)}` : 'Has no known publish date', go: () => go('approvals', w.id) })),
     ...(d.problems ? [{ title: `${plural(d.problems, 'package has', 'packages have')} known problems`, text: d.fixable === d.problems ? 'All have a fixed version' : `${d.fixable.toLocaleString('en-US')} have a fixed version`, go: () => go('packages', '', 'problem') }] : []),
+    ...(unseen().length ? [{ title: `${plural(unseen().length, 'repository isn’t', 'repositories aren’t')} checked`, text: 'Your projects use more than the public registries', go: () => go('settings', 'repositories') }] : []),
     ...[...new Map(d.not_set_up.map((t) => [t.tool.split(' > ').at(-1), t])).entries()].slice(0, 3).map(([tool, t]) => ({ title: `${tool || 'A program'} isn’t set up yet`, text: `It rejects the certificate for ${t.host}`, go: () => go('setup') })),
   ]);
   const title = $derived(
@@ -52,7 +55,7 @@
         <div class="axis"><span></span><div>{#each [24, 12] as h}<span>{label(h)}</span>{/each}<em>Now</em></div><span></span></div>
       </div>
       <div class="key"><span><i></i>Checked and passed</span><span><i class="h"></i>Had to wait</span><span><i class="b"></i>Blocked</span></div>
-      <p class="key">Homebrew, Swift and Ruby packages aren’t protected yet.</p>
+      <p class="key">Swift packages, container images and Homebrew’s apps (casks) aren’t protected yet.</p>
     </section>
   </div>
   <div>

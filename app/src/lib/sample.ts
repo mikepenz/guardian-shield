@@ -1,7 +1,8 @@
 // Invented data for the preview build. None of it describes a real package.
 import type { Overview } from './api';
 import { start } from './start/sample';
-import { posture } from './mac/sample';
+import { checks, posture } from './mac/sample';
+import { secrets } from './secrets/sample';
 const now = Math.floor(Date.now() / 1000), H = 3600, D = 24 * H, base = '/Users/me/Development/';
 const held = (ecosystem: string, name: string, version: string, age: number, project: string, more = {}) => ({
   ecosystem, package: name, version, project: base + project, tool: 'zsh > node', at: now - H, published: now - age, allowed_at: now - age + 7 * D,
@@ -32,7 +33,7 @@ function judged<T extends { ecosystem: string; package: string; advisory: string
   return { problems: all.filter((v) => !mark(v)), not_relevant: all.flatMap((v) => { const m = mark(v); return m ? [{ ...v, reason: m.reason, from: m.project }] : []; }) };
 }
 const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com' });
-const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python' };
+const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python', homebrew: 'Homebrew', rubygems: 'Ruby' };
 const flag = new URLSearchParams(location.search).get('state');
 const overview: Overview = {
   now,
@@ -42,10 +43,13 @@ const overview: Overview = {
     { id: 'npm', name: NAMES.npm, bars: [0, 0, 0, 0, 0, 74, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 58, 8, 31], marks: [{ hour: 5, bad: true }, { hour: 23, bad: false }], projects: 1 },
     { id: 'cargo', name: NAMES.cargo, bars: [0, 9, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31, 7], marks: [{ hour: 22, bad: false }], projects: 1 },
     { id: 'pypi', name: NAMES.pypi, bars: Array(24).fill(0), marks: [], projects: 0 },
+    { id: 'homebrew', name: NAMES.homebrew, bars: [...Array(21).fill(0), 5, 0, 0], marks: [], projects: 0 },
+    { id: 'rubygems', name: NAMES.rubygems, bars: Array(24).fill(0), marks: [], projects: 0 },
   ],
   waiting: flag === 'ok' || flag === 'offline' || flag === 'paused-quiet' ? [] : [
     held('npm', 'tidewave-router', '4.2.0', 3 * H, 'harbor-web', { used: '4.1.6' }),
     held('cargo', 'lattice-serde', '0.9.3', 5 * D, 'tide-cli', { used: '0.9.2', fixes: ['GHSA-xxxx-sample-2'], note: 'Updating to clear the lattice-serde advisory in tide-cli.' }),
+    ...(flag === 'strict' ? [held('npm', 'quietfold', '0.4.0', 90 * D, 'harbor-web', { allowed_at: null, why: 'unsigned' }), held('maven', 'org.quietfold:lantern', '2.4.1', 60 * D, 'harbor-web', { allowed_at: null, why: 'other-signer', publisher: 'org.quietfold:*' })] : []),
     held('maven', 'org.lantern.ui:ui', '1.12.1', 2 * D, 'lantern-android', { asked: false, used: '1.12.0' }),
   ],
   blocked: [{ ecosystem: 'npm', package: 'quillbox-logger', version: '1.0.4', project: base + 'harbor-web', tool: 'container', reason: 'malware', advisory: 'MAL-0000-0000', at: now - (flag === 'bad' ? 60 : 19 * H) }],
@@ -89,6 +93,10 @@ function many(n: number) {
     return { path, ecosystems: ['npm'], packages: 20 + i * 3, last: now - (i + 1) * 7 * H, problems: all };
   });
 }
+/** Other repositories: ?state=repositories has all kinds, ?state=old an older service. An address with "cancel" acts as a declined window. */
+const repositories = ([['maven', 'JitPack', 'https://jitpack.example', 'open', ['harbor-android', 'lantern-android', 'tide-cli', 'ferry-api']], ['npm', 'npm', 'https://npm.example.com/repository/team', 'checked', ['harbor-web']],
+  ['maven', 'Maven', 'http://nexus.example.net:8081/repository/maven-releases', 'refused', ['lantern-android']], ['maven', 'Maven', 'http://builds.example.org/a-long-name/for-a-repository/that-somebody-set-up-years-ago/snapshots', 'unsafe', []], ['pypi', 'Python', 'https://10.0.0.12/simple', 'open', ['survey-notebooks']], ['npm', 'npm', 'https://[fe80::12]/npm', 'open', ['tide-cli']]] as [string, string, string, string, string[]][])
+  .map(([ecosystem, , address, status, places], i) => ({ id: i + 1, ecosystem, name: NAMES[ecosystem], address, host: new URL(address).hostname, status, can_be_checked: status === 'checked' || (status === 'open' && !address.includes('[')), allowed: status === 'unsafe', waits: true, places: places.map((p) => base + p) }));
 /** Registries and their mirrors: ?state=mirrors starts with three. Kept until the page is loaded again.
  *  An address with "offline" or "locked" in it saves with a warning, one with "cancel" acts as a cancelled fingerprint. */
 const mirrors = ([['npm', 'registry.npmjs.org', 'npm'], ['cargo', 'index.crates.io', 'crates.io'], ['pypi', 'pypi.org', 'PyPI'],
@@ -109,9 +117,18 @@ function setMirror({ registry, url, login }: Record<string, any>) {
 export function answer(name: string, args: Record<string, any>): unknown {
   const first = start(name, args);
   if (first !== undefined) return first;
-  if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, fingerprint: true, tools: [
+  if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, fingerprint: flag !== 'no-touch', tools: [
     { name: 'Gradle', file: '/Users/me/.gradle/gradle.properties', lines: ['systemProp.javax.net.ssl.trustStore=/Library/GuardianShield/java-trust.jks'], state: 'change', why: '' },
     { name: 'uv', file: '/Users/me/.config/uv/uv.toml', lines: [], state: 'ready', why: '' }] };
+  if (name === 'check_repositories') {
+    if (args.ids.includes(5)) throw 'distrusted 10.0.0.12';
+    for (const r of repositories) if (r.can_be_checked) r.status = args.ids.includes(r.id) ? 'checked' : 'open';
+    return null;
+  }
+  if (name === 'report') return 'Guardian Shield 0.0.1\nmacOS 27.2, aarch64\n\nSetup\n  service: true\n  extension: on\n  Gradle: ready\n\nService log\n  2026-12-24T14:13:49 WARN guardian_proxy::engine: a request failed: could not use registry.npmjs.org: the registry did not answer ecosystem="npm"';
+  if (name === 'uninstall') return { left: flag === 'left' ? ['certificate', 'extension', 'login', 'skill'] : [] };
+  if (name === 'checks') return checks(flag);
+  if (name === 'secrets') return secrets(flag);
   if (name === 'skill_state') return (flag === 'no-agents' ? [] : [['Claude Code', '.claude'], ['Codex', '.agents']]).map(([agent, f]) => ({ agent, file: `/Users/me/${f}/skills/guardian-shield/SKILL.md`, state: flag === 'new' ? 'missing' : 'ready' }));
   if (name === 'import_state') return { folders: [], usual: ['/Users/me/Development', '/Users/me/Projects'], at: flag === 'new' ? null : now - 3 * H, projects: 41, packages: 8210, running: false };
   if (name === 'theme') return args.name ?? 'system';
@@ -121,6 +138,10 @@ export function answer(name: string, args: Record<string, any>): unknown {
     case 'overview': return overview;
     case 'posture': return posture(flag);
     case 'mirrors': return mirrors.map((m) => ({ ...m }));
+    case 'repositories': if (flag === 'old') throw 'unknown variant `repositories`';
+      return flag === 'repositories' ? repositories.map((r) => ({ ...r })) : [];
+    case 'allow-repository': { const r = repositories.find((x) => x.id === c.id)!; Object.assign(r, { allowed: c.on, status: c.on ? 'unsafe' : 'refused' }); return { ok: true }; }
+    case 'repository-waits': repositories.find((x) => x.id === c.id)!.waits = c.on; return { ok: true };
     case 'set-mirror': return setMirror(c);
     case 'packages': if (new URLSearchParams(location.search).get('details') === 'long') return { total: 1, ecosystems: [], projects: [], packages: [{ ecosystem: 'maven', name: NAMES.maven, package: 'org.codehaus.plexus:plexus-utils', version: '13.0.7', projects: [], state: 'ok' }] };
     else return { total: 1204, ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, n: [640, 402, 131, 31][i] })), projects: ['lantern-android', 'harbor-web', 'tide-cli', ...MORE].slice(0, Number(new URLSearchParams(location.search).get('picks')) || 3).map((p, i) => ({ path: base + p, n: [318, 186, 64][i] ?? 40 - i })), packages: [
@@ -143,14 +164,14 @@ export function answer(name: string, args: Record<string, any>): unknown {
       return { ok: true };
     }
     case 'statistics': return { now, step: c.days > 90 ? 'month' : 'day', series: Array.from({ length: 30 }, (_, i) => ({ at: c.days > 90 ? day(i * 30).slice(0, 7) : day(i), ecosystem: 'npm', kind: 'checked', n: i % 7 < 2 ? 12 : 200 + ((i * 97) % 260) })).concat([{ at: day(3), ecosystem: 'maven', kind: 'checked', n: 88 }, { at: day(3), ecosystem: 'npm', kind: 'waited', n: 2 }, { at: day(3), ecosystem: 'npm', kind: 'blocked', n: 1 }]),
-      ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90][i], first: [210, 96, 40, 9][i], held: [6, 9, 3, 1][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1][i] })), projects: [{ project: base + 'lantern-android', n: 3180 }, { project: base + 'harbor-web', n: 1860 }] };
+      ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90, 12, 0][i], first: [210, 96, 40, 9, 5, 0][i], held: [6, 9, 3, 1, 0, 0][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1, 0, 0][i] })), projects: [{ project: base + 'lantern-android', n: 3180 }, { project: base + 'harbor-web', n: 1860 }] };
     case 'history': return { now, changed_at: null, entries: [
       { id: 5, at: now - 300, actor: 'a person', action: 'relevant-again', detail: 'GHSA-xxxx-sample-5 for pebble-colors in /Users/me/Development/harbor-web' },
       { id: 4, at: now - 600, actor: 'a person', action: 'not-relevant', detail: 'GHSA-xxxx-sample-5 for pebble-colors in /Users/me/Development/harbor-web: Only used while building' },
       { id: 3, at: now - 900, actor: 'a person, with a fingerprint', action: 'allow', detail: 'npm mapgrid 3.0.1' },
       { id: 2, at: now - H, actor: 'zsh > claude > guardian', action: 'request', detail: 'cargo lattice-serde 0.9.3: Clears the advisory' },
       { id: 1, at: now - D, actor: 'the service', action: 'start', detail: 'version 0.0.1' }] };
-    case 'settings': return { detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }], approvals: [{ id: 1, name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null }], registries: [], version: '0.0.1' };
+    case 'settings': return { detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: Object.entries(NAMES).map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null }], registries: [], version: '0.0.1' };
   }
   return { ok: true };
 }

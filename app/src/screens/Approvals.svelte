@@ -3,7 +3,7 @@
   import Age from '../lib/Age.svelte';
   import Icon from '../lib/Icon.svelte';
   import Project from '../lib/Project.svelte';
-  import { allow, allowAll, app, copy, fail, held, link, pause, trust, wait, type Held } from '../lib/state.svelte';
+  import { allow, allowAll, allowUnsigned, app, copy, deny, fail, go, held, link, pause, trust, wait, type Held } from '../lib/state.svelte';
   import { ago, chain, folder, moment, names, span } from '../lib/text';
 
   const d = $derived(app.data!);
@@ -17,15 +17,18 @@
   const WHY: Record<string, string> = {
     malware: 'This is known malware. It was stopped before it reached your Mac, and it can’t be approved.',
     'bad-signature': 'This file does not match what its registry signed or listed. It was stopped, and it can’t be approved.',
+    insecure: 'It was asked for over http, without encryption. Anyone between you and the server could have changed it. Use the https address of the repository, or see Repositories in Settings.',
+    denied: 'You never want this package, so it was stopped. It is on your list in Settings, under Never allow.',
     vulnerable: 'This version has a critical known problem, and your settings block those.',
   };
-  const prompt = (b: Blocked) => `Guardian Shield blocked ${b.package} ${b.version} (${b.ecosystem}), reason: ${b.reason}${b.advisory ? ` (${b.advisory})` : ''}. ${b.project ? `The project is ${b.project}. ` : ''}Find out what requires it, remove or replace it, and update the lockfile. Do not try to get around the block.`;
+  const how = (b: Blocked) => (b.reason === 'insecure' ? 'Change the address of the repository to https, or use another repository.' : 'Find out what requires it, remove or replace it, and update the lockfile.');
+  const prompt = (b: Blocked) => `Guardian Shield blocked ${b.package} ${b.version} (${b.ecosystem}), reason: ${b.reason}${b.advisory ? ` (${b.advisory})` : ''}. ${b.project ? `The project is ${b.project}. ` : ''}${how(b)} Do not try to get around the block.`;
 </script>
 
 {#snippet row(w: Held)}
   <button class="row" role="option" aria-selected={w === current} onclick={() => (app.chosen = w.id)}>
     <span class="m"><b>{w.package} <span class="tag">{w.version}</span></b><small>{names(w.projects)}</small></span>
-    <span class="st held">{w.allowed_at ? span(w.allowed_at - d.now) : 'No date'}</span>
+    <span class="st held">{w.allowed_at ? span(w.allowed_at - d.now) : w.why === 'other-signer' ? 'New key' : w.why ? 'Not signed' : 'No date'}</span>
   </button>
 {/snippet}
 {#snippet title(ecosystem: string, name: string, version: string)}
@@ -68,15 +71,17 @@
         </dl>
         <h3 style="margin-bottom:6px">What to do</h3>
         <p style="color:var(--text-2);max-width:60ch">Find out which of your dependencies asks for it, remove that, then run the install again.</p>
-        <div class="acts" style="margin-top:16px"><button class="btn primary" onclick={() => copy(prompt(b), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button></div>
+        <div class="acts" style="margin-top:16px">{#if b.reason === 'denied'}<button class="btn" onclick={() => go('settings')}>Open Settings</button>{/if}<button class="btn primary" onclick={() => copy(prompt(b), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button></div>
       {:else}
         {@const w = current as Held}
         {@render title(w.ecosystem, w.package, w.version)}
         <p class="lead">
           {#if w.published && w.allowed_at}Came out {ago(w.published, d.now)}. It’s allowed in {span(w.allowed_at - d.now)}.
+          {:else if w.why === 'other-signer'}This version is signed with another key than the ones before. That can be a new person in the team, or someone who took over the project. Look for news from the project before you allow it.
+          {:else if w.why}This version has no signature that can be checked, and your settings allow only signed packages of this kind. It can still be fine: look at who publishes it before you allow it.
           {:else}It has no known publish date, so it waits until you decide.{/if}
         </p>
-        {#if w.published}<div style="margin-top:14px"><Age published={w.published} /></div>{/if}
+        {#if w.published && !w.why}<div style="margin-top:14px"><Age published={w.published} /></div>{/if}
         {#if w.fixes.length}<div class="callout ok"><Icon name="shieldok" /><span>It fixes a known problem in {w.used}, which you use now ({w.fixes.join(', ')}).</span></div>{/if}
         {#if w.note}<div class="callout"><Icon name="agents" /><span>An agent wrote: “{w.note}”</span></div>{/if}
         <dl class="facts">
@@ -88,8 +93,10 @@
           <button class="btn primary" onclick={() => allow(w)}>Allow this version</button>
           {#if w.asked && !w.quiet}<button class="btn" onclick={() => wait(w)}>Keep waiting</button>{/if}
         </div>
-        <p class="key">Asks for Touch ID. Known malware stays blocked in every case.</p>
-        <div class="more"><span class="m"><b>Always trust {w.publisher}</b><small>Its new versions never wait again</small></span><button class="btn sm danger" onclick={() => trust(w.ecosystem, w.publisher, [w.publisher])}>Trust…</button></div>
+        <p class="key">You confirm it first. Known malware stays blocked in every case.</p>
+        {#if w.why === 'unsigned'}<div class="more"><span class="m"><b>Allow {w.publisher} without a signature</b><small>Its new versions still wait</small></span><button class="btn sm danger" onclick={() => allowUnsigned(w.ecosystem, w.publisher)}>Allow…</button></div>{/if}
+        <div class="more"><span class="m"><b>Always trust {w.publisher}</b><small>{w.why ? 'Its new versions never wait again, signed or not' : 'Its new versions never wait again'}</small></span><button class="btn sm danger" onclick={() => trust(w.ecosystem, w.publisher, [w.publisher])}>Trust…</button></div>
+        <div class="more"><span class="m"><b>Never allow {w.package}</b><small>No version of it, until you remove it in Settings</small></span><button class="btn sm" onclick={() => deny(w.ecosystem, w.package)}>Block</button></div>
       {/if}
     </div>
   </div>

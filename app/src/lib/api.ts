@@ -5,6 +5,8 @@ export interface Waiting {
   ecosystem: string; package: string; version: string; project: string; tool: string; at: number;
   published: number | null; allowed_at: number | null; asked: boolean; quiet: boolean; note: string;
   used: string | null; fixes: string[]; publisher: string;
+  /** `unsigned` if it lacks a signature, `other-signer` if its key is new, else empty or absent. */
+  why?: string;
 }
 export interface Blocked { ecosystem: string; package: string; version: string; project: string; tool: string; reason: string; advisory: string; at: number }
 export interface Lane { id: string; name: string; bars: number[]; marks: { hour: number; bad: boolean }[]; projects: number }
@@ -19,7 +21,7 @@ export interface Overview {
 }
 export interface Package {
   ecosystem: string; name: string; package: string; version: string; projects: string[]; state: 'ok' | 'problem' | 'waiting' | 'blocked';
-  severity?: string; malware?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string;
+  severity?: string; malware?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string; why?: string;
 }
 export interface Packages { total: number; packages: Package[]; ecosystems: { id: string; name: string; n: number }[]; projects: { path: string; n: number }[] }
 export interface Report { id: string; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string }
@@ -39,11 +41,20 @@ export interface Statistics {
   ecosystems: { id: string; name: string; checked: number; first: number; held: number; malware: number; problems: number }[];
   projects: { project: string; n: number }[];
 }
+/** One setting that every kind of package has its own answer for. */
+export interface Choice { ecosystem: string; name: string; on: boolean; usual?: boolean; text?: string }
 export interface Settings {
-  detailed_log: boolean; fingerprints: string | null; min_age: number; block_critical: boolean; off: boolean; interval: number; advisories_checked: number | null;
+  detailed_log: boolean; fingerprints: string | null; pin?: boolean; min_age: number; block_critical: boolean; off: boolean; interval: number; advisories_checked: number | null;
   trusted: { ecosystem: string; name: string; pattern: string }[];
+  /** Missing while an older service runs. */
+  denied?: { ecosystem: string; name: string; pattern: string }[]; unsigned?: { ecosystem: string; name: string; pattern: string }[];
   approvals: { id: number; name: string | null; package: string | null; version: string | null; expires: number | null }[];
   registries: { ecosystem: string; name: string; host: string }[]; version: string;
+  /** Whether repositories without encryption are refused. Absent from an older service. */
+  require_https?: boolean;
+  /** Which kinds have to be signed. Only those that can be. Absent from an older service, as is `waits`. */
+  signed?: Choice[];
+  waits?: Choice[];
   /** Days a project stays after its folder is gone. */
   keep_deleted: number;
 }
@@ -51,6 +62,9 @@ export interface Settings {
 export interface Mirror { ecosystem: string; registry: string; name: string; url: string | null; login: 'none' | 'token' | 'password'; user: string; error: string | null }
 /** How to sign in to a mirror. `keep` stays with what is saved, which the app never gets to see. */
 export type Login = { kind: 'keep' } | { kind: 'none' } | { kind: 'token'; token: string } | { kind: 'password'; user: string; password: string };
+/** A repository besides the public ones, found in settings or lockfiles.
+ *  `open`: used, not checked. `refused`: without encryption. `unsafe`: the same, but it was allowed. */
+export interface Repository { id: number; ecosystem: string; name: string; address: string; host: string; status: 'checked' | 'open' | 'refused' | 'unsafe'; can_be_checked: boolean; allowed: boolean; waits: boolean; places: string[] }
 export interface History { now: number; changed_at: number | null; entries: { id: number; at: number; actor: string; action: string; detail: string }[] }
 export interface Setup {
   /** Runs, and is the one that came with this app. */
@@ -61,7 +75,18 @@ export interface Setup {
 }
 
 /** One thing about how well this Mac is set up. `fix` is empty if there is nothing to do. */
-export interface Finding { id: string; title: string; why: string; state: 'good' | 'weak' | 'bad' | 'unknown'; text: string; fix: string }
+export interface Finding { id: string; title: string; why: string; state: 'good' | 'weak' | 'bad' | 'unknown'; text: string; fix: string; /** System Settings has a page for it. */ pane?: boolean }
+
+/** A secret in plain text. It never holds the secret, only where it is and what kind it is. */
+export interface SecretFinding {
+  id: string; source: string; title: string; file: string; line: number; key: string;
+  kind: 'token' | 'password' | 'access-key' | 'session-token' | 'private-key' | 'secret';
+  hint: string; severity: 'medium' | 'high' | 'critical'; others_can_read: boolean;
+}
+export type Vault = 'onepassword' | 'protonpass';
+export interface SecretStep { text: string; copy: string | null }
+export interface Secret { finding: SecretFinding; plan: Record<Vault, SecretStep[]> }
+export interface Secrets { findings: Secret[]; unread: { file: string; why: string }[]; projects: number }
 
 /** A separate build with sample data, to look at every screen in a browser. */
 const preview = import.meta.env.MODE === 'preview';
@@ -78,7 +103,15 @@ export function explain(e: unknown): string {
   const text = String(e);
   // An older service does not know what this app asks for.
   if (text.includes('unknown variant')) return 'This needs the new background service. Update it first.';
+  if (text === 'not-a-pattern') return 'Enter the full name of a package, or everything below a scope or group, such as @scope/* or com.example.*';
+  if (text.startsWith('distrusted ')) return `Your Mac doesn’t trust the certificate of ${text.slice(11)}, so nothing was changed. Add it to Keychain Access and trust it there, if you know the server is right. Then try again.`;
+  if (text.startsWith('pin-w')) {
+    const minutes = Math.ceil(Number(text.split(' ')[1]) / 60);
+    return minutes && text.startsWith('pin-wait') ? `Too many wrong PINs. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.` : 'Too many wrong PINs. Wait a minute, then try again.';
+  }
   return ({
+    'not-removed-off': 'Nothing was removed, but protection is still off. Turn it on again.',
+    'pins-differ': 'The two PINs were not the same. Nothing was changed.',
     cancelled: '',
     'not-running': 'The background service is not running',
     'needs-approval': 'Allow Guardian Shield in System Settings, then try again',

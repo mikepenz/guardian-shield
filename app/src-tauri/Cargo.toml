@@ -11,6 +11,9 @@ publish = false
 [dependencies]
 guardian-import = { path = "../../crates/guardian-import" }
 guardian-log = { path = "../../crates/guardian-log" }
+guardian-registry = { path = "../../crates/guardian-registry" }
+guardian-posture = { path = "../../crates/guardian-posture" }
+guardian-secrets = { path = "../../crates/guardian-secrets" }
 guardian-setup = { path = "../../crates/guardian-setup" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,6 +29,9 @@ other-folder = []
 
 [profile.dev.package."*"]
 opt-level = 2
+
+[dev-dependencies]
+tempfile = "=3.27.0"
 
 [profile.release]
 lto = "thin"

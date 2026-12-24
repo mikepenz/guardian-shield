@@ -1,9 +1,14 @@
 <script lang="ts">
-  import { ask, call, type Settings } from '../lib/api';
+  import { uninstall } from '../lib/uninstall/uninstall.svelte';
+  import { ask, call, type Choice, type Settings } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Import from '../lib/Import.svelte';
   import Seg from '../lib/Seg.svelte';
+  import Choices from '../lib/settings/Choice.svelte';
+  import Never from '../lib/settings/Never.svelte';
   import Mirrors from '../lib/settings/Mirrors.svelte';
+  import Repositories from '../lib/settings/Repositories.svelte';
+  import Report from '../lib/settings/Report.svelte';
   import { accent, ACCENTS, setAccent } from '../lib/accent.svelte';
   import { glide } from '../lib/motion';
   import { act, app, fail, go, inspect, isOff, outdated, refresh, toast, trust, turnOn, update } from '../lib/state.svelte';
@@ -62,16 +67,28 @@
     try { await call('login', { on: !login }); } catch (e) { fail(e); }
     await inspect();
   }
-  async function confirmWith(fingerprint: boolean) {
-    if (fingerprint === !!s?.fingerprints) return;
+  type Way = 'password' | 'fingerprint' | 'pin';
+  const way = $derived<Way>(s?.pin ? 'pin' : s?.fingerprints ? 'fingerprint' : 'password');
+  const finger = $derived(app.setup?.fingerprint || way === 'fingerprint');
+  // A PIN is for Macs without Touch ID. One that is set stays here, also if a keyboard with Touch ID comes later.
+  const ways = $derived<[Way, string][]>([['password', finger ? 'Fingerprint or password' : 'Password of this Mac'], ...(finger ? [['fingerprint', 'Fingerprint only'] as [Way, string]] : []), ...(!finger || way === 'pin' ? [['pin', 'PIN'] as [Way, string]] : [])]);
+  async function confirmWith(next: Way) {
+    if (next === way) return;
     try {
-      await call('confirm_with', { fingerprint });
-      toast(fingerprint ? 'Only your fingerprint can confirm now' : 'Your password can confirm as well');
+      await call('confirm_with', { way: next });
+      toast({ fingerprint: 'Only your fingerprint can confirm now', pin: 'Only your PIN can confirm now', password: 'The password of this Mac can confirm now' }[next]);
     } catch (e) { fail(e); }
     await refresh();
   }
+  const plain = () => (app.sheet = {
+    title: 'Allow repositories without https?', bad: true, word: 'no https', button: 'Allow http',
+    text: 'Anyone between you and the server can change a package on its way, and nobody would notice. That includes a shared Wi-Fi. To use one server that has no https, allow only that one under Repositories instead.',
+    done: () => act('Repositories without https are allowed', 'set', { key: 'require_https', value: 0 }),
+  });
+  // The kinds that don't wait on their own.
+  const slow = $derived<Choice[]>(s?.waits?.filter((c) => !c.usual) ?? []);
   const off = () => (app.sheet = {
-    title: 'Turn off all protection?', bad: true, word: 'turn off', button: 'Turn off with Touch ID',
+    title: 'Turn off all protection?', bad: true, word: 'turn off', button: 'Turn off protection',
     text: 'Packages download unchecked in every project and container, malware included. It stays off until you turn it on again.',
     done: () => act('Protection is off', 'protection', { on: false }),
   });
@@ -99,15 +116,21 @@
         <Seg label="Minimum age" value={own ? -1 : s.min_age} options={ages} pick={(n) => (n < 0 ? custom() : setAge(n))} />
       </div>
       <div class="row"><span class="m"><b>Trust Google</b><small>androidx.* and com.google.* skip the wait</small></span>{@render toggle(google, 'Trust Google', trustGoogle)}</div>
+      {#each slow as c (c.ecosystem)}<Choices title="{c.name} waits too" text="Off because it can’t install older versions. With this on, an update fails until its wait is over or you allow it." all={[c]} one={() => act('Saved', 'set', { key: `wait:${c.ecosystem}`, value: c.on ? 0 : 1 })} />{/each}
       <div class="row"><span class="m"><b>Block critical known problems</b><small>Off means they come through and are listed</small></span>{@render toggle(s.block_critical, 'Block critical known problems', () => act('Saved', 'set', { key: 'block_critical', value: s!.block_critical ? 0 : 1 }))}</div>
+      {#if s.require_https !== undefined}<div class="row"><span class="m"><b>Require https</b><small>{s.require_https ? 'Packages that come without encryption are refused, since anyone on the way could change them' : 'Turned off. Packages can be changed on their way to you.'}</small></span>{@render toggle(s.require_https, 'Require https', () => (s!.require_https ? plain() : act('Packages need https again', 'set', { key: 'require_https', value: 1 })))}</div>{/if}
+      {#if s.signed?.length}<Choices title="Only signed packages" text="Strict. A version without a signature waits for your decision." all={s.signed} every={(on) => act('Saved', 'set', { key: 'signed', value: on ? 1 : 0 })} one={(c) => act('Saved', 'set', { key: `signed:${c.ecosystem}`, value: c.on ? 0 : 1 })} />{/if}
     </div>
   </section>
-  {#if s.trusted.length || s.approvals.length}
+  {#if s.trusted.length || s.approvals.length || s.unsigned?.length}
     <section class="sec">
       <header><h3>What you allowed</h3></header>
       <div class="card">
         {#each s.trusted as t}
           <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, new versions never wait</small></span><button class="btn sm" onclick={() => act('New versions wait again', 'untrust', { ecosystem: t.ecosystem, pattern: t.pattern })}>Remove</button></div>
+        {/each}
+        {#each s.unsigned ?? [] as t}
+          <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, needs no signature</small></span><button class="btn sm" onclick={() => act('Signatures are needed again', 'rule', { kind: 'unsigned', ecosystem: t.ecosystem, pattern: t.pattern, on: false })}>Remove</button></div>
         {/each}
         {#each s.approvals as a (a.id)}
           <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, a.expires ? `until ${clock(a.expires)}` : ''].filter(Boolean).join(', ')}</small></span><button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>
@@ -115,12 +138,14 @@
       </div>
     </section>
   {/if}
+  {#if s.denied}<Never denied={s.denied} />{/if}
+  <Repositories />
   <Mirrors />
   <section class="sec">
     <header><h3>Your approval</h3></header>
     <div class="card"><div class="row">
-      <span class="m"><b>Confirm with</b><small>{app.setup?.fingerprint || s.fingerprints ? 'With fingerprint only, nobody who knows your password can approve anything here. That includes agents.' : 'This Mac has no fingerprint set up, so your password confirms.'}</small></span>
-      {#if app.setup?.fingerprint || s.fingerprints}<Seg label="Confirm with" value={!!s.fingerprints} options={[[false, 'Fingerprint or password'], [true, 'Fingerprint only']]} pick={confirmWith} />{/if}
+      <span class="m"><b>Confirm with</b><small>{finger ? 'With fingerprint only, nobody who knows your password can approve anything here. That includes agents.' : 'With a PIN of its own, nobody who knows the password of this Mac can approve anything here. That includes agents.'}</small></span>
+      <Seg label="Confirm with" value={way} options={ways} pick={confirmWith} />
     </div></div>
   </section>
   <section class="sec">
@@ -154,6 +179,7 @@
       <div class="row"><span class="m"><b>Open at login</b><small>Starts quietly in the menu bar, without a window, and tells you when something waits. Protection runs either way.</small></span>{@render toggle(login, 'Open at login', toggleLogin)}</div>
       <button class="row" onclick={() => go('history')}><span class="m"><b>History</b><small>What was allowed or changed, when and by whom</small></span><Icon name="chev" size={15} tone="dim" /></button>
       <div class="row"><span class="m"><b>Detailed log</b><small>Writes down every download. Turn it on while you look for a problem.</small></span>{@render toggle(s.detailed_log, 'Detailed log', () => act('Saved', 'set', { key: 'detailed_log', value: s!.detailed_log ? 0 : 1 }))}</div>
+      <Report />
     </div>
   </section>
 {/if}
@@ -172,6 +198,11 @@
       <Icon name="shieldoff" tone="bad" />
       <span class="m"><b>{isOff() ? 'All protection is off' : 'Turn off all protection'}</b><small>{isOff() ? 'Packages download unchecked, malware included' : 'Stops every check, malware included, until you turn it on again'}</small></span>
       {#if isOff()}<button class="btn sm primary" onclick={turnOn}>Turn on again</button>{:else}<button class="btn sm danger" onclick={off}>Turn off…</button>{/if}
+    </div>
+    <div class="row">
+      <Icon name="stop" tone="bad" />
+      <span class="m"><b>Remove Guardian Shield</b><small>Takes every part off this Mac and restores the settings of your tools</small></span>
+      <button class="btn sm danger" onclick={uninstall}>Remove…</button>
     </div>
   </div>
 </section>

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { call } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
+  import { uninstall } from '../lib/uninstall/uninstall.svelte';
   import { connect } from '../lib/start/connect';
   import ToolList from '../lib/start/ToolList.svelte';
   import { app, fail, go, inspect, openSettings, outdated, toast, turnOn } from '../lib/state.svelte';
@@ -58,5 +59,6 @@
       {#if s.command}<span class="st ok">Installed</span><button class="btn sm" disabled={busy} onclick={() => run('remove_command', 'The guardian command is removed')}>Remove</button>{:else}<button class="btn sm" disabled={!s.service || busy} onclick={() => run('install_command', 'Type guardian in a new terminal')}>Install</button>{/if}
     </div></div>
   </section>
+  {#if !app.running && s.installed}<div class="acts sec"><button class="btn sm ghost" onclick={uninstall}>Remove Guardian Shield…</button></div>{/if}
   {#if ready}<button class="btn primary" onclick={() => go('overview')}>Show overview</button>{/if}
 {/if}

@@ -18,3 +18,25 @@ export function posture(state: string | null): Finding[] {
   return [password('bad', 'Any program you start can become administrator without asking you.', SUDO), short(), apart(),
     touch('weak', 'sudo asks for the password only.', 'Add the line “auth sufficient pam_tid.so” to /etc/pam.d/sudo_local.')];
 }
+
+/** What the app finds out on its own. */
+export function checks(state: string | null): Finding[] {
+  const all = [
+    check('mac-disk', 'Disk encryption', 'Without it, whoever has your Mac can read everything on it, also without your password.')('good', 'FileVault is on.'),
+    check('mac-system', 'Protection of macOS itself', 'It keeps programs from changing macOS, even with administrator rights.')('good', 'System Integrity Protection is on.'),
+    check('mac-updates', 'Security updates', 'Known holes in macOS are used soon after an update tells about them.')('good', 'macOS installs updates by itself.'),
+  ];
+  const lock = check('mac-lock', 'Screen lock', 'Whoever sits down at an unlocked Mac can do everything that you can.');
+  const firewall = check('mac-firewall', 'Firewall', 'Development servers often accept connections from the whole network, for example in a café.');
+  const wait = 'Most harmful versions are removed within days, so waiting keeps them away even if Guardian Shield is off.';
+  const age = (id: string, name: string, fix: string) => check(`tools-${id}-age`, `New versions with ${name}`, wait)('weak', `${name} installs versions as soon as they are published.`, fix);
+  const connection = check('tools-npm-connection', 'Connection of npm', 'Without an encrypted and verified connection, someone on the network can swap the packages you download.');
+  const tools = [
+    check('tools-npm-version', 'Version of npm', 'Before version 12, npm runs the install scripts of every dependency without asking.')('good', 'npm 12 runs install scripts of dependencies only after you approve them.'),
+    check('tools-gradle-verification', 'Dependency verification of Gradle', 'In projects that record checksums, verification stops a dependency whose file was swapped.')('good', 'Nothing of yours turns off the verification that a project asks for.'),
+  ];
+  all.push(...tools);
+  if (state !== 'mac-good') all.push(connection('bad', 'npm gets packages without encryption from npm.example.com.', 'Change http:// to https:// in the registry lines of ~/.npmrc or the global npmrc.'), age('npm', 'npm', 'Add the line min-release-age=3 to ~/.npmrc. It needs npm 11.10 or newer.'), age('uv', 'uv', 'Add the line exclude-newer = "3 days" to ~/.config/uv/uv.toml, above the first [section].'));
+  return state === 'mac-good' ? [...all, lock('good', 'The password is needed soon after the display turns off.'), firewall('good', 'The firewall is on.')]
+    : [...all, { ...lock('weak', 'The password is needed only 5 minutes after the display turns off.', 'In Lock Screen, require the password right after the display turns off, or after one minute at most.'), pane: true }, { ...firewall('weak', 'The firewall is off.', 'Turn on the firewall in System Settings, under Network.'), pane: true }];
+}

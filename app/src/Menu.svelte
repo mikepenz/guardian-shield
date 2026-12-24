@@ -43,9 +43,9 @@
     <div class="one"><button class="btn primary" onclick={() => open('approvals')}>See what to do</button></div>
     {@render lanes()}
   {:else if d && first}
-    {@render top('held', 'approvals', first.package, `${first.version} ${first.published ? `came out ${ago(first.published, d.now)}` : 'has no known publish date'}.${first.projects[0] ? ` ${folder(first.projects[0])} asked for it.` : ''}`)}
+    {@render top('held', 'approvals', first.package, `${first.version} ${first.why === 'other-signer' ? 'is signed with a new key' : first.why ? 'isn’t signed' : first.published ? `came out ${ago(first.published, d.now)}` : 'has no known publish date'}.${first.projects[0] ? ` ${folder(first.projects[0])} asked for it.` : ''}`)}
     <div class="one">
-      {#if first.published}<Age published={first.published} />{/if}
+      {#if first.published && !first.why}<Age published={first.published} />{/if}
       {#if first.note}<p class="key" style="margin:0 0 12px">An agent wrote: “{first.note}”</p>{/if}
       <button class="btn primary" onclick={() => allow(first)}>Allow this version</button>
       <button class="btn" onclick={() => wait(first)}>Keep waiting{first.used ? `, use ${first.used}` : ''}</button>

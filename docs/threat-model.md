@@ -1,0 +1,183 @@
+# Threat model
+
+This describes what the code of Guardian Shield did on 2026-12-24. It is for people who decide whether to install it, and for people who review it. It is not the result of an independent audit.
+
+Guardian Shield installs a background service that runs as root and a certificate that your Mac trusts. Downloads from known package registries pass through it, and it decides which versions get through.
+
+## What it protects
+
+It protects package downloads from npm, PyPI, crates.io and Maven repositories on these hosts:
+
+`registry.npmjs.org`, `registry.yarnpkg.com`, `registry.npmjs.com`, `pypi.org`, `files.pythonhosted.org`, `index.crates.io`, `static.crates.io`, `repo.maven.apache.org`, `repo1.maven.org`, `dl.google.com`, `plugins.gradle.org`
+
+Repositories you add in Settings are checked too. The app finds candidates in your settings, projects and lockfiles, but checks none until you agree.
+
+- A version that is younger than the waiting time (7 days by default) is refused.
+- A version that a public advisory lists as malware is refused. So is a version with a critical vulnerability, unless you turn that off.
+- A package asked for over `http://` is refused, unless you turn that off or allow one server.
+- Checksums and signatures are compared where the registry publishes them (with the exceptions below).
+
+It does not:
+
+- Check other hosts, such as private registries, until you add them.
+- Read package code, sandbox install scripts, or find malware that no advisory names yet.
+- Check what a tool already has in its cache, or gets from Git, a plain URL, or through an HTTP proxy.
+- Defend against someone with administrator rights, or against a broken macOS.
+
+## Parts and trust boundaries
+
+```
+ package managers          app (you)            guardian CLI and MCP server
+       | registry hosts        |                        (you or an agent)
+       v                       | app.sock:                     | control.sock:
+ network extension             | admin group and               | admin group
+       | extension.sock        | code signature                |
+       | (root only)           v                               v
+       +------------------> guardiand (root) <-----------------+
+ containers -- pf redirect ------^  |
+                                    v HTTPS
+                 registries or your mirrors, OSV advisory data
+```
+
+- `guardiand` is the service. It runs as root, keeps the rules and history, and holds the certificate key (`crates/guardiand`, `crates/guardian-proxy`).
+- The network extension hands connections for the registry hosts (TCP ports 443 and 80) and for the repositories you added to the service. The service tells it which ones, and it keeps the last list. It skips the service's own connections after checking its code signature (`macos/Extension/ProxyProvider.swift`).
+- The app talks to `app.sock`. Only this socket accepts changes to what is allowed. The service requires the connecting program to be in the `admin` group and to pass a code signature check for this app. It then tells the app a random word that must come back with every command, and checks each time that macOS names the same running program as the last one that used the connection. So a program cannot write a command and then turn itself into the app, or use the app's connection (`crates/guardiand/src/peer.rs`).
+- **The app asks you to confirm, with Touch ID, your password, or a separate PIN. The service does not require proof of that confirmation before it accepts a change.** It relies on knowing that the app itself sent the command.
+- The CLI and MCP server use `control.sock`. It can read, and it can put a request to allow a version in front of you. It cannot approve, trust or turn protection off. The one change it offers, resetting the confirmation method, needs root (`crates/guardiand/src/control.rs`).
+- The app window is a web view with a restrictive content security policy (`app/src-tauri/tauri.conf.json`). It cannot read the PIN, which is typed into a macOS window (`app/src-tauri/bridge.swift`).
+- Installing and removing run `guardian` with administrator rights. From the app, both programs are first copied to a folder that only root can use, their signatures are checked there, and only then do they run. The installer checks both again before it replaces the old ones (`crates/guardian-setup/src/service.rs`).
+
+If the extension runs and the service is down, registry connections are refused. If the extension is off, downloads go to the registries unchecked. The service tests this every 5 minutes using the npm registry, and the app warns you (`crates/guardiand/src/health.rs`).
+
+## Attackers
+
+### A malicious new package version
+
+- **Stops it:** the waiting time, and refusal of versions listed as malware, which no approval overrides (`crates/guardian-core/src/policy.rs`, `advisory.rs`). A version without a known date is refused.
+- **Remains:** malware that stays unreported longer than the wait passes. Packages you trust skip the wait. A pause skips the wait for all packages. An approval of a package skips both the wait and the critical vulnerability block. Approvals apply to all projects.
+
+### A changed or replaced file
+
+- **Stops it:** npm, PyPI and crates.io files are compared with the published checksum. The end of the file is held back until it matches. npm signatures are checked against keys built into the service, for the package that was asked for (`crates/guardian-proxy/src/engine.rs`, `body.rs`, `digest.rs`).
+- **Only signed packages** is a setting for npm and Maven, off by default. For Maven the service fetches the publisher's signature next to each file and the key from two public key servers, and checks the file against it while it passes (`crates/guardian-proxy/src/signers.rs`, `crates/guardian-pgp`). Anyone can publish a key under any name, so the first key seen for a package is remembered. Another one waits for your decision, unless it is the first key we saw for the whole group. A new package may bring a key of its own, which then counts only for that package.
+- **What that does not cover:** the first key of a package is taken on trust. A key that was stolen still counts until its owner revokes it. SHA-1 signatures count, since much of Maven Central still has them; passing off another file for one would need a second file with the same hash, which nobody can make today. Repositories you added need no signatures.
+- **Remains:** without that setting, Maven files have no check by the service. Partial downloads, redirects to a place without HTTPS and side files such as metadata are not checked. An npm listing without a signature is accepted, unless you allow only signed packages in Settings. Trusting a publisher, approving a version or allowing a publisher without signatures is enough to use one that is unsigned, never one with a wrong signature. Your package manager's own checks and lockfile still matter.
+
+### A compromised registry or mirror
+
+- **Stops it:** advisories come from a different source. A registry cannot forge an npm signature without npm's signing key, though it can leave the signature out.
+- **Remains:** publish dates and checksums come from the registry, so a dishonest one can give false ones. **A mirror you set up is fully trusted** for content, dates and checksums. The public registry is asked for a date only in some cases. A login for a mirror is used for every user, program and container on the Mac (`crates/guardiand/src/mirrors.rs`, `crates/guardian-proxy/src/mirror.rs`).
+
+### A repository you added
+
+- **Stops it:** malware refusal and the waiting time apply, unless you turn the wait off for it. Its files and dates are never taken for those of the public registry, or the other way round (`crates/guardian-proxy/src/site.rs`). The login of your tool goes to that server and is not stored.
+- **Remains:** the repository is trusted for its content, dates and checksums. An advisory names public packages, so malware known only to that repository's owner is not recognized. Signatures are checked only when made with a key the service knows. Other pages of the same server are passed on. A server used by its IP address can be added, except for link-local IPv6 and multicast addresses. If another device gets that address later, downloads fail unless your Mac also trusts that device's certificate for the address.
+
+### A network attacker
+
+- **Stops it:** the service connects to registries, mirrors and advisory data over HTTPS only and verifies certificates against the macOS trust store (`crates/guardian-proxy/src/upstream.rs`, `mirror.rs`).
+- **Remains:** an attacker who holds a certificate that your Mac trusts, for example through a company inspection certificate, is not detected. Blocking the network delays advisory updates, and saved listings are used while a registry cannot be reached.
+- **Without encryption:** requests for packages over `http://` are refused for the registry hosts and for repositories the app found (`crates/guardiand/src/plain.rs`). Only the first request of a connection is looked at. Inside containers this covers port 80 and the ports of repositories the app found. Repositories the app did not find on other ports, and proxies, are not covered.
+
+### A malicious install script or program running as you
+
+- **Stops it:** it cannot write the service's files or use `extension.sock`, which are for root. To change rules through the service it would have to make the signed app send the command.
+- **Remains:** **do not rely on Guardian Shield to contain malware that already runs as you.** The confirmation is asked by the app, not enforced by the service. Such a program can also avoid the checks altogether, for example by pointing your tools at another registry. It can edit your tool settings and files. In an `admin` account it can read the history through `control.sock` and send you approval requests.
+
+### A coding agent running as you, also one that controls the screen
+
+- **Stops it:** the MCP server and CLI offer no way to approve or loosen anything. Loosening in the app asks for confirmation. Touch ID cannot be given by controlling the screen (`crates/guardian-cli/src/mcp.rs`, `app/src-tauri/src/service.rs`).
+- **Remains:** everything in the section above. An agent that knows your password or PIN and controls the screen may be able to enter it, so "fingerprint only" is the strictest choice. Actions that only tighten rules, and some setup actions, do not ask. The agent sees project paths, package names, history, log lines and the results of the Mac and package manager checks. A reason it writes in an approval request is shown to you; treat it as untrusted.
+
+### Another user of the Mac
+
+- **Stops it:** users outside the `admin` group cannot connect to the app or control sockets. Keys, database and service log are readable by root only.
+- **Remains:** rules apply to the whole Mac. **Any other administrator can read the history of all users and change the rules** with their own confirmation.
+
+### Someone with administrator rights
+
+- **Stops it:** nothing. They can change the files, stop the service, or turn off the extension.
+- **What helps you notice:** each history entry includes a hash of the one before it, and a checksum covers the rules. The service reports changes that it did not make (`crates/guardian-core/src/store.rs`). Neither uses a secret key, so someone who knows the format can rewrite both, and removal of the newest entries is not detected.
+
+### A stolen certificate key
+
+- See the next section. Stealing it needs root access or a copy of the disk.
+
+### A compromised advisory feed
+
+- **Stops it:** the feed cannot shorten the waiting time or add approvals.
+- **Remains:** it can block good packages with false malware entries, and unblock bad ones by withdrawing entries. The data is protected by HTTPS only; it is not signed (`crates/guardian-proxy/src/sync.rs`).
+
+### A container
+
+- **Stops it:** for networks of Apple's `container` tool, the service redirects IPv4 TCP port 443 to itself and applies the same rules to the registry hosts (`crates/guardiand/src/containers.rs`). While https is required, port 80 and the ports of refused repositories are redirected too, and requests for packages there are refused. `extension.sock` is not reachable from the network.
+- **Remains:** other traffic is not redirected. Other HTTPS connections from containers are relayed, unread, by the root service. It connects to the server a container names only if that is on the internet, and otherwise to the address the container was calling, so a name cannot lead to services of this Mac. A container that does not trust the certificate cannot download from the registry hosts. When the service is stopped normally, containers reach registries directly. Do not assume other container tools or virtual machines are covered.
+
+### A malicious project folder or lockfile
+
+- **Stops it:** parsers are written in Rust. Lockfile import runs as you, not as root, does not follow links, and limits file size and depth (`crates/guardian-import/src/lib.rs`).
+- **Remains:** the root service reads small files in project folders to name projects (`crates/guardiand/src/process.rs`). Package names and paths come from untrusted input and appear in the app, in terminal output and to agents. Parser bugs are possible; this code has not been fuzz tested as far as the repository shows.
+
+### A compromised build or update of Guardian Shield
+
+- **Stops it:** there is no automatic updater. Lockfiles pin dependencies, and the UI dependencies are installed in a container with install scripts off (`scripts/bundle.sh`). Where the service, the extension and the installer verify a program, they require the signature of one developer team.
+- **Remains:** whoever holds that team's signing key can make programs that are accepted. Rust dependencies run build scripts on the build machine. The build script does not notarize, and the repository has no release pipeline or reproducible build. The team ID is written into the code, so building with your own certificate means changing it.
+
+## The local certificate
+
+- The service creates a root and an issuing certificate on your Mac, both valid for 10 years. macOS is told to trust the root for TLS, for all users (`crates/guardian-proxy/src/ca.rs`).
+- Both carry a name constraint that lists the registry hosts. For the public registries it allows those names and their subdomains, and no IP addresses. Other kinds of names, such as email addresses, are not restricted, but macOS is told to trust the certificate for TLS only.
+- Repositories you added have a second root and issuing certificate, limited to exactly their names and IP addresses. Addresses you did not add stay ruled out. Some old TLS libraries, such as the one of the Python that comes with Xcode, cannot read limits on addresses and refuse such a server. macOS asks you before it is trusted. When you add another server, a new one replaces it.
+- The root key is never written to disk. The issuing key is in `/Library/GuardianShield`, readable by root only. Keys for individual hosts exist only in memory.
+- Whoever gets the issuing key can impersonate the registry hosts to your Mac. A program that ignores name constraints would accept it for other hosts too. Other computers do not trust it unless someone adds it there.
+- Removal takes back the trust, deletes the certificate from the keychain and deletes the folder with the key. Some steps can fail or need your consent in a macOS window; check in Keychain Access that no "Guardian Shield" certificate is left.
+
+## Data
+
+| Stored | Where | Who can read it |
+|---|---|---|
+| Rules, approvals, history, downloads with package, version, project path, tool and time, advisories | `/Library/GuardianShield` | root; `admin` group programs through the sockets, in part |
+| Service log, which names packages and projects | `/Library/GuardianShield` | root; `admin` group programs through `control.sock` |
+| Mirror logins | System keychain | the service and administrators |
+| App log and app settings | your home folder | you and root |
+
+- Download events are pruned after 365 days. The record of which packages your projects used is not pruned by age. Logs rotate.
+- The secret scan runs only when you ask, as you. It shows where secrets are, not their values, and sends nothing (`crates/guardian-secrets`).
+- The problem report is text for you to read and copy. It filters log lines, and is not sent (`app/src-tauri/src/report.rs`). Read it before you post it.
+- Removal deletes `/Library/GuardianShield`, including the history, and the mirror logins. It restores tool settings only for the user who removes it.
+
+### What leaves your Mac
+
+The code contains no telemetry, crash reporting or update check. These are the connections it makes:
+
+| Host | When | What it learns |
+|---|---|---|
+| The registry hosts | Your tools download; the service also fetches listings to find dates and checksums | Your IP address and the packages asked for, as without Guardian Shield |
+| Your mirrors | In place of a public registry, for listings and files | The same, plus the mirror login |
+| `keys.openpgp.org` and `keyserver.ubuntu.com` | Only with "Only signed packages" on for Maven: once a week for each key | Your IP address and the keys, which tell whose libraries you use |
+| `osv-vulnerabilities.storage.googleapis.com` | On a schedule, hourly by default | Your IP address and that you fetch the public advisory data; no package names of yours |
+| `registry.npmjs.org/-/guardian-shield` | The protection test | Normally answered on your Mac. If protection is off, npm sees the request |
+
+**With a mirror, private package names can still reach the public registry:** the service may ask it for publish dates, and some requests, among them publishing, go there with what your tool sent. The relayed connections of containers go wherever the container asked. The app opens web pages in your browser when you click a link.
+
+## Known limits and accepted risks
+
+- Only the listed hosts and the repositories you added are checked. Requests to them that the service does not recognize as a listing or package file may be passed on unchecked. For Maven that includes paths outside the repository folders it knows. `maven.google.com` only redirects to a host that is checked.
+- The confirmation is enforced by the app, not by the service.
+- Rules are global to the Mac. Approvals of a package also lift the critical vulnerability block.
+- Maven downloads are not verified unless you allow only signed ones, and their dates rest on file dates that the server reports.
+- One exception is built in: the Android emulator, identified by its code signature, reaches `dl.google.com` unchecked (`crates/guardiand/src/exceptions`). Google signs it in a way that lets other programs of the same user load code into it, so such a program can use this exception too. It leads to Google's server only.
+- A connection to a registry that names another server in its greeting, or none, is refused. If macOS tells us only an address, that is not possible, since other sites can share it with a registry. HTTP/3 to a registry is refused, so tools go on with TCP. Containers can still use it.
+- When the service ends in an orderly way, such as during an update, containers reach registries directly until it runs again. After a crash they reach nothing until then.
+- A configured mirror is trusted completely.
+- **Homebrew:** its ready-made packages (bottles) are compared with their checksum, dated and recorded. New versions do not wait unless you turn that on, since Homebrew cannot install an older one. There is no public list of known problems for Homebrew packages, so malware among them is not recognized. Apps (casks) and packages that are built from source come from other servers and are not checked.
+- **Ruby:** gems are compared with the checksum in the index and wait like other packages. The full list of versions is not changed, so `gem install` may fail on a new version instead of taking an older one. Bundler reads the index of each gem, where new versions are left out.
+- **Swift packages** come straight from Git servers and are not checked. **Container images** are not checked either, nor are packages that are downloaded inside Docker Desktop, OrbStack or Colima; only Apple's `container` is covered.
+- `ghcr.io` also serves container images. Only connections of Homebrew's own Ruby, and what it starts, are read there; all others are passed on unread. A program can avoid that check by not being Homebrew (`Ecosystem::only_for`). While the service is not running, all connections of this Mac to `ghcr.io` are refused.
+- The history detects careless changes, not a determined administrator.
+- The service handles untrusted data as root, without a sandbox of its own.
+- Behavior that depends on macOS, such as how the extension matches connections and how name constraints are enforced, was taken as documented and not tested for this document.
+
+## How to report a vulnerability
+
+> **TODO:** add a private way to report vulnerabilities before this repository is public. Do not report them in public issues.

@@ -2,7 +2,7 @@
 //! service, so it reads nothing that the person could not read, and macOS can ask before it opens a private folder.
 
 use crate::{APP, service};
-use guardian_import::{Item, Progress};
+use guardian_import::{Item, Progress, Repository};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -73,6 +73,8 @@ pub fn repeat(app: AppHandle) {
         loop {
             if !load(&app).folders.is_empty() {
                 run(&app);
+            } else if let Err(e) = app.path().home_dir().map_err(|e| e.to_string()).and_then(|h| tell_repositories(guardian_import::settings(&h))) {
+                guardian_log::warn!("the repositories in your settings are not known: {e}");
             }
             std::thread::sleep(EVERY);
         }
@@ -100,11 +102,15 @@ fn look(app: &AppHandle) -> Result<(), String> {
             let _ = app.emit("import", json!({ "folders": p.folders, "lockfiles": p.lockfiles, "packages": p.packages }));
         }
     };
-    let mut items = guardian_import::projects(&import.folders, &STOP, &tell);
+    let guardian_import::Found { mut items, repositories } = guardian_import::projects(&import.folders, &STOP, &tell);
     items.extend(guardian_import::caches(&home, &STOP));
     // Half a list would make the service believe that the rest is gone.
     if STOP.load(Ordering::Relaxed) {
         return Ok(());
+    }
+    // An older service does not know this. The rest is still worth telling.
+    if let Err(e) = tell_repositories(guardian_import::merge(repositories, guardian_import::settings(&home))) {
+        guardian_log::warn!("the service was not told about repositories: {e}");
     }
     let groups = group(items);
     import.projects = groups.keys().filter(|(_, p)| !p.is_empty()).map(|(_, p)| p).collect::<std::collections::HashSet<_>>().len();
@@ -116,6 +122,11 @@ fn look(app: &AppHandle) -> Result<(), String> {
     import.at = UNIX_EPOCH.elapsed().ok().map(|d| d.as_secs());
     guardian_log::info!(projects = import.projects, packages = import.packages, "looked for existing packages");
     save(app, &import)
+}
+
+fn tell_repositories(all: Vec<Repository>) -> Result<(), String> {
+    let found: Vec<_> = all.iter().map(|r| json!({ "ecosystem": r.ecosystem, "address": r.address.to_string(), "places": r.places })).collect();
+    tauri::async_runtime::block_on(service::ask(json!({ "command": "found-repositories", "found": found }))).map(drop)
 }
 
 type Groups = HashMap<(&'static str, String), (i64, Vec<(String, String)>)>;

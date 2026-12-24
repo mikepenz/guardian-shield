@@ -5,7 +5,7 @@
   import Uses from './details/Uses.svelte';
   import Verdict from './details/Verdict.svelte';
   import Icon from './Icon.svelte';
-  import { app, copy, fail, link } from './state.svelte';
+  import { app, copy, deny, fail, link } from './state.svelte';
   import { folder } from './text';
 
   let d = $state<Details | null>(null);
@@ -78,6 +78,7 @@
             <button class="btn primary main-act" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
           {/if}
           <button class="btn" onclick={() => link(d!.page)}><Icon name="open" size={14} />Package page</button>
+          <button class="btn" onclick={() => deny(d!.ecosystem, d!.package)}><Icon name="stop" size={14} />Never allow</button>
         </div>
         <Uses uses={d.uses} versions={!d.version} now={app.data?.now ?? Math.floor(Date.now() / 1000)} />
         {#if d.reports.length}<Reports bind:this={reports} {d} {project} {advisory} />{/if}

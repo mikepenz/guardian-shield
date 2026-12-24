@@ -3,7 +3,9 @@
 mod bridge;
 mod import;
 mod menus;
+mod report;
 mod service;
+mod uninstall;
 
 use serde_json::{Value, json};
 use std::{
@@ -25,19 +27,21 @@ type Result<T> = std::result::Result<T, String>;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 /// Only one round of notifications at a time, or one could be shown twice.
 static NOTICING: AtomicBool = AtomicBool::new(false);
+/// Whether the service answered the last time.
+static RUNNING: AtomicBool = AtomicBool::new(false);
 /// When the pause ends that the menu bar icon shows. 0 without one.
 static PAUSED_UNTIL: AtomicI64 = AtomicI64::new(0);
 /// Where the menu bar icon is, so the small window can hang below it.
 static ICON: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
 fn main() {
-    if let Some(home) = std::env::var_os("HOME") {
-        let folder = PathBuf::from(home).join("Library/Logs/Guardian Shield");
+    service::drop_foreign_connections();
+    if let Ok(folder) = logs() {
         let _ = std::fs::create_dir_all(&folder).and_then(|()| guardian_log::start(&folder.join("app.log")));
     }
     let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ask, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop])
+        .invoke_handler(tauri::generate_handler![ask, checks, open_pane, report, secrets, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, uninstall::uninstall, uninstall::leave, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop, check_repositories])
         .menu(menus::for_app)
         .on_menu_event(|app, event| menus::chosen(app, event.id().as_ref()))
         .on_window_event(|window, event| match event {
@@ -65,6 +69,7 @@ fn main() {
                 return Ok(());
             }
             start(&app)?;
+            std::thread::spawn(session);
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -178,6 +183,9 @@ fn place_menu(app: &AppHandle) {
 fn changed(app: &AppHandle, running: bool) {
     let _ = app.emit("changed", running);
     let app = app.clone();
+    if RUNNING.swap(running, Ordering::AcqRel) && !running {
+        tauri::async_runtime::spawn(gone());
+    }
     tauri::async_runtime::spawn(async move {
         if NOTICING.swap(true, Ordering::AcqRel) {
             return;
@@ -200,6 +208,15 @@ fn changed(app: &AppHandle, running: bool) {
             let _ = w.set_badge_count(i64::try_from(waiting).ok().filter(|n| *n > 0));
         }
     });
+}
+
+/// Tells that the service ended, unless it is back soon, as after an update.
+async fn gone() {
+    tokio::time::sleep(Duration::from_secs(45)).await;
+    if !RUNNING.load(Ordering::Acquire) && !uninstall::GONE.load(Ordering::Acquire) {
+        let about = json!({ "screen": "setup" }).to_string();
+        let _ = bridge::call("notify", &json!({ "id": "gone", "kind": "bad", "title": "The background service stopped", "body": "Package downloads fail until it runs again. Open Guardian Shield to start it.", "about": about }).to_string()).await;
+    }
 }
 
 /// The service does not tell when a pause runs out, so look again then.
@@ -240,14 +257,25 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
     for w in list("waiting").iter().take(3) {
         let old = w["used"].as_str().map_or(String::new(), |v| format!(" {v} still works."));
         let agent = if text(w, "note").is_empty() { "" } else { "An agent asks for it. " };
-        out.push(("waiting", w.clone(), format!("{} {} waits", text(w, "package"), text(w, "version")), format!("{agent}{} asked for it, but it is too new.{old}", place(w))));
+        let why = match text(w, "why").as_str() {
+            "" => "too new",
+            "other-signer" => "signed with a new key",
+            _ => "not signed",
+        };
+        out.push(("waiting", w.clone(), format!("{} {} waits", text(w, "package"), text(w, "version")), format!("{agent}{} asked for it, but it is {why}.{old}", place(w))));
     }
     for b in list("blocked").iter().take(3) {
         let why = if b["reason"] == "malware" { "It is known malware." } else { "It was changed after it was published." };
         out.push(("bad", b.clone(), format!("{} {} was blocked", text(b, "package"), text(b, "version")), format!("{why} {} asked for it.", place(b))));
     }
     if n["confirmation_reset"] == true {
-        out.push(("bad", json!({ "screen": "settings" }), "Your password can confirm again".into(), "An administrator reset “Fingerprint only”. If that wasn’t you, look into it.".into()));
+        out.push(("bad", json!({ "screen": "settings" }), "Your password can confirm again".into(), "An administrator removed “Fingerprint only” or the PIN. If that wasn’t you, look into it.".into()));
+    }
+    if n["changed_outside"] == true {
+        out.push(("bad", json!({ "screen": "history" }), "Something changed the rules".into(), "Not this app, but another program with administrator rights. See the history and check your settings.".into()));
+    }
+    if n["protection_lost"] == true {
+        out.push(("bad", json!({ "screen": "setup" }), "Packages are no longer checked".into(), "The network extension is off or doesn’t answer. Open Guardian Shield to turn it on again.".into()));
     }
     let alerts = list("alerts");
     for a in alerts.iter().filter(|a| a["malware"] == true).take(3) {
@@ -259,7 +287,8 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
         out.push(("bad", json!({ "screen": "packages" }), format!("{rest} new known {}", if rest == 1 { "problem" } else { "problems" }), "In packages your projects use.".into()));
     }
     for (kind, about, title, body) in out {
-        let id = format!("{}{}{}", text(&about, "ecosystem"), text(&about, "package"), text(&about, "version"));
+        // What opens a screen is told apart by its title.
+        let id = if about["screen"].is_string() { title.clone() } else { format!("{}{}{}", text(&about, "ecosystem"), text(&about, "package"), text(&about, "version")) };
         let _ = bridge::call("notify", &json!({ "id": id, "kind": kind, "title": title, "body": body, "about": about.to_string() }).to_string()).await;
     }
     look_again(app, n["paused_until"].as_i64().unwrap_or(0));
@@ -295,12 +324,14 @@ fn chosen(answer: &str) {
 /// For the few errors that need more than their own words.
 fn explain(e: &str) -> String {
     match e {
+        "not-removed-off" => "Nothing was removed, but protection is still off. Turn it on again.".into(),
         "cancelled" => "Cancelled. Nothing was changed.".into(),
         "not-running" => "The background service is not running.".into(),
         "needs-approval" => "macOS asks for your permission first: System Settings > General > Login Items & Extensions > Network Extensions.".into(),
         "needs-restart" => "Restart the Mac to finish.".into(),
         "no-fingerprint" => "Touch ID is not available. If it stays that way: sudo guardian reset-confirmation".into(),
         "fingerprints-changed" => "The fingerprints of this Mac changed. If that was you: sudo guardian reset-confirmation".into(),
+        _ if e.starts_with("pin-w") => "Too many wrong PINs. Wait a while, then try again.".into(),
         _ => e.into(),
     }
 }
@@ -350,6 +381,39 @@ fn open_screen(app: AppHandle, screen: String) {
 #[tauri::command]
 async fn open_settings() -> Result<()> {
     bridge::call("open", "x-apple.systempreferences:com.apple.LoginItems-Settings.extension").await.map(drop)
+}
+
+/// How well this Mac is set up, as far as every user can read it. The service tells the rest.
+#[tauri::command]
+async fn checks() -> Result<Value> {
+    let home = home()?;
+    let all = tauri::async_runtime::spawn_blocking(move || guardian_posture::mine(&home)).await.map_err(|e| e.to_string())?;
+    serde_json::to_value(all).map_err(|e| e.to_string())
+}
+
+/// Everything that helps to find a problem of this app, without names of projects, packages or servers.
+#[tauri::command]
+async fn report() -> Result<String> {
+    Ok(report::text(&setup_state().await?, &logs()?.join("app.log")).await)
+}
+
+/// Secrets in plain text, and how to move each into a password manager. Only when a person asks for it.
+/// Neither the service nor agents get this list: it says where to look.
+#[tauri::command]
+async fn secrets() -> Result<Value> {
+    // Without the service, the usual places are still worth a look.
+    let projects = service::ask(json!({ "command": "projects" })).await;
+    let folders: Vec<PathBuf> = projects.as_ref().ok().and_then(Value::as_array).into_iter().flatten().filter(|p| p["gone"].is_null() || p["gone"] == false).filter_map(|p| p["path"].as_str()).filter(|p| p.starts_with('/')).map(PathBuf::from).collect();
+    let home = home()?;
+    let (count, report) = (folders.len(), tauri::async_runtime::spawn_blocking(move || guardian_secrets::scan(&home, &folders)).await.map_err(|e| e.to_string())?);
+    let findings: Vec<Value> = report.findings.iter().map(|f| json!({ "finding": f, "plan": guardian_secrets::plan(f) })).collect();
+    Ok(json!({ "findings": findings, "unread": report.unread, "projects": count }))
+}
+
+/// The page of System Settings where a person can change what a check found.
+#[tauri::command]
+async fn open_pane(id: String) -> Result<()> {
+    bridge::call("open", guardian_posture::pane(&id).ok_or("there is no page for this")?).await.map(drop)
 }
 
 /// Pages about packages and reports, in the browser.
@@ -450,12 +514,21 @@ fn setup_apply() -> Result<()> {
             guardian_setup::apply(&t).map_err(|e| e.to_string())?;
         }
     }
+    session();
     Ok(())
 }
 
+/// Gives programs outside of a terminal the certificate too, or takes it back.
+fn session() {
+    let done = home().and_then(|home| guardian_setup::session::follow(&home, &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string()));
+    if let Err(e) = done {
+        guardian_log::warn!("the certificate for programs outside of a terminal is not set: {e}");
+    }
+}
+
 #[tauri::command]
-async fn confirm_with(fingerprint: bool) -> Result<Value> {
-    service::confirm_with(fingerprint).await
+async fn confirm_with(way: String) -> Result<Value> {
+    service::confirm_with(&way).await
 }
 
 #[tauri::command]
@@ -467,6 +540,26 @@ async fn install_service() -> Result<()> {
     }
     let trusted = tauri::async_runtime::spawn_blocking(|| service::trust().map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
     trusted.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))
+}
+
+/// Checks exactly these repositories from now on. Other servers need another certificate, which macOS asks about first.
+/// Until the person agrees, everything stays as it is.
+#[tauri::command]
+async fn check_repositories(ids: Vec<i64>) -> Result<()> {
+    use guardian_setup::service as setup;
+    let blocking = |f: fn() -> std::result::Result<(), String>| async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? };
+    let before = std::fs::read(setup::added()).ok();
+    let made = service::act(json!({ "command": "prepare-repositories", "ids": ids })).await?;
+    if made["certificate"].is_string() {
+        blocking(|| setup::trust_in(&setup::prepared()).map_err(|e| e.to_string())).await.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))?;
+    }
+    service::act(json!({ "command": "cover-repositories", "ids": ids })).await?;
+    // Its key is gone, so an old one that stays trusted does no harm.
+    if let Some(old) = before.filter(|b| std::fs::read(setup::added()).ok().as_ref() != Some(b)) {
+        let done = tauri::async_runtime::spawn_blocking(move || setup::forget(&old).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
+        let _ = done.inspect_err(|e| guardian_log::warn!("the old certificate is still trusted: {e}"));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -484,11 +577,16 @@ async fn remove_command() -> Result<()> {
 fn setup_undo() -> Result<()> {
     let files = guardian_setup::undo(&home()?).map_err(|e| e.to_string())?;
     guardian_log::info!("tools disconnected: {files:?}");
+    session();
     Ok(())
 }
 
 fn home() -> Result<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "no home folder".into())
+}
+
+fn logs() -> Result<PathBuf> {
+    Ok(home()?.join("Library/Logs/Guardian Shield"))
 }
 
 /// Which coding agents know how to work with us.
@@ -515,10 +613,11 @@ fn skill_remove() -> Result<()> {
 
 /// macOS asks for an administrator. The program next to this one does the rest.
 async fn as_admin(command: &'static str, prompt: &'static str) -> Result<()> {
-    let program = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("guardian");
-    // The path goes in as an argument and is quoted there, so nothing in it can become a command.
-    let script = format!("on run a\ndo shell script quoted form of (item 1 of a) & \" {command}\" with prompt \"{prompt}\" with administrator privileges\nend run");
-    let run = move || std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).arg(program).output();
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let folder = program.parent().ok_or("no folder")?.to_owned();
+    // The script and the path go in as arguments and are quoted there, so nothing in them can become a command.
+    let script = format!("on run a\ndo shell script \"/bin/sh -c \" & quoted form of (item 1 of a) & \" sh /private/var/root \" & quoted form of (item 2 of a) & \" {command}\" with prompt \"{prompt}\" with administrator privileges\nend run");
+    let run = move || std::process::Command::new("/usr/bin/osascript").args(["-e", &script, &guardian_setup::service::run_checked()]).arg(folder).output();
     let out = tauri::async_runtime::spawn_blocking(run).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     if out.status.success() {
         return Ok(());

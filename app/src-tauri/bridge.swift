@@ -22,12 +22,16 @@ private struct Call {
         switch command {
         case "confirm": confirm(argument, .deviceOwnerAuthentication, call)
         case "fingerprint": confirm(argument, .deviceOwnerAuthenticationWithBiometrics, call)
+        case "pin": askPin(argument, new: false, call)
+        case "new-pin": askPin(argument, new: true, call)
         case "has-fingerprint": call(LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil))
         case "extension-version": version(call)
         case "activate": Request.submit(.activationRequest(forExtensionWithIdentifier: extensionID, queue: .main), call)
         case "start": start(call)
         case "stop": stop(call)
         case "extension": status(call)
+        case "remove-extension": removeExtension(call)
+        case "trash-app": NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, error in call(error == nil, error?.localizedDescription ?? "") }
         case "notify": notify(argument, call)
         case "open": call(URL(string: argument).map(NSWorkspace.shared.open) ?? false)
         case "login": login(argument, call)
@@ -84,6 +88,33 @@ private func confirm(_ reason: String, _ policy: LAPolicy, _ call: Call) {
         case .biometryNotAvailable, .biometryNotEnrolled: call(false, "no-fingerprint")
         default: call(false, error?.localizedDescription ?? "not confirmed")
         }
+    }
+}
+
+/// A window of macOS and not a page, so nothing that runs in a page ever sees the PIN.
+private func askPin(_ text: String, new: Bool, _ call: Call) {
+    // Not from the queue itself, which would stand still as long as the window is open.
+    RunLoop.main.perform {
+        let alert = NSAlert(), fields = new ? ["New PIN", "The same PIN again"] : ["PIN"]
+        (alert.messageText, alert.informativeText) = (new ? "Choose a PIN" : "Enter your Guardian Shield PIN", text)
+        alert.addButton(withTitle: new ? "Set PIN" : "Confirm")
+        alert.addButton(withTitle: "Cancel")
+        let inputs = fields.enumerated().map { i, name in
+            let field = NSSecureTextField(frame: NSRect(x: 0, y: (fields.count - 1 - i) * 32, width: 230, height: 24))
+            field.placeholderString = name
+            field.setAccessibilityLabel(name)
+            return field
+        }
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 230, height: fields.count * 32 - 8))
+        inputs.forEach(box.addSubview)
+        if new { inputs[0].nextKeyView = inputs[1] }
+        alert.accessoryView = box
+        alert.window.initialFirstResponder = inputs[0]
+        alert.window.level = .modalPanel
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return call(false, "cancelled") }
+        guard Set(inputs.map(\.stringValue)).count == 1 else { return call(false, "pins-differ") }
+        call(true, inputs[0].stringValue)
     }
 }
 
@@ -155,6 +186,18 @@ private func stop(_ call: Call) {
         guard let m, m.connection.status != .disconnected, m.connection.status != .invalid else { return call(true) }
         m.connection.stopVPNTunnel()
         wait(m, .disconnected, call)
+    }
+}
+
+/// Its settings in macOS first. Without them it does not run, even if macOS keeps it until the next restart.
+private func removeExtension(_ call: Call) {
+    manager(call) { m in
+        let deactivate = { Request.submit(.deactivationRequest(forExtensionWithIdentifier: extensionID, queue: .main), call) }
+        guard let m else { return deactivate() }
+        m.removeFromPreferences { error in
+            if let error { return call(false, error.localizedDescription) }
+            deactivate()
+        }
     }
 }
 

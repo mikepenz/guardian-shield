@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Builds "Guardian Shield.app" into target/: windows, app, network extension, service and command line tool, all signed.
-# Usage: scripts/bundle.sh [--fast]   --fast keeps the last build of the network extension.
+# Usage: scripts/bundle.sh [--fast]   --fast keeps the last build of the network extension if its files did not change.
 set -e
 cd "${0:h}/.."
 IDENTITY=${IDENTITY:-"Apple Development"}
@@ -12,8 +12,11 @@ TEAM=6H5PB3KS9X
 container=(container); [[ -x /Library/GuardianShield/bin/guardian ]] && container=(/Library/GuardianShield/bin/guardian container)
 (cd app && $container run --rm -v "$PWD":/work -w /work docker.io/library/node:lts sh -c '{ [ -d node_modules ] || npm ci --ignore-scripts; } && npm run build')
 
-[[ $1 == --fast && -d $XC/Build ]] ||
+built=$XC/built
+if [[ $1 != --fast || ! -e $built || -n $(find macos -path macos/build -prune -o -path '*/xcuserdata' -prune -o -type f -newer $built -print) ]]; then
   xcodebuild -quiet -project macos/GuardianShield.xcodeproj -scheme "Guardian Shield" -configuration Debug -derivedDataPath $XC -allowProvisioningUpdates build
+  touch $built
+fi
 host=$(print -l $XC/Build/Products/Debug/*.app(N) | head -1)
 
 scripts/cargo build --release -p guardiand -p guardian-cli & service=$!

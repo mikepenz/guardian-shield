@@ -2,24 +2,29 @@
   import type { Finding } from '../api';
   import Code from '../Code.svelte';
   import Icon from '../Icon.svelte';
+  import { call } from '../api';
   import { copy, fail } from '../state.svelte';
   import { GUIDES } from './guides';
 
-  let { finding: f }: { finding: Finding } = $props();
+  /** `first` is open from the start, as is everything that is not safe. */
+  let { finding: f, first = false }: { finding: Finding; first?: boolean } = $props();
   const uid = $props.id();
-  const open = $derived(f.state === 'bad' || f.state === 'weak');
+  const issue = $derived(f.state === 'bad' || f.state === 'weak');
+  let chosen = $state<boolean | null>(null);
+  const open = $derived(issue && (chosen ?? (first || f.state === 'bad')));
   const guide = $derived(f.fix ? GUIDES[f.id] : undefined);
   const LOOK = { good: ['check', 'ok', 'Good'], weak: ['warn', 'held', 'Could be safer'], bad: ['stop', 'bad', 'Not safe'], unknown: ['unknown', 'dim', 'Not checked'] } as const;
   const look = $derived(LOOK[f.state] ?? LOOK.unknown);
   const put = (text: string, what: string) => copy(text, what).catch((e) => fail(e));
 </script>
 
-<article class="finding" class:open aria-labelledby={uid}>
+<article class="finding" class:issue class:open aria-labelledby={uid}>
   <span class="mark {look[1]}"><Icon name={look[0]} size={18} /></span>
   <div class="body">
     <header>
-      <h4 id={uid}>{f.title}</h4>
+      <h4 id={uid}>{#if issue}<button class="fold" aria-expanded={open} onclick={() => (chosen = !open)}>{f.title}</button>{:else}{f.title}{/if}</h4>
       {#if f.state === 'good'}<span class="vh">{look[2]}</span>{:else}<span class="st {look[1]}">{look[2]}</span>{/if}
+      {#if issue}<span class="turn"><Icon name="chev" size={15} tone="dim" /></span>{/if}
     </header>
     <p class="found">{f.text}</p>
     {#if open}
@@ -40,6 +45,8 @@
             {/each}
           </ol>
           {#if guide.note}<p class="note">{guide.note}</p>{/if}
+        {:else if f.pane}
+          <div class="acts"><button class="btn sm" onclick={() => call('open_pane', { id: f.id }).catch((e) => fail(e))}><Icon name="open" size={14} />Open System Settings</button></div>
         {:else}
           <div class="acts"><button class="btn sm" onclick={() => put(f.fix, 'Fix')}><Icon name="copy" size={14} />Copy fix</button></div>
         {/if}
@@ -49,14 +56,24 @@
 </article>
 
 <style>
-  .finding { display: flex; gap: 12px; padding: 12px 16px; overflow-wrap: anywhere; }
+  .finding { position: relative; display: flex; gap: 12px; padding: 12px 16px; overflow-wrap: anywhere; }
   .finding.open { padding: 16px 16px 18px; }
   .mark { display: flex; height: 20px; align-items: center; }
   .mark.ok { color: var(--ok); } .mark.held { color: var(--warn); } .mark.bad { color: var(--bad); } .mark.dim { color: var(--text-3); }
   .body { flex: 1; min-width: 0; max-width: 64ch; }
   header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+  .st { margin-left: auto; }
+  .turn { display: flex; transition: rotate 160ms; }
+  .open .turn { rotate: 90deg; }
   h4 { margin: 0; font-size: 14px; font-weight: 500; }
   .open h4 { font-weight: 600; }
+  .fold { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+  /* The whole closed card can be pressed. Once open, only its top, so that text can be selected. */
+  .fold::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-m); }
+  .open .fold::after { bottom: auto; height: 44px; }
+  .issue:not(.open):hover { background: var(--hover); }
+  .fold:focus-visible { outline: none; }
+  .fold:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
   p { margin: 2px 0 0; text-wrap: pretty; }
   .found { color: var(--text-3); font-size: 12.5px; }
   .open .found { margin-top: 4px; color: var(--text); font-size: 14px; }
