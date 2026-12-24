@@ -35,6 +35,7 @@ enum Command {
     Projects,
     /// Everything the lockfiles of a project name, or what lies in a cache if the project is empty.
     Import { ecosystem: String, project: String, at: i64, pins: Vec<(String, String)> },
+    Imported,
     /// Names a project folder. Without `part_of`, what it belongs to stays as it is.
     NameProject { path: String, name: String, part_of: Option<String> },
     Statistics { days: i64 },
@@ -124,6 +125,10 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         Command::Projects => projects(store),
         Command::Import { ecosystem, project, at, pins } => {
             store.import(&eco(&ecosystem)?, &project, at.min(now), &pins)?;
+            done
+        }
+        Command::Imported => {
+            store.imported(now)?;
             done
         }
         Command::NameProject { path, name, part_of } => {

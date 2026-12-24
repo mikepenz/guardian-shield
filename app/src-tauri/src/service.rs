@@ -60,7 +60,7 @@ fn confirmation(c: &Value, now: &Value) -> Option<String> {
     match c["command"].as_str().unwrap_or_default() {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" => None,
         // Names and lists allow nothing.
-        "name-project" | "import" => None,
+        "name-project" | "import" | "imported" => None,
         "keep-waiting" | "resume" | "revoke" | "untrust" => None,
         "protection" if c["on"] == true => None,
         "protection" => Some("turn off all protection, so packages download unchecked".into()),

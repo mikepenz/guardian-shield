@@ -112,6 +112,7 @@ fn look(app: &AppHandle) -> Result<(), String> {
     for ((ecosystem, project), (at, pins)) in groups {
         tauri::async_runtime::block_on(service::ask(json!({ "command": "import", "ecosystem": ecosystem, "project": project, "at": at, "pins": pins })))?;
     }
+    tauri::async_runtime::block_on(service::ask(json!({ "command": "imported" })))?;
     import.at = UNIX_EPOCH.elapsed().ok().map(|d| d.as_secs());
     guardian_log::info!(projects = import.projects, packages = import.packages, "looked for existing packages");
     save(app, &import)

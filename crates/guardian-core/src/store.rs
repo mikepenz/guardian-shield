@@ -515,12 +515,12 @@ impl Store {
         let mut alerts = Vec::new();
         {
             // Only packages that have an advisory at all are read, so this stays fast with a long history.
-            let mut q = tx.prepare("SELECT DISTINCT eco, package, version FROM used u WHERE EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package)")?;
-            let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
+            let mut q = tx.prepare("SELECT eco, package, version, MAX(gone = 0 AND (project != '' OR count > 0)) FROM used u WHERE EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package) GROUP BY 1,2,3")?;
+            let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)))?;
             for row in rows {
-                let (id, package, version) = row?;
+                let (id, package, version, in_use) = row?;
                 let Some(eco) = by_id(&id) else { continue };
-                for a in advisories(&tx, &id, &package)?.into_iter().filter(|a| a.affects(eco, &version)) {
+                for a in advisories(&tx, &id, &package)?.into_iter().filter(|a| (a.malware || in_use) && a.affects(eco, &version)) {
                     let new = tx.prepare_cached("INSERT OR IGNORE INTO alert(eco,package,version,advisory,malware,at) VALUES(?,?,?,?,?,?)")?
                         .execute(params![id, package, version, a.id, a.malware, now])?;
                     if new > 0 {
@@ -586,6 +586,14 @@ impl Store {
         }
         tx.commit()?;
         drop(c);
+        self.tell();
+        Ok(())
+    }
+
+    /// After an import: what was known before is listed, but only malware is news.
+    pub fn imported(&self, now: i64) -> Result<()> {
+        self.find_alerts(now)?;
+        lock(&self.write).execute("UPDATE alert SET done=1 WHERE malware=0 AND at=?", [now])?;
         self.tell();
         Ok(())
     }
@@ -847,6 +855,13 @@ mod tests {
         assert!(s.findings(None).unwrap()[0].projects.is_empty(), "the lockfile has the fixed version now");
         s.import("npm", "", 20, &pin("1.5.0")).unwrap();
         assert!(s.findings(None).unwrap().iter().all(|f| f.only_cached));
+        let evil = r#"{"id":"MAL-1","affected":[{"package":{"ecosystem":"npm","name":"evil"},"versions":["1.0.0"]}]}"#;
+        s.update_advisories(&[crate::advisory::parse(evil.as_bytes()).unwrap()]).unwrap();
+        s.import("npm", "/q", 20, &pin("1.2.0")).unwrap();
+        s.import("npm", "", 20, &[("evil".to_owned(), "1.0.0".to_owned())]).unwrap();
+        s.imported(50).unwrap();
+        assert!(s.find_alerts(60).unwrap().is_empty());
+        assert_eq!(s.query("SELECT package FROM alert WHERE done=0", [], |r| r.get::<_, String>(0)).unwrap(), ["evil"], "only malware is news");
         s.record(used("a", "1.0.0", 30));
         assert!(s.findings(None).unwrap().iter().any(|f| f.version == "1.0.0" && f.projects == ["/p"]), "it came back");
         drop(s);
