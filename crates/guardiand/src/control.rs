@@ -2,7 +2,10 @@
 //!
 //! Nothing here can approve, trust or switch anything off. Any program can run the command, also a malicious one.
 
-use crate::health::{Health, STATE};
+use crate::{
+    exceptions,
+    health::{Health, STATE},
+};
 use guardian_core::{DAY, Store, store::acting};
 use guardian_proxy::{Error, now, sync::INTERVAL};
 use serde::Deserialize;
@@ -68,11 +71,13 @@ pub fn protection(store: &Store) -> Result<String, Error> {
     Ok(store.state(STATE)?.as_deref().map_or("unknown", |s| s.split(' ').next().unwrap_or_default()).to_owned())
 }
 
-/// Tools that ended the connection when they saw our certificate. The Android emulator did before its exception.
+/// Tools that ended the connection when they saw our certificate, and still would.
 pub fn not_set_up(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
-    Ok(store.query("SELECT tool, project, detail, MAX(at) FROM event WHERE at > ?1 AND result = 'untrusted' AND NOT (detail = 'dl.google.com' AND tool LIKE '%qemu-system-%') GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 50", [since], |r| {
+    let mut all = store.query("SELECT tool, project, detail, MAX(at) FROM event WHERE at > ?1 AND result = 'untrusted' GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 50", [since], |r| {
         Ok(json!({"tool": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?, "host": r.get::<_, String>(2)?, "at": r.get::<_, i64>(3)?}))
-    })?)
+    })?;
+    all.retain(|v| !exceptions::settles(v["tool"].as_str().unwrap_or_default(), v["host"].as_str().unwrap_or_default()));
+    Ok(all)
 }
 
 pub fn status(store: &Store) -> Result<Value, Error> {

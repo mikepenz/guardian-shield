@@ -4,6 +4,7 @@
 mod app;
 mod containers;
 mod control;
+mod exceptions;
 mod health;
 mod peer;
 mod process;
@@ -195,8 +196,8 @@ async fn from_extension(stream: UnixStream, server: server::Server, projects: Pr
     tokio::time::timeout(Duration::from_secs(5), (&mut stream).take(4096).read_line(&mut line)).await??;
     let preface: Preface = serde_json::from_str(&line)?;
     let origin = Process::new(preface.pid, projects, server.clone());
-    let emulator = tokio::task::block_in_place(|| peer::is_emulator(preface.pid));
-    route(stream, Target::Address { address: preface.address, emulator }, server, Arc::new(origin)).await
+    let exception = tokio::task::block_in_place(|| exceptions::of(preface.pid));
+    route(stream, Target::Address(preface.address, exception), server, Arc::new(origin)).await
 }
 
 async fn accept_containers(listener: TcpListener, network: containers::Network, server: server::Server, projects: Arc<containers::Projects>) {
@@ -224,7 +225,8 @@ async fn accept_containers(listener: TcpListener, network: containers::Network, 
 
 /// Where a connection was going.
 enum Target {
-    Address { address: String, emulator: bool },
+    /// And whether the program that asks is an exception.
+    Address(String, Option<&'static exceptions::Exception>),
     Redirected(std::net::SocketAddr),
 }
 
@@ -248,8 +250,11 @@ where
         }
     };
     let mut stream = Rewind { first: first.into(), inner: stream };
-    let exempt = matches!(target, Target::Address { emulator: true, .. }) && name.as_deref() == Some(peer::EMULATOR_HOST);
-    if let Some(name) = name.as_deref().filter(|n| !exempt && !server.store().policy().off && server::registry(n).is_some()) {
+    let excepted = match (&target, name.as_deref()) {
+        (Target::Address(_, Some(e)), Some(name)) => e.host(name).inspect(|host| guardian_log::debug!(host, "passed on unchecked for the {}", e.name())),
+        _ => None,
+    };
+    if let Some(name) = name.as_deref().filter(|n| excepted.is_none() && !server.store().policy().off && server::registry(n).is_some()) {
         let result = server.registry(stream, name, origin.clone()).await;
         if let Err(e) = &result
             && server::rejected(&**e)
@@ -265,9 +270,8 @@ where
         return result;
     }
     let mut upstream = match (target, name) {
-        // By name, so that nothing else can be reached under it.
-        (Target::Address { .. }, Some(_)) if exempt => TcpStream::connect((peer::EMULATOR_HOST, 443)).await?,
-        (Target::Address { address, .. }, _) => TcpStream::connect((address.as_str(), 443)).await?,
+        (Target::Address(..), _) if let Some(host) = excepted => TcpStream::connect((host, 443)).await?,
+        (Target::Address(a, _), _) => TcpStream::connect((a.as_str(), 443)).await?,
         (Target::Redirected(_), Some(name)) => TcpStream::connect((name.as_str(), 443)).await?,
         (Target::Redirected(peer), None) => {
             let to = tokio::task::spawn_blocking(move || containers::destination(peer)).await?;
