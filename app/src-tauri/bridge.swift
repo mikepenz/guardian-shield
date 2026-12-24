@@ -32,9 +32,22 @@ private struct Call {
         case "open": call(URL(string: argument).map(NSWorkspace.shared.open) ?? false)
         case "login": login(argument, call)
         case "choose-folder": chooseFolder(call)
+        case "code": code(argument, call)
         default: call(false, "unknown command")
         }
     }
+}
+
+// MARK: Signed programs
+
+/// Which code a program is. It stays the same when the same code is signed again, unlike the file.
+private func code(_ path: String, _ call: Call) {
+    var program: SecStaticCode?, info: CFDictionary?
+    guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &program) == errSecSuccess, let program,
+          SecStaticCodeCheckValidity(program, [], nil) == errSecSuccess,
+          SecCodeCopySigningInformation(program, [], &info) == errSecSuccess,
+          let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return call(false, "not signed") }
+    call(true, hash.base64EncodedString())
 }
 
 // MARK: Touch ID, or the password of the Mac

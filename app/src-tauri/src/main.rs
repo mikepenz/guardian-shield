@@ -406,6 +406,13 @@ fn tools() -> Result<Vec<guardian_setup::Tool>> {
     guardian_setup::check(&PathBuf::from(home), &std::env::var("SHELL").unwrap_or_default(), &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string())
 }
 
+/// Whether the service that runs is the one that came with this app.
+async fn is_current() -> bool {
+    let Ok(ours) = std::env::current_exe().map(|e| e.with_file_name("guardiand")) else { return false };
+    let ours = bridge::call("code", &ours.to_string_lossy()).await;
+    ours.is_ok() && ours == bridge::call("code", &format!("{}/bin/guardiand", guardian_setup::FOLDER)).await
+}
+
 #[tauri::command]
 async fn setup_state() -> Result<Value> {
     use guardian_setup::State;
@@ -421,12 +428,8 @@ async fn setup_state() -> Result<Value> {
             json!({ "name": t.name, "file": t.file.display().to_string(), "lines": t.lines, "state": state, "why": why })
         })
         .collect();
-    let current = || {
-        let ours = std::env::current_exe().ok()?.with_file_name("guardiand");
-        Some(std::fs::read(ours).ok()? == std::fs::read(format!("{}/bin/guardiand", guardian_setup::FOLDER)).ok()?)
-    };
     Ok(json!({
-        "service": running && current() == Some(true),
+        "service": running && is_current().await,
         "installed": running,
         "trusted": guardian_setup::service::is_trusted(),
         "extension": bridge::call("extension", "").await.unwrap_or_default(),
