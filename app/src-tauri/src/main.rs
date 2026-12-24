@@ -2,6 +2,7 @@
 
 mod bridge;
 mod import;
+mod menus;
 mod service;
 
 use serde_json::{Value, json};
@@ -37,12 +38,13 @@ fn main() {
     let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![ask, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop])
+        .menu(menus::for_app)
+        .on_menu_event(|app, event| menus::chosen(app, event.id().as_ref()))
         .on_window_event(|window, event| match event {
             // The menu bar icon stays, so protection and notifications go on.
             WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
                 api.prevent_close();
-                let _ = window.hide();
-                let _ = window.app_handle().set_activation_policy(ActivationPolicy::Accessory);
+                menus::close(window.app_handle());
             }
             WindowEvent::Focused(false) if window.label() == "menu" => drop(window.hide()),
             _ => {}
@@ -80,6 +82,8 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     TrayIconBuilder::with_id("tray")
         .icon_templated(icon("ok"))
         .tooltip("Guardian Shield")
+        .menu(&menus::for_icon(app, &menus::Now { state: "ok", running: true, paused: false, waiting: 0, waits: true })?)
+        .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
                 let (at, size) = (rect.position.to_physical::<f64>(1.0), rect.size.to_physical::<f64>(1.0));
@@ -177,6 +181,7 @@ fn changed(app: &AppHandle, running: bool) {
             return;
         }
         let (state, waiting) = notice(&app, running).await;
+        let waits = service::ask(json!({ "command": "settings" })).await.is_ok_and(|s| s["min_age"] != 0);
         NOTICING.store(false, Ordering::Release);
         if let Some(tray) = app.tray_by_id("tray") {
             let _ = tray.set_icon_templated(Some(icon(state)));
@@ -187,6 +192,7 @@ fn changed(app: &AppHandle, running: bool) {
                 _ => "Guardian Shield",
             }));
         }
+        menus::update(&app, menus::Now { state, running, paused: PAUSED_UNTIL.load(Ordering::Acquire) != 0, waiting, waits });
         // The number on the icon in the Dock. It belongs to the app, so any window will do.
         if let Some(w) = app.get_webview_window("menu") {
             let _ = w.set_badge_count(i64::try_from(waiting).ok().filter(|n| *n > 0));

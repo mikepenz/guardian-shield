@@ -65,3 +65,9 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 - In every drop-down list you can just type. The list filters at once, names that start with the text come first, and Enter takes the marked one. Escape clears the text, then closes.
 - Accent color is chosen in Settings: Orange (default), Teal, Blue, Violet, Plum or Graphite. Each has its own light and dark values, with button and accent text at 4.5:1 or more. No green, amber or red, as those carry a meaning.
 - Paused has its own icon, a shield with pause bars in the waiting color. Offline shows an empty shield in that color, never the check.
+
+## Closing and quitting
+
+- ⌘W and ⌘Q close the windows and leave the menu bar icon, so questions and notifications still arrive. ⌥⌘Q, "Quit" behind a right click on the icon, and quitting from the Dock end the app.
+- The service and the network extension are not part of the app. They go on protecting without it, and the menu says so.
+- A left click on the icon opens the small window. A right click opens a plain menu: how things are, open, what waits, pause or resume, a few screens, quit.
