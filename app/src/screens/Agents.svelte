@@ -6,8 +6,8 @@
   import { home } from '../lib/text';
 
   interface Place { agent: string; file: string; state: 'ready' | 'old' | 'missing' }
-  let skill = $state<Place[]>([]);
-  const load = () => call<Place[]>('skill_state').then((s) => (skill = s)).catch((e) => fail(e));
+  let skill = $state<Place[]>([]), loaded = $state(false);
+  const load = () => call<Place[]>('skill_state').then((s) => { skill = s; loaded = true; }).catch((e) => fail(e));
   void load();
   const missing = $derived(skill.some((s) => s.state === 'missing')), todo = $derived(skill.some((s) => s.state !== 'ready'));
   async function change(command: 'skill_install' | 'skill_remove', done: string) {
@@ -30,7 +30,7 @@
           {#each skill as s (s.agent)}<div class="row"><span class="m"><b>{s.agent}</b><small>{home(s.file)}</small></span><span class="tag">{s.state === 'ready' ? 'Installed' : s.state === 'old' ? 'Another version' : 'Not installed'}</span></div>{/each}
         </div>
       </section>
-    {/if}
+    {:else if loaded}<p class="lead" style="margin-bottom:28px">No coding agent was found on this Mac. Once you install one, you can teach it here to work with Guardian Shield.</p>{/if}
     <section class="sec">
       <header><h3>Claude Code</h3><span>Direct access over MCP</span></header>
       <div class="card pad"><Code text={command} /><div class="acts" style="margin-top:12px"><button class="btn sm" onclick={() => copy(command, 'Command')}><Icon name="copy" size={14} />Copy command</button></div></div>

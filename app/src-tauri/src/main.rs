@@ -494,23 +494,23 @@ fn home() -> Result<PathBuf> {
 /// Which coding agents know how to work with us.
 #[tauri::command]
 fn skill_state() -> Result<Vec<Value>> {
-    use guardian_setup::skill::{State, places};
+    use guardian_setup::skill::{Skill, State};
     let state = |s| match s {
         State::Ready => "ready",
         State::Old => "old",
         State::Missing => "missing",
     };
-    Ok(places(&home()?).iter().map(|p| json!({ "agent": p.agent, "file": p.file.display().to_string(), "state": state(p.state) })).collect())
+    Ok(Skill::new(&home()?).places().iter().map(|p| json!({ "agent": p.agent, "file": p.file.display().to_string(), "state": state(p.state) })).collect())
 }
 
 #[tauri::command]
 fn skill_install() -> Result<()> {
-    guardian_setup::skill::install(&home()?).map(drop).map_err(|e| e.to_string())
+    guardian_setup::skill::Skill::new(&home()?).install().map(drop).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn skill_remove() -> Result<()> {
-    guardian_setup::skill::remove(&home()?).map(drop).map_err(|e| e.to_string())
+    guardian_setup::skill::Skill::new(&home()?).remove().map(drop).map_err(|e| e.to_string())
 }
 
 /// macOS asks for an administrator. The program next to this one does the rest.

@@ -445,6 +445,7 @@ dependencies = [
 name = "guardiand"
 version = "0.0.1"
 dependencies = [
+ "base64",
  "bytes",
  "core-foundation",
  "guardian-core",

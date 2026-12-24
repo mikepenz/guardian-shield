@@ -60,6 +60,7 @@ impl Registry {
         }
         let file = self.files.lock().unwrap().get(&url).cloned();
         match file {
+            Some((headers, _)) if headers.iter().any(|(k, _)| *k == "login") && !token => *out.status_mut() = StatusCode::UNAUTHORIZED,
             Some((headers, body)) if !headers.iter().any(|(k, _)| *k == "private") || token => {
                 let same = headers.iter().any(|(k, v)| *k == "etag" && r.headers().get("if-none-match").is_some_and(|m| m == v.as_str()));
                 for (k, v) in headers {
@@ -428,6 +429,21 @@ async fn a_mirror_answers_in_place_of_the_registry() {
     get(&s.client, &format!("{NPM}/a"), &[SHORT]).await;
     assert!(s.registry.asked().iter().all(|a| !a.contains(MIRROR)));
     assert!(s.engine.set_mirror("example.com", None).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_mirror_can_be_tried() {
+    let s = setup().await;
+    let mirror = |login| s.engine.set_mirror(NPM, Some(Mirror::new(&format!("https://{MIRROR}/npm"), login).unwrap())).unwrap();
+    assert!(s.engine.try_mirror(NPM).await.is_ok(), "nothing to try");
+    mirror(None);
+    assert!(s.engine.try_mirror(NPM).await.is_ok(), "no page at its address is fine");
+    s.registry.put(&format!("{MIRROR}/npm/"), &[("login", "1".into())], "");
+    assert!(s.engine.try_mirror(NPM).await.unwrap_err().to_string().contains("refused access (401"));
+    mirror(Some("Bearer mirror"));
+    assert!(s.engine.try_mirror(NPM).await.is_ok());
+    s.registry.down.store(true, Ordering::Relaxed);
+    assert!(s.engine.try_mirror(NPM).await.unwrap_err().to_string().contains("503"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

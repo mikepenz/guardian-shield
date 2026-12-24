@@ -1,7 +1,12 @@
 //! What the app can ask and do. Everything that loosens protection is only here, behind a check of who is asking.
 //! The app asks for Touch ID before it sends such a command.
 
-use crate::{control, health::Health, process};
+use crate::{
+    control,
+    health::Health,
+    mirrors::{Login, Mirrors},
+    process,
+};
 use guardian_core::{
     DAY, Reason, Store,
     advisory::{Advisory, update_to},
@@ -55,6 +60,10 @@ enum Command {
     Protection { on: bool },
     /// The fingerprints known to macOS, if only those may confirm. Without them, the password of the Mac counts as well.
     ConfirmWith { fingerprints: Option<String> },
+    /// Every registry and the mirror that stands in for it.
+    Mirrors,
+    /// Without an address, the public registry is used again.
+    SetMirror { registry: String, url: Option<String>, login: Login },
 }
 
 /// State: empty when the password may confirm too.
@@ -71,19 +80,19 @@ pub fn reset_confirmation(store: &Store) -> Result<Value, Error> {
     Ok(json!({ "ok": true }))
 }
 
-pub async fn serve(listener: UnixListener, health: Arc<Health>, changes: watch::Receiver<()>) {
+pub async fn serve(listener: UnixListener, health: Arc<Health>, mirrors: Arc<Mirrors>, changes: watch::Receiver<()>) {
     while let Ok((stream, _)) = listener.accept().await {
         if !crate::peer::is_app(&stream) {
             let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| process::chain(p).join(" > ")).unwrap_or_default();
             guardian_log::warn!(who, "refused a program that pretends to be the app");
             continue;
         }
-        let (health, changes) = (health.clone(), changes.clone());
-        tokio::spawn(async move { talk(stream, health, changes).await });
+        let (health, mirrors, changes) = (health.clone(), mirrors.clone(), changes.clone());
+        tokio::spawn(async move { talk(stream, health, mirrors, changes).await });
     }
 }
 
-async fn talk(stream: UnixStream, health: Arc<Health>, mut changes: watch::Receiver<()>) -> std::io::Result<()> {
+async fn talk(stream: UnixStream, health: Arc<Health>, mirrors: Arc<Mirrors>, mut changes: watch::Receiver<()>) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
     // A lockfile can name thousands of packages.
@@ -102,7 +111,17 @@ async fn talk(stream: UnixStream, health: Arc<Health>, mut changes: watch::Recei
             return Ok(());
         }
         let switched = matches!(command, Ok(Command::Protection { .. }));
-        let answer = command.map_err(Error::from).and_then(|c| tokio::task::block_in_place(|| acting(&who, || answer(&health.store, c))));
+        let answer = match command {
+            Ok(Command::Mirrors) => mirrors.all(),
+            Ok(Command::SetMirror { registry, url, login }) => {
+                let changed = tokio::task::block_in_place(|| acting(&who, || mirrors.set(&registry, url.as_deref(), login)));
+                match changed {
+                    Ok(()) => Ok(json!({ "ok": true, "warning": mirrors.problem(&registry).await })),
+                    Err(e) => Err(e),
+                }
+            }
+            command => command.map_err(Error::from).and_then(|c| tokio::task::block_in_place(|| acting(&who, || answer(&health.store, c)))),
+        };
         if switched {
             health.check().await;
         }
@@ -118,7 +137,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
     let eco = |id: &str| by_id(id).map(|e| e.id().to_owned()).ok_or("unknown ecosystem");
     let done = Ok(json!({ "ok": true }));
     match command {
-        Command::Watch => unreachable!("answered by the caller"),
+        Command::Watch | Command::Mirrors | Command::SetMirror { .. } => unreachable!("answered by the caller"),
         Command::Overview => overview(store, now),
         Command::Notices { since } => notices(store, since, now),
         Command::Packages { search, ecosystem, project, state } => packages(store, &search, ecosystem.as_deref(), project.as_deref(), &state, now),

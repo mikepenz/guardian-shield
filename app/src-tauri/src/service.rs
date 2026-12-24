@@ -59,7 +59,7 @@ fn stricter(c: &Value, now: &Value) -> bool {
 fn confirmation(c: &Value, now: &Value) -> Option<String> {
     let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
     match c["command"].as_str().unwrap_or_default() {
-        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" => None,
+        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" | "mirrors" => None,
         // Names and lists allow nothing.
         "name-project" | "import" | "imported" => None,
         // Hides a report in the lists. What may be downloaded stays the same, and malware cannot be hidden.
@@ -70,6 +70,11 @@ fn confirmation(c: &Value, now: &Value) -> Option<String> {
         "allow" => Some(format!("allow {} {}", text("package"), text("version"))),
         "allow-all" => Some(format!("allow new versions without waiting for {} minutes", c["minutes"])),
         "trust" => Some(format!("always trust new versions of {}", text("pattern"))),
+        // Decides where packages come from, and going back can bring in a stranger's package with the name of a private one.
+        "set-mirror" => Some(match c["url"].as_str() {
+            Some(url) => format!("fetch packages from {url} instead of {}", text("registry")),
+            None => format!("fetch packages from {} again, without the mirror", text("registry")),
+        }),
         "set" if stricter(c, now) => None,
         // Anything new asks, until someone decides that it need not.
         _ => Some("change how packages are checked".into()),
@@ -175,6 +180,8 @@ mod tests {
             json!({ "command": "set", "key": "advisory_interval", "value": 86400 }),
             json!({ "command": "set", "key": "something-new", "value": 1 }),
             json!({ "command": "confirm-with" }),
+            json!({ "command": "set-mirror", "registry": "registry.npmjs.org", "url": "https://nexus.example.com/npm", "login": { "kind": "keep" } }),
+            json!({ "command": "set-mirror", "registry": "registry.npmjs.org", "url": null, "login": { "kind": "none" } }),
             json!({ "command": "something-new" }),
             json!({}),
         ] {
@@ -182,6 +189,7 @@ mod tests {
         }
         for c in [
             json!({ "command": "overview" }),
+            json!({ "command": "mirrors" }),
             json!({ "command": "revoke", "id": 1 }),
             json!({ "command": "protection", "on": true }),
             json!({ "command": "name-project", "path": "/p", "name": "x" }),

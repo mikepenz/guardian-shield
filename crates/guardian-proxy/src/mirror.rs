@@ -39,6 +39,10 @@ impl Mirror {
     pub fn host(&self) -> &str {
         self.authority.host()
     }
+    /// The host, with its port if the address has one.
+    pub fn server(&self) -> &str {
+        self.authority.as_str()
+    }
 }
 
 /// One address on a mirror.

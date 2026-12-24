@@ -173,6 +173,15 @@ impl Engine {
         Ok(())
     }
 
+    /// Asks a mirror for its own address, to find out whether it can be reached and accepts the login.
+    pub async fn try_mirror(&self, registry: &str) -> Result<(), Error> {
+        let mirror = self.mirrors.read().unwrap_or_else(|e| e.into_inner()).get(registry).cloned();
+        let Some(mirror) = mirror else { return Ok(()) };
+        // Many have no page there, so a missing one is fine.
+        let status = Target::new(mirror, "").send(&self.upstream, &Method::GET, &HeaderMap::new()).await.map_err(|e| chain(&*e))?.status();
+        if status.is_server_error() { Err(format!("the mirror has a problem of its own ({status})").into()) } else { Ok(()) }
+    }
+
     fn mirror(&self, eco: &dyn Ecosystem, host: &str, path: &str) -> Option<Target> {
         let mirror = self.mirrors.read().unwrap_or_else(|e| e.into_inner()).get(host)?.clone();
         Some(Target::new(mirror, &eco.mirror_path(host, path)?))

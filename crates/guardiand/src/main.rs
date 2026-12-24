@@ -6,6 +6,7 @@ mod containers;
 mod control;
 mod exceptions;
 mod health;
+mod mirrors;
 mod peer;
 mod process;
 mod sni;
@@ -72,6 +73,7 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     guardian_log::detailed(store.setting(app::DETAILED)?.is_some_and(|v| v != 0));
     let engine = Engine::new(store.clone(), upstream.clone());
     tokio::spawn(engine.clone().trim());
+    let mirrors = Arc::new(mirrors::Mirrors::open(store.clone(), engine.clone(), Box::new(mirrors::Keychain::system()))?);
     let server = server::Server::new(engine, &authority);
 
     if let Some(path) = options.get("extension") {
@@ -93,7 +95,7 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     store.on_change(move || {
         let _ = tell.send(());
     });
-    tokio::spawn(app::serve(bind(&dir.join("app.sock"), true)?, health.clone(), changes));
+    tokio::spawn(app::serve(bind(&dir.join("app.sock"), true)?, health.clone(), mirrors, changes));
     tokio::spawn(control::serve(bind(&dir.join("control.sock"), true)?, health));
     if !options.contains_key("offline") {
         let sync = Sync { store: store.clone(), upstream, import: Box::new(import_elsewhere(dir.join("guardian.db"))) };

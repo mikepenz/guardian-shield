@@ -157,22 +157,22 @@ fn service(args: &[String]) -> Result<(), Box<dyn Error>> {
 }
 
 fn skill(what: &[&str]) -> Result<(), Box<dyn Error>> {
-    use guardian_setup::skill::{State, TEXT, install, places, remove};
-    let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
+    use guardian_setup::skill::{Skill, State, TEXT};
+    let skill = Skill::new(std::path::Path::new(&std::env::var_os("HOME").ok_or("no home folder")?));
     match what {
         [] => {
-            for p in places(&home) {
+            for p in skill.places() {
                 println!("{}: {}\n    {}", p.agent, match p.state { State::Ready => "ready", State::Old => "has another version", State::Missing => "not installed" }, p.file.display());
             }
             println!("To install or update: guardian skill install");
         }
         ["show"] => print!("{TEXT}"),
-        ["install"] if places(&home).is_empty() => return Err("No coding agent was found in your home folder.".into()),
+        ["install"] if skill.places().is_empty() => return Err("No coding agent was found on this Mac.".into()),
         ["install"] => {
-            install(&home)?.iter().for_each(|f| println!("Wrote {}", f.display()));
+            skill.install()?.iter().for_each(|f| println!("Wrote {}", f.display()));
             println!("Agents know about Guardian Shield from their next session on.");
         }
-        ["remove"] => remove(&home)?.iter().for_each(|f| println!("Removed {}", f.display())),
+        ["remove"] => skill.remove()?.iter().for_each(|f| println!("Removed {}", f.display())),
         _ => return Err("guardian skill [install|remove|show]".into()),
     }
     Ok(())
@@ -228,6 +228,9 @@ fn print(question: &Value, a: &Value) {
             let wait = if a["wait_days"] == 0 { "NEW VERSIONS DO NOT WAIT.".into() } else { format!("New versions wait {} days.", a["wait_days"]) };
             println!("{wait} {} packages used, {} downloads blocked this week.", a["packages"], a["blocked_this_week"]);
             println!("{} known advisories, {} open alerts.", a["advisories"], a["open_alerts"]);
+            for m in list(a, "mirrors") {
+                println!("{} comes from {}", text(m, "name"), text(m, "url"));
+            }
         }
         "logs" => println!("{}", text(a, "lines")),
         "audit" => {
