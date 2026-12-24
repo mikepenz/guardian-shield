@@ -97,7 +97,7 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
-        .effects(EffectsBuilder::new().effect(Effect::Popover).state(EffectState::Active).radius(14.0).build());
+        .effects(EffectsBuilder::new().effect(Effect::HudWindow).state(EffectState::Active).radius(14.0).build());
     menu.build()?;
     bridge::notifications(chosen);
     let handle = app.clone();

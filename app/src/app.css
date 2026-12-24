@@ -181,7 +181,9 @@ html[data-glass] { --canvas: rgb(243 242 239 / .42); }
 html[data-glass][data-dark] { --canvas: rgb(11 11 13 / .38); }
 html[data-glass] .nav[aria-current], html[data-glass] .badge { background: color-mix(in srgb, var(--text) 11%, transparent); } html[data-glass] .nav:hover:not([aria-current]) { background: color-mix(in srgb, var(--text) 6%, transparent); }
 html[data-glass] .guard { border-color: color-mix(in srgb, var(--text) 12%, transparent); }
-html[data-glass][data-menu] .popover { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* macOS blurs what is behind the menu bar window. The tint keeps text readable on a bright one, the edge shows the glass on a dark one. */
+html[data-glass][data-menu] .popover { background: linear-gradient(rgb(255 255 255 / .3), transparent 90px), rgb(255 255 255 / .34); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .45); }
+html[data-glass][data-menu][data-dark] .popover { background: linear-gradient(rgb(255 255 255 / .07), transparent 90px), rgb(18 18 22 / .3); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .13), inset 0 1px 0 rgb(255 255 255 / .16); }
 html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, html[data-menu] .foot, html[data-menu] .quad div + div { border-color: color-mix(in srgb, var(--text) 10%, transparent); }
 .layer { -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 @media (prefers-reduced-transparency: reduce) { .glass, html[data-glass][data-menu] .popover { background: var(--raised); -webkit-backdrop-filter: none; backdrop-filter: none; } html[data-glass] { --canvas: #f3f2ef; } html[data-glass][data-dark] { --canvas: #0b0b0d; } }
