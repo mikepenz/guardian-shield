@@ -1,6 +1,8 @@
 //! npm registry, used by npm, pnpm, Yarn and Bun.
 
-use crate::{Algorithm, Dates, Ecosystem, Listing, Proof, Registry, Release, Request, Signature, SigningKey, json::{self, Entries, Writer}, text};
+mod import;
+
+use crate::{Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, Signature, SigningKey, json::{self, Entries, Writer}, text};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{borrow::Cow, cmp::Ordering, collections::HashSet};
 
@@ -52,6 +54,11 @@ impl Ecosystem for Npm {
         if client.contains(SHORT) { SHORT } else { FULL }
     }
     fn dates(&self) -> Dates { Dates::Larger(FULL) }
+
+    fn lockfiles(&self) -> &'static [&'static str] { import::LOCKFILES }
+    fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> { import::locked(file, body) }
+    fn caches(&self) -> &'static [Cache] { import::CACHES }
+    fn cached(&self, _cache: &Cache, _path: &str, body: &[u8]) -> Option<Pin> { import::cached(body) }
 
     fn parse(&self, body: &[u8]) -> Option<Listing> {
         let doc = Entries::parse(body)?;

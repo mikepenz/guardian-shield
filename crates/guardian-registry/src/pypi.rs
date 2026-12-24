@@ -1,6 +1,8 @@
 //! PyPI, used by pip and uv.
 
-use crate::{Algorithm, Ecosystem, Listing, Proof, Registry, Release, Request, json::{self, Entries, Writer, items}, text};
+mod import;
+
+use crate::{Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, json::{self, Entries, Writer, items}, text};
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Ordering, collections::HashSet, fmt::Write, str::FromStr};
 
@@ -146,6 +148,11 @@ impl Ecosystem for PyPi {
     fn is_package(&self, file: &str) -> bool { !file.ends_with(".metadata") && !file.ends_with(".asc") }
     fn listing_url(&self, package: &str) -> Option<(&'static str, String)> { Some(("pypi.org", format!("/simple/{package}/"))) }
     fn listing_accept(&self, _client: &str) -> &'static str { JSON }
+
+    fn lockfiles(&self) -> &'static [&'static str] { import::LOCKFILES }
+    fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> { import::locked(file, body) }
+    fn caches(&self) -> &'static [Cache] { import::CACHES }
+    fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> { import::cached(path) }
 
     fn registries(&self) -> &'static [Registry] { &[Registry { name: "PyPI", hosts: &["pypi.org", "files.pythonhosted.org"] }] }
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
