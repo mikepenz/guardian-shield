@@ -44,6 +44,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>NSFaceIDUsageDescription</key><string>Confirms that you allow a package.</string>
 </dict></plist>
 PLIST
+cp app/src-tauri/icons/dock-dark.png "$APP/Contents/Resources/"
 # Assets.car has every look of the icon for macOS 26 and later, AppIcon.icns is for older ones.
 xcrun actool app/src-tauri/icons/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon AppIcon --platform macosx --target-device mac \
   --minimum-deployment-target 15.0 --output-partial-info-plist /dev/null --errors --warnings >&2

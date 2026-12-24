@@ -33,9 +33,28 @@ private struct Call {
         case "login": login(argument, call)
         case "choose-folder": chooseFolder(call)
         case "code": code(argument, call)
+        case "dock-icon": dockIcon(call)
         default: call(false, "unknown command")
         }
     }
+}
+
+// MARK: Icon in the Dock
+
+private var watchesTheme = false
+
+/// macOS picks the dark icon only if "Icon & widget style" says so, not with the dark look. While the app runs, it can do so itself.
+private func dockIcon(_ call: Call) {
+    let update = {
+        let dark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark", chosen = UserDefaults.standard.string(forKey: "AppleIconAppearanceTheme") != nil
+        NSApp.applicationIconImage = dark && !chosen ? Bundle.main.image(forResource: "dock-dark") : nil
+    }
+    if !watchesTheme {
+        watchesTheme = true
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main) { _ in update() }
+    }
+    update()
+    call(true)
 }
 
 // MARK: Signed programs

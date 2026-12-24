@@ -128,6 +128,8 @@ fn icon(state: &str) -> Image<'static> {
 /// Shows the main window, optionally at one screen.
 fn show(app: &AppHandle, screen: &str) {
     let _ = app.set_activation_policy(ActivationPolicy::Regular);
+    // The Dock forgets it whenever the app leaves.
+    tauri::async_runtime::spawn(bridge::call("dock-icon", ""));
     if let Some(w) = app.get_webview_window("main") {
         let _ = (w.show(), w.unminimize(), w.set_focus());
         if !screen.is_empty() {
