@@ -13,6 +13,7 @@ publish = false
 guardian-core = { path = "crates/guardian-core" }
 guardian-log = { path = "crates/guardian-log" }
 guardian-proxy = { path = "crates/guardian-proxy" }
+guardian-posture = { path = "crates/guardian-posture" }
 guardian-setup = { path = "crates/guardian-setup" }
 guardian-registry = { path = "crates/guardian-registry" }
 

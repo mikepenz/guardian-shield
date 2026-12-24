@@ -79,7 +79,7 @@ impl Ecosystem for Maven {
     fn registries(&self) -> &'static [Registry] {
         &[
             Registry { name: "Maven Central", hosts: &["repo.maven.apache.org", "repo1.maven.org"] },
-            Registry { name: "Google", hosts: &["dl.google.com"] },
+            Registry { name: "Google Maven", hosts: &["dl.google.com"] },
             Registry { name: "Gradle plugins", hosts: &["plugins.gradle.org"] },
         ]
     }

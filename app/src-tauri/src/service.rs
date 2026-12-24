@@ -59,7 +59,7 @@ fn stricter(c: &Value, now: &Value) -> bool {
 fn confirmation(c: &Value, now: &Value) -> Option<String> {
     let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
     match c["command"].as_str().unwrap_or_default() {
-        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" | "mirrors" => None,
+        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" | "mirrors" | "posture" => None,
         // Names and lists allow nothing.
         "name-project" | "import" | "imported" => None,
         // Hides a report in the lists. What may be downloaded stays the same, and malware cannot be hidden.

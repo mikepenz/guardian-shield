@@ -60,6 +60,8 @@ enum Command {
     Protection { on: bool },
     /// The fingerprints known to macOS, if only those may confirm. Without them, the password of the Mac counts as well.
     ConfirmWith { fingerprints: Option<String> },
+    /// How well this Mac is set up. Not for agents, since it tells where the Mac is weak.
+    Posture,
     /// Every registry and the mirror that stands in for it.
     Mirrors,
     /// Without an address, the public registry is used again.
@@ -178,6 +180,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.name_folder(&path, &name, part_of.as_deref())?;
             done
         }
+        Command::Posture => Ok(serde_json::to_value(guardian_posture::look(&guardian_posture::Mac::this()))?),
         Command::Statistics { days } => statistics(store, days.clamp(1, 366), now),
         Command::Settings => settings(store, now),
         Command::History { days } => history(store, now - days * DAY),
@@ -519,7 +522,7 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     let marked: Vec<_> = store.irrelevant()?.into_iter().filter(|i| i.ecosystem == eco.id() && i.package == package)
         .map(|i| json!({ "project": i.project, "advisory": i.advisory, "reason": i.reason })).collect();
     Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
-        "reports": all.iter().take(50).map(|a| report(a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
+        "reports": all.iter().take(if version.is_empty() { 50 } else { 500 }).map(|a| report(a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
 }
 
 fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, Error> {

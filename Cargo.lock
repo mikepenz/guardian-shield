@@ -393,6 +393,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "guardian-posture"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "guardian-proxy"
 version = "0.0.1"
 dependencies = [
@@ -450,6 +458,7 @@ dependencies = [
  "core-foundation",
  "guardian-core",
  "guardian-log",
+ "guardian-posture",
  "guardian-proxy",
  "guardian-registry",
  "guardian-setup",

@@ -11,6 +11,7 @@ guardian-log.workspace = true
 bytes.workspace = true
 core-foundation.workspace = true
 guardian-core.workspace = true
+guardian-posture.workspace = true
 guardian-proxy.workspace = true
 guardian-registry.workspace = true
 guardian-setup.workspace = true
