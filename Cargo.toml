@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 guardian-core = { path = "crates/guardian-core" }
+guardian-format = { path = "crates/guardian-format" }
 guardian-log = { path = "crates/guardian-log" }
 guardian-proxy = { path = "crates/guardian-proxy" }
 guardian-posture = { path = "crates/guardian-posture" }
@@ -28,6 +29,8 @@ hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "
 base64 = "0.23"
 libc = "0.2"
 memchr = "2.8"
+num-bigint = "0.5"
+guardian-pgp = { path = "crates/guardian-pgp" }
 pep440_rs = "0.7"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }

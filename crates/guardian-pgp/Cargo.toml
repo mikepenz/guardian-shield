@@ -1,0 +1,11 @@
+[package]
+name = "guardian-pgp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+num-bigint.workspace = true
