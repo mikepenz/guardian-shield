@@ -62,6 +62,8 @@ fn confirmation(c: &Value, now: &Value) -> Option<String> {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" => None,
         // Names and lists allow nothing.
         "name-project" | "import" | "imported" => None,
+        // Hides a report in the lists. What may be downloaded stays the same, and malware cannot be hidden.
+        "not-relevant" => None,
         "keep-waiting" | "resume" | "revoke" | "untrust" => None,
         "protection" if c["on"] == true => None,
         "protection" => Some("turn off all protection, so packages download unchecked".into()),

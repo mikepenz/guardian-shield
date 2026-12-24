@@ -16,11 +16,15 @@ const USAGE: &str = "guardian <command> [--json]
   whats-new [days]            alerts, blocked downloads and new packages, by default of one day
   explain <ecosystem> <package> <version>
                               why a version was refused, and what to use instead
+  ask <ecosystem> <package> <version> <reason>
+                              asks the person to allow a version that waits. This does not allow it
   on, off                     turns all protection on or off, for this Mac and its containers. Off needs Touch ID
   reset-confirmation          lets the password of the Mac confirm again, if Touch ID fails. Needs sudo
   audit [days]                who changed what, by default of 30 days, and whether that history is intact
   logs [lines]                the last lines of the service's log, by default 200
   mcp                         answers coding agents over the Model Context Protocol
+  skill                       shows which coding agents know how to work with Guardian Shield
+  skill install               tells them, or updates what they know. `skill remove` takes it back, `skill show` prints it
   setup                       shows which tools do not accept the local certificate yet
   setup --apply               changes their settings as shown
   setup --undo                removes these settings again
@@ -54,6 +58,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             return guardian_setup::service::link(what == "install");
         }
+        ["skill", ref what @ ..] => return skill(what),
         [switch @ ("on" | "off")] => return app(switch),
         _ => {}
     }
@@ -70,6 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["logs"] => json!({"command": "logs", "lines": 200}),
         ["logs", lines] => json!({"command": "logs", "lines": lines.parse::<usize>()?}),
         ["reset-confirmation"] => json!({"command": "reset-confirmation"}),
+        ["ask", ecosystem, package, version, reason] => json!({"command": "request-approval", "ecosystem": ecosystem, "package": package, "version": version, "reason": reason}),
         ["explain", ecosystem, package, version] => json!({"command": "explain", "ecosystem": ecosystem, "package": package, "version": version}),
         _ => {
             println!("{USAGE}");
@@ -150,6 +156,28 @@ fn service(args: &[String]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn skill(what: &[&str]) -> Result<(), Box<dyn Error>> {
+    use guardian_setup::skill::{State, TEXT, install, places, remove};
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
+    match what {
+        [] => {
+            for p in places(&home) {
+                println!("{}: {}\n    {}", p.agent, match p.state { State::Ready => "ready", State::Old => "has another version", State::Missing => "not installed" }, p.file.display());
+            }
+            println!("To install or update: guardian skill install");
+        }
+        ["show"] => print!("{TEXT}"),
+        ["install"] if places(&home).is_empty() => return Err("No coding agent was found in your home folder.".into()),
+        ["install"] => {
+            install(&home)?.iter().for_each(|f| println!("Wrote {}", f.display()));
+            println!("Agents know about Guardian Shield from their next session on.");
+        }
+        ["remove"] => remove(&home)?.iter().for_each(|f| println!("Removed {}", f.display())),
+        _ => return Err("guardian skill [install|remove|show]".into()),
+    }
+    Ok(())
+}
+
 fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
     use guardian_setup::{CERTIFICATE, FOLDER, JAVA, State, apply, check, undo};
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
@@ -211,6 +239,7 @@ fn print(question: &Value, a: &Value) {
                 None => println!("The history is intact."),
             }
         }
+        "request-approval" => println!("Asked. It is not allowed yet: a person decides in Guardian Shield."),
         "reset-confirmation" => println!("The password of this Mac can confirm again."),
         "explain" => {
             println!("{}", text(a, "explanation"));

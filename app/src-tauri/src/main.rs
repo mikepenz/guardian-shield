@@ -37,7 +37,7 @@ fn main() {
     }
     let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ask, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop])
+        .invoke_handler(tauri::generate_handler![ask, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop])
         .menu(menus::for_app)
         .on_menu_event(|app, event| menus::chosen(app, event.id().as_ref()))
         .on_window_event(|window, event| match event {
@@ -402,8 +402,7 @@ fn menu_size(app: AppHandle, height: f64) {
 }
 
 fn tools() -> Result<Vec<guardian_setup::Tool>> {
-    let home = std::env::var_os("HOME").ok_or("no home folder")?;
-    guardian_setup::check(&PathBuf::from(home), &std::env::var("SHELL").unwrap_or_default(), &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string())
+    guardian_setup::check(&home()?, &std::env::var("SHELL").unwrap_or_default(), &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string())
 }
 
 /// Whether the service that runs is the one that came with this app.
@@ -481,10 +480,35 @@ async fn remove_command() -> Result<()> {
 /// Takes our lines out of the settings files again.
 #[tauri::command]
 fn setup_undo() -> Result<()> {
-    let home = std::env::var_os("HOME").ok_or("no home folder")?;
-    let files = guardian_setup::undo(&PathBuf::from(home)).map_err(|e| e.to_string())?;
+    let files = guardian_setup::undo(&home()?).map_err(|e| e.to_string())?;
     guardian_log::info!("tools disconnected: {files:?}");
     Ok(())
+}
+
+fn home() -> Result<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "no home folder".into())
+}
+
+/// Which coding agents know how to work with us.
+#[tauri::command]
+fn skill_state() -> Result<Vec<Value>> {
+    use guardian_setup::skill::{State, places};
+    let state = |s| match s {
+        State::Ready => "ready",
+        State::Old => "old",
+        State::Missing => "missing",
+    };
+    Ok(places(&home()?).iter().map(|p| json!({ "agent": p.agent, "file": p.file.display().to_string(), "state": state(p.state) })).collect())
+}
+
+#[tauri::command]
+fn skill_install() -> Result<()> {
+    guardian_setup::skill::install(&home()?).map(drop).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn skill_remove() -> Result<()> {
+    guardian_setup::skill::remove(&home()?).map(drop).map_err(|e| e.to_string())
 }
 
 /// macOS asks for an administrator. The program next to this one does the rest.

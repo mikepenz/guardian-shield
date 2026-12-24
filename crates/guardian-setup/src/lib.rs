@@ -4,6 +4,7 @@
 //! never repeated, and removing it leaves the file as it was, including edits made in the meantime.
 
 pub mod service;
+pub mod skill;
 
 use std::{
     fs, io,

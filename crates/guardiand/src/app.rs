@@ -38,6 +38,8 @@ enum Command {
     Imported,
     /// Names a project folder. Without `part_of`, what it belongs to stays as it is.
     NameProject { path: String, name: String, part_of: Option<String> },
+    /// Marks an advisory as not relevant for a project, or without a reason as relevant again.
+    NotRelevant { project: String, ecosystem: String, package: String, advisory: String, reason: Option<String> },
     Statistics { days: i64 },
     Settings,
     History { days: i64 },
@@ -129,6 +131,21 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         }
         Command::Imported => {
             store.imported(now)?;
+            done
+        }
+        Command::NotRelevant { project, ecosystem, package, advisory, reason } => {
+            let eco = by_id(&ecosystem).ok_or("unknown ecosystem")?;
+            let package = eco.normalize(&package);
+            let reason = reason.map(|r| r.trim().chars().filter(|c| !c.is_control()).take(200).collect::<String>());
+            if reason.is_some() {
+                if project.is_empty() || reason.as_deref() == Some("") {
+                    return Err("A project and a reason are needed".into());
+                }
+                if store.advisories(eco, &package)?.iter().find(|a| a.id == advisory).ok_or("This advisory is not known")?.malware {
+                    return Err("Malware is always relevant".into());
+                }
+            }
+            store.mark_irrelevant(&project, eco.id(), &package, &advisory, reason.as_deref(), now)?;
             done
         }
         Command::NameProject { path, name, part_of } => {
@@ -308,6 +325,24 @@ fn tidy(store: &Store, now: i64) -> Result<(), Error> {
 /// Known problems that matter now. Malware always does: it may have run already.
 /// Others do not in a cache that nobody uses, and in a deleted folder only when they were reported after that.
 pub fn findings(store: &Store, project: Option<&str>) -> Result<Vec<Finding>, Error> {
+    Ok(judged(store, project)?.0)
+}
+
+/// A finding that a person marked as not relevant for one project.
+#[derive(serde::Serialize)]
+struct Marked {
+    #[serde(flatten)]
+    finding: Finding,
+    reason: String,
+    /// Where it was marked: the project itself, or the one it belongs to.
+    from: String,
+}
+
+/// The findings that matter, and those that were marked as not relevant.
+fn judged(store: &Store, project: Option<&str>) -> Result<(Vec<Finding>, Vec<Marked>), Error> {
+    let owners: HashMap<_, _> = store.folders()?.into_iter().filter(|f| !f.part_of.is_empty()).map(|f| (f.path, f.part_of)).collect();
+    let marks: HashMap<_, _> = store.irrelevant()?.into_iter().map(|i| ((i.project, i.ecosystem, i.package, i.advisory), i.reason)).collect();
+    let mut marked = Vec::new();
     let (deleted, mut found) = (deleted(store)?, store.findings(project)?);
     let late: HashMap<_, _> = match deleted.values().min() {
         Some(first) => store
@@ -323,9 +358,18 @@ pub fn findings(store: &Store, project: Option<&str>) -> Result<Vec<Finding>, Er
         let known = !f.projects.is_empty();
         let reported = late.get(&(f.ecosystem.into(), f.package.clone(), f.version.clone(), f.advisory.clone()));
         f.projects.retain(|p| deleted.get(p).is_none_or(|since| reported.is_some_and(|at| at >= since)));
+        if !marks.is_empty() {
+            for p in std::mem::take(&mut f.projects) {
+                let mark = [Some(&p), owners.get(&p)].into_iter().flatten().find_map(|from| marks.get_key_value(&(from.clone(), f.ecosystem.into(), f.package.clone(), f.advisory.clone())));
+                match mark {
+                    Some((key, reason)) => marked.push(Marked { finding: Finding { projects: vec![p], ..f.clone() }, reason: reason.clone(), from: key.0.clone() }),
+                    None => f.projects.push(p),
+                }
+            }
+        }
         !f.only_cached && !(known && f.projects.is_empty())
     });
-    Ok(found)
+    Ok((found, marked))
 }
 
 /// Finds out what folders belong to that nothing is known about yet: worktrees, and scratch folders that name their
@@ -453,7 +497,9 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
         (eco.id(), &package, version),
         |r| Ok(json!({ "project": r.get::<_, String>(0)?, "version": r.get::<_, String>(1)?, "first": r.get::<_, i64>(2)?, "last": r.get::<_, i64>(3)? })),
     )?;
-    Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "page": eco.page(&package, version), "update_to": update, "uses": uses,
+    let marked: Vec<_> = store.irrelevant()?.into_iter().filter(|i| i.ecosystem == eco.id() && i.package == package)
+        .map(|i| json!({ "project": i.project, "advisory": i.advisory, "reason": i.reason })).collect();
+    Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
         "reports": all.iter().take(50).map(|a| report(a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
 }
 
@@ -481,7 +527,7 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
 }
 
 fn projects(store: &Store) -> Result<Value, Error> {
-    let (findings, deleted, keep) = (findings(store, None)?, deleted(store)?, keep_deleted(store)? * DAY);
+    let ((findings, marked), deleted, keep) = (judged(store, None)?, deleted(store)?, keep_deleted(store)? * DAY);
     let rows = store.query("SELECT project, json_group_array(DISTINCT eco), COUNT(*), MAX(last) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY 4 DESC LIMIT 2000", [], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
     })?;
@@ -489,7 +535,8 @@ fn projects(store: &Store) -> Result<Value, Error> {
     for (path, ecos, packages, last) in rows {
         let ecos: Vec<String> = serde_json::from_str(&ecos)?;
         let problems: Vec<_> = findings.iter().filter(|f| f.projects.contains(&path)).collect();
-        projects.push(json!({ "path": path, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
+        let marked: Vec<_> = marked.iter().filter(|m| m.finding.projects.contains(&path)).collect();
+        projects.push(json!({ "path": path, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
     }
     Ok(json!({ "projects": projects }))
 }
@@ -667,6 +714,41 @@ mod tests {
         assert_eq!((&d["update_to"], &d["reports"][0]["summary"], &d["uses"][0]["project"]), (&json!("1.2.0"), &json!("Reads too much"), &json!(*SHOP)));
         let found = run(json!({ "command": "advisories", "search": "reads" }));
         assert_eq!((&found["found"][0]["affected"], &found["more"]), (&json!(["1.0.0"]), &json!(false)));
+    }
+
+    #[test]
+    fn what_is_not_relevant_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let place = |n: &str| { let p = dir.path().join(n); std::fs::create_dir(&p).unwrap(); p.to_str().unwrap().to_owned() };
+        let (main, tree, other) = (place("main"), place("tree"), place("other"));
+        for p in [&main, &tree] {
+            store.record(Event { project: p.clone(), ..event("a", "1.0.0", "ok", None) });
+        }
+        store.flush();
+        store.link_folder(&tree, &main, "worktree").unwrap();
+        for id in ["GHSA-1", "MAL-1"] {
+            let body = format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"a"}},"versions":["1.0.0","1.1.0"]}}]}}"#);
+            store.update_advisories(&[guardian_core::advisory::parse(body.as_bytes()).unwrap()]).unwrap();
+        }
+        assert_eq!(store.find_alerts(10).unwrap().len(), 2);
+        let mark = |advisory: &str, reason: Option<&str>| answer(&store, serde_json::from_value(json!({ "command": "not-relevant", "project": main, "ecosystem": "npm", "package": "a", "advisory": advisory, "reason": reason })).unwrap());
+        assert!(mark("MAL-1", Some("no")).is_err(), "malware is always relevant");
+        assert!(mark("GHSA-1", Some(" ")).is_err() && mark("GHSA-2", Some("x")).is_err());
+        mark("GHSA-1", Some("Only used while building")).unwrap();
+        let ids = |store: &Store| findings(store, None).unwrap().into_iter().map(|f| f.advisory).collect::<Vec<_>>();
+        assert_eq!(ids(&store), ["MAL-1"], "for its worktree as well");
+        let shown = projects(&store).unwrap();
+        for p in shown["projects"].as_array().unwrap() {
+            assert_eq!((p["problems"].as_array().unwrap().len(), &p["not_relevant"][0]["from"]), (1, &json!(main)));
+        }
+        assert_eq!(store.query("SELECT advisory FROM alert WHERE done=0", [], |r| r.get::<_, String>(0)).unwrap(), ["MAL-1"]);
+        store.import("npm", &main, 30, &[("a".to_owned(), "1.1.0".to_owned())]).unwrap();
+        assert_eq!(store.find_alerts(30).unwrap().len(), 1, "another version there: only the malware");
+        store.import("npm", &other, 40, &[("a".to_owned(), "1.1.0".to_owned())]).unwrap();
+        assert_eq!(store.find_alerts(40).unwrap().len(), 1, "another project was not marked");
+        mark("GHSA-1", None).unwrap();
+        assert!(ids(&store).iter().any(|i| i == "GHSA-1") && store.irrelevant().unwrap().is_empty());
     }
 
     #[test]

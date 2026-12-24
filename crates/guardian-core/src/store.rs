@@ -38,9 +38,15 @@ CREATE TABLE IF NOT EXISTS alert(eco TEXT, package TEXT, version TEXT, advisory 
 CREATE TABLE IF NOT EXISTS held(eco TEXT, package TEXT, version TEXT, project TEXT, tool TEXT, first INTEGER, last INTEGER, published INTEGER,
   asked INTEGER, quiet INTEGER DEFAULT 0, note TEXT DEFAULT '', PRIMARY KEY(eco, package, version, project)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS folder(path TEXT PRIMARY KEY, name TEXT DEFAULT '', part_of TEXT DEFAULT '', kind TEXT DEFAULT '') WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS irrelevant(project TEXT, eco TEXT, package TEXT, advisory TEXT, reason TEXT, at INTEGER, PRIMARY KEY(project, eco, package, advisory)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS deleted(path TEXT PRIMARY KEY, since INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, hash TEXT);
 PRAGMA user_version = 1;";
+
+/// Whether a version (?1, ?2, ?3) is used anywhere where an advisory (?4) was not marked as not relevant. A mark on a
+/// project also holds for what belongs to it.
+const CONCERNS: &str = "EXISTS(SELECT 1 FROM used u WHERE u.eco=?1 AND u.package=?2 AND u.version=?3 AND u.gone=0 AND (u.project!='' OR u.count>0)
+  AND NOT EXISTS(SELECT 1 FROM irrelevant i WHERE i.eco=?1 AND i.package=?2 AND i.advisory=?4 AND i.project IN (u.project, (SELECT part_of FROM folder WHERE path=u.project))))";
 
 /// How much the cached listings may take on disk.
 const LISTING_LIMIT: i64 = 256 << 20;
@@ -68,6 +74,15 @@ enum Job {
 
 /// What is known about a project folder besides its path.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Irrelevant {
+    pub project: String,
+    pub ecosystem: String,
+    pub package: String,
+    pub advisory: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Folder {
     pub path: String,
     /// The name a person gave it. Empty: the name of the folder.
@@ -515,6 +530,10 @@ impl Store {
         let tx = c.transaction()?;
         let mut alerts = Vec::new();
         {
+            let marked = tx
+                .prepare("SELECT DISTINCT eco, package, advisory FROM irrelevant")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<std::collections::HashSet<(String, String, String)>>>()?;
             // Only packages that have an advisory at all are read, so this stays fast with a long history.
             let mut q = tx.prepare("SELECT eco, package, version, MAX(gone = 0 AND (project != '' OR count > 0)) FROM used u WHERE EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package) GROUP BY 1,2,3")?;
             let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)))?;
@@ -522,6 +541,12 @@ impl Store {
                 let (id, package, version, in_use) = row?;
                 let Some(eco) = by_id(&id) else { continue };
                 for a in advisories(&tx, &id, &package)?.into_iter().filter(|a| (a.malware || in_use) && a.affects(eco, &version)) {
+                    if !a.malware
+                        && marked.contains(&(id.clone(), package.clone(), a.id.clone()))
+                        && !tx.prepare_cached(&format!("SELECT {CONCERNS}"))?.query_row([&id, &package, &version, &a.id], |r| r.get::<_, bool>(0))?
+                    {
+                        continue;
+                    }
                     let new = tx.prepare_cached("INSERT OR IGNORE INTO alert(eco,package,version,advisory,malware,at) VALUES(?,?,?,?,?,?)")?
                         .execute(params![id, package, version, a.id, a.malware, now])?;
                     if new > 0 {
@@ -584,6 +609,38 @@ impl Store {
                 "INSERT INTO used(eco,package,version,project,first,last,count) VALUES(?1,?2,?3,?4,?5,?5,0) ON CONFLICT DO UPDATE SET last=MAX(last,?5), gone=0",
             )?
             .execute(params![eco, package, version, project, at])?;
+        }
+        tx.commit()?;
+        drop(c);
+        self.tell();
+        Ok(())
+    }
+
+    /// The advisories that a person marked as not relevant for a project.
+    pub fn irrelevant(&self) -> Result<Vec<Irrelevant>> {
+        self.query("SELECT project, eco, package, advisory, reason FROM irrelevant ORDER BY 1,2,3,4", [], |r| {
+            Ok(Irrelevant { project: r.get(0)?, ecosystem: r.get(1)?, package: r.get(2)?, advisory: r.get(3)?, reason: r.get(4)? })
+        })
+    }
+
+    /// Marks an advisory as not relevant for a project, or as relevant again without a reason.
+    pub fn mark_irrelevant(&self, project: &str, eco: &str, package: &str, advisory: &str, reason: Option<&str>, now: i64) -> Result<()> {
+        let c = lock(&self.write);
+        let tx = c.unchecked_transaction()?;
+        let about = format!("{advisory} for {package} in {project}");
+        if let Some(reason) = reason {
+            tx.execute("INSERT OR REPLACE INTO irrelevant VALUES(?,?,?,?,?,?)", params![project, eco, package, advisory, reason, now])?;
+            // Nobody needs to be told any more, unless another project has it too.
+            let versions = tx
+                .prepare("SELECT version FROM alert WHERE eco=? AND package=? AND advisory=? AND malware=0 AND done=0")?
+                .query_map([eco, package, advisory], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>>>()?;
+            for v in versions {
+                tx.execute(&format!("UPDATE alert SET done=1 WHERE eco=?1 AND package=?2 AND version=?3 AND advisory=?4 AND NOT {CONCERNS}"), [eco, package, &v, advisory])?;
+            }
+            audit(&tx, "not-relevant", &format!("{about}: {reason}"))?;
+        } else if tx.execute("DELETE FROM irrelevant WHERE project=? AND eco=? AND package=? AND advisory=?", [project, eco, package, advisory])? > 0 {
+            audit(&tx, "relevant-again", &about)?;
         }
         tx.commit()?;
         drop(c);
