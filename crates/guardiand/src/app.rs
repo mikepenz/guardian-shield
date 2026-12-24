@@ -12,7 +12,7 @@ use guardian_proxy::{Error, now, sync::INTERVAL};
 use guardian_registry::{ALL, by_id};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -252,6 +252,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         },
     )?;
     find_owners(store)?;
+    tidy(store)?;
     let findings = findings(store, None)?;
     let mut status = control::status(store)?;
     status["off"] = store.policy().off.into();
@@ -264,8 +265,29 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     }))
 }
 
+/// Whether a folder was deleted. One on a drive that is not connected was not.
 fn is_gone(path: &str) -> bool {
-    std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    let missing = |p: &Path| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let path = Path::new(path);
+    let drive = path.starts_with("/Volumes").then(|| path.iter().take(3).collect::<PathBuf>());
+    missing(path) && !drive.is_some_and(|d| missing(&d))
+}
+
+/// Lets go of projects whose folder was deleted, which is common for scratch folders.
+fn tidy(store: &Store) -> Result<(), Error> {
+    for path in store.query("SELECT DISTINCT project FROM used WHERE project != '' UNION SELECT project FROM held WHERE project != ''", [], |r| r.get::<_, String>(0))? {
+        if is_gone(&path) {
+            store.forget_project(&path)?;
+        }
+    }
+    for f in store.folders()? {
+        // A linked scratch folder tells what the others of its session belong to, so it stays as long as the session.
+        let root = process::scratch_root(Path::new(&f.path));
+        if is_gone(&f.path) && root.is_none_or(|r| is_gone(&r.to_string_lossy())) {
+            store.forget_folder(&f.path)?;
+        }
+    }
+    Ok(())
 }
 
 /// Known problems that matter now. Malware always does: it may have run already.
@@ -621,6 +643,27 @@ mod tests {
         assert_eq!((&d["update_to"], &d["reports"][0]["summary"], &d["uses"][0]["project"]), (&json!("1.2.0"), &json!("Reads too much"), &json!(*SHOP)));
         let found = run(json!({ "command": "advisories", "search": "reads" }));
         assert_eq!((&found["found"][0]["affected"], &found["more"]), (&json!(["1.0.0"]), &json!(false)));
+    }
+
+    #[test]
+    fn deleted_folders_are_let_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let (kept, lost) = (dir.path().join("kept"), dir.path().join("lost"));
+        std::fs::create_dir(&kept).unwrap();
+        let (kept, lost, away) = (kept.to_str().unwrap(), lost.to_str().unwrap(), "/Volumes/a drive that is not here/p");
+        for p in [kept, lost, away] {
+            store.record(Event { project: p.into(), ..event("a", "1.0.0", "ok", None) });
+        }
+        store.flush();
+        store.name_folder(lost, "Mine", None).unwrap();
+        store.link_folder("/nowhere/tree", kept, "worktree").unwrap();
+        store.link_folder("/private/tmp/agent-none/s/42/x", kept, "scratch").unwrap();
+        tidy(&store).unwrap();
+        let mut left = store.query("SELECT project FROM used WHERE project != ''", [], |r| r.get::<_, String>(0)).unwrap();
+        left.sort();
+        assert_eq!(left, [away, kept], "a drive that is not connected may come back");
+        assert_eq!(store.folders().unwrap().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), [lost], "a chosen name stays");
     }
 
     #[test]

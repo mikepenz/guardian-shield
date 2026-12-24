@@ -590,6 +590,36 @@ impl Store {
         Ok(())
     }
 
+    /// Lets go of a project whose folder was deleted. What it used stays known without it, only for the case that it turns
+    /// out to be malware later. Known malware keeps its folder, since it tells where it ran.
+    pub fn forget_project(&self, project: &str) -> Result<()> {
+        if project.is_empty() {
+            return Ok(());
+        }
+        self.flush();
+        let c = lock(&self.write);
+        let tx = c.unchecked_transaction()?;
+        const HARMLESS: &str = "project=?1 AND NOT EXISTS(SELECT 1 FROM alert a WHERE a.malware=1 AND a.eco=used.eco AND a.package=used.package AND a.version=used.version)";
+        // The count is 0, or it would look like a use without a project.
+        tx.execute(
+            &format!("INSERT INTO used(eco,package,version,project,first,last,count,gone) SELECT eco,package,version,'',first,last,0,1 FROM used WHERE {HARMLESS} ON CONFLICT DO UPDATE SET first=MIN(first,excluded.first), last=MAX(last,excluded.last)"),
+            [project],
+        )?;
+        let removed = tx.execute(&format!("DELETE FROM used WHERE {HARMLESS}"), [project])? + tx.execute("DELETE FROM held WHERE project=?", [project])?;
+        tx.commit()?;
+        drop(c);
+        if removed > 0 {
+            self.tell();
+        }
+        Ok(())
+    }
+
+    /// Forgets what was found out about a folder, but nothing that a person chose.
+    pub fn forget_folder(&self, path: &str) -> Result<()> {
+        lock(&self.write).execute("DELETE FROM folder WHERE path=? AND name='' AND kind!='chosen'", [path])?;
+        Ok(())
+    }
+
     /// After an import: what was known before is listed, but only malware is news.
     pub fn imported(&self, now: i64) -> Result<()> {
         self.find_alerts(now)?;
@@ -864,6 +894,14 @@ mod tests {
         assert_eq!(s.query("SELECT package FROM alert WHERE done=0", [], |r| r.get::<_, String>(0)).unwrap(), ["evil"], "only malware is news");
         s.record(used("a", "1.0.0", 30));
         assert!(s.findings(None).unwrap().iter().any(|f| f.version == "1.0.0" && f.projects == ["/p"]), "it came back");
+        s.forget_project("/p").unwrap();
+        s.import("npm", "/q", 40, &[("evil".to_owned(), "1.0.0".to_owned()), ("later".to_owned(), "1.0.0".to_owned())]).unwrap();
+        s.forget_project("/q").unwrap();
+        assert_eq!(s.query("SELECT package FROM used WHERE project!=''", [], |r| r.get::<_, String>(0)).unwrap(), ["evil"], "only malware keeps its folder");
+        assert!(s.findings(None).unwrap().iter().all(|f| f.malware || f.projects.is_empty() && f.only_cached));
+        let later = r#"{"id":"MAL-2","affected":[{"package":{"ecosystem":"npm","name":"later"},"versions":["1.0.0"]}]}"#;
+        s.update_advisories(&[crate::advisory::parse(later.as_bytes()).unwrap()]).unwrap();
+        assert_eq!(s.find_alerts(70).unwrap().iter().map(|a| a.package.as_str()).collect::<Vec<_>>(), ["later"], "still noticed without its folder");
         drop(s);
         Store::open(&dir.path().join("t.db")).unwrap();
     }
