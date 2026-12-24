@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ask, call, type Settings } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
-  import { act, app, fail, go, inspect, isOff, refresh, toast, trust, turnOn } from '../lib/state.svelte';
+  import { act, app, fail, go, inspect, isOff, outdated, refresh, toast, trust, turnOn, update } from '../lib/state.svelte';
   import { ago, clock } from '../lib/text';
 
   let s = $state<Settings | null>(null);
@@ -28,6 +28,17 @@
   void call<string>('theme', { name: null }).then((t) => (look = t)).catch(() => {});
   const LOOKS = [['system', 'Like macOS'], ['light', 'Light'], ['dark', 'Dark']];
   const setLook = (name: string) => call<string>('theme', { name }).then((t) => (look = t)).catch((e) => fail(e));
+  const parts = $derived.by(() => {
+    const p = app.setup;
+    if (!p) return [];
+    const open = p.tools.filter((t) => t.state !== 'ready').length;
+    return [
+      ['Background service', !p.installed ? 'Not installed' : p.service && p.trusted ? 'Up to date' : 'Update needed', p.service && p.trusted],
+      ['Network extension', p.extension !== 'on' ? 'Off' : p.extension_old ? 'Update needed' : 'Up to date', p.extension === 'on' && !p.extension_old],
+      ['Your tools', open ? `${open} not connected` : 'Connected', !open],
+      ['The guardian command', p.command ? 'Installed' : 'Not installed', p.command ? true : null],
+    ] as [string, string, boolean | null][];
+  });
   const EVERY: [number, string][] = [[3600, 'Hourly'], [21_600, 'Every 6 hours'], [86_400, 'Daily']];
   // Google publishes these itself, and only its own repository serves them.
   const GOOGLE = ['androidx.*', 'com.google.*'];
@@ -58,6 +69,16 @@
 {#snippet toggle(on: boolean, label: string, f: () => unknown)}<button class="toggle" role="switch" aria-checked={on} aria-label={label} onclick={f}></button>{/snippet}
 
 <div class="head"><div><h1>Settings</h1></div></div>
+{#if parts.length}
+  <section class="sec">
+    <header><h3>Installation</h3>{#if s}<span>Version {s.version}</span>{/if}</header>
+    <div class="card">
+      <div class="parts">{#each parts as [name, state, fine]}<div><small>{name}</small><span class="st {fine === null ? '' : fine ? 'ok' : 'held'}"><Icon name={fine === null ? 'close' : fine ? 'check' : 'warn'} size={13} />{state}</span></div>{/each}</div>
+      {#if outdated()}<div class="row"><span class="m"><b>An update is ready to finish</b><small>macOS asks for your password. Downloads fail for a few seconds.</small></span><button class="btn sm primary" disabled={app.updating} onclick={update}>{app.updating ? 'Updating…' : 'Update now'}</button></div>{/if}
+      <button class="row" onclick={() => go('setup')}><span class="m"><b>Manage</b><small>Install, update, disconnect or remove each part</small></span><Icon name="chev" size={15} tone="dim" /></button>
+    </div>
+  </section>
+{/if}
 {#if s}
   <section class="sec">
     <header><h3>Packages</h3></header>
@@ -105,13 +126,12 @@
     </div>
   </section>
   <section class="sec">
-    <header><h3>This app</h3><span>Version {s.version}</span></header>
+    <header><h3>This app</h3></header>
     <div class="card">
       <div class="row"><span class="m"><b>Appearance</b></span><div class="seg" role="group" aria-label="Appearance">{#each LOOKS as [id, name]}<button aria-pressed={look === id} onclick={() => setLook(id)}>{name}</button>{/each}</div></div>
       <div class="row"><span class="m"><b>Open at login</b><small>Protection also runs without the app. The app tells you when something waits.</small></span>{@render toggle(login, 'Open at login', toggleLogin)}</div>
       <button class="row" onclick={() => go('history')}><span class="m"><b>History</b><small>What was allowed or changed, when and by whom</small></span><Icon name="chev" size={15} tone="dim" /></button>
       <div class="row"><span class="m"><b>Detailed log</b><small>Writes down every download. Turn it on while you look for a problem.</small></span>{@render toggle(s.detailed_log, 'Detailed log', () => act('Saved', 'set', { key: 'detailed_log', value: s!.detailed_log ? 0 : 1 }))}</div>
-      <button class="row" onclick={() => go('setup')}><span class="m"><b>Connected tools</b><small>The certificate, the network extension and the settings of your tools</small></span><Icon name="chev" size={15} tone="dim" /></button>
     </div>
   </section>
 {/if}

@@ -4,7 +4,7 @@
   import Icon from './lib/Icon.svelte';
   import type { ICONS } from './lib/icons';
   import Sheet from './lib/Sheet.svelte';
-  import { app, asking, go, isOff, pause, start, turnOn, type Screen } from './lib/state.svelte';
+  import { app, asking, go, isOff, outdated, pause, start, turnOn, update, type Screen } from './lib/state.svelte';
   import { clock } from './lib/text';
   import Agents from './screens/Agents.svelte';
   import Advisories from './screens/Advisories.svelte';
@@ -30,7 +30,7 @@
 </script>
 
 {#snippet item(id: Screen & keyof typeof ICONS, name: string, n = 0)}
-  <button class="nav" title={name} aria-current={screen === id ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}<i class="badge">{n}</i>{/if}</button>
+  <button class="nav" title={name} aria-current={screen === id || (id === 'settings' && ['history', 'setup'].includes(screen)) ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}<i class="badge">{n}</i>{/if}</button>
 {/snippet}
 
 <div class="drag" data-tauri-drag-region></div>
@@ -51,7 +51,10 @@
       </div>
     {/if}
   </nav>
-  <main class="main">{#key screen}<div class="page">{#if app.data || ['setup', 'agents'].includes(screen)}<Current />{/if}</div>{/key}</main>
+  <main class="main">{#key screen}<div class="page">
+    {#if ['history', 'setup'].includes(screen) && app.running}<button class="btn sm ghost back" onclick={() => go('settings')}><Icon name="back" size={14} />Settings</button>{/if}
+    {#if outdated() && app.running && screen === 'overview'}<div class="callout held update"><Icon name="warn" /><span><b>One more step to finish the update.</b> A part of Guardian Shield is still the old version, so some screens don’t work yet.</span><button class="btn sm primary" disabled={app.updating} onclick={update}>{app.updating ? 'Updating…' : 'Update now'}</button></div>{/if}
+    {#if app.data || ['setup', 'agents'].includes(screen)}<Current />{/if}</div>{/key}</main>
 </div>
 {#if app.details}{#key app.details}<Details />{/key}{/if}
 {#if app.sheet}<Sheet />{/if}

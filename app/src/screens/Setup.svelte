@@ -1,7 +1,7 @@
 <script lang="ts">
   import { call } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
-  import { app, fail, go, inspect, openSettings, toast, turnOn } from '../lib/state.svelte';
+  import { app, fail, go, inspect, openSettings, outdated, toast, turnOn } from '../lib/state.svelte';
   import { home } from '../lib/text';
 
   const s = $derived(app.setup);
@@ -29,7 +29,7 @@
 
 {#snippet step(done: boolean, title: string, text: string)}<Icon name={done ? 'check' : 'warn'} tone={done ? 'ok' : 'held'} /><span class="m"><b>{title}</b><small>{text}</small></span>{/snippet}
 
-<div class="head"><div><h1>{ready ? 'Everything is connected.' : 'Let’s connect your Mac.'}</h1><p class="lead">Guardian Shield checks every package before it reaches your Mac. You can undo all of this.</p></div></div>
+<div class="head"><div><h1>{ready ? 'Everything is connected.' : outdated() ? 'One more step.' : 'Let’s connect your Mac.'}</h1><p class="lead">{!ready && outdated() ? 'The app is new, but a part that runs outside of it is still the old version. Update it below.' : 'Guardian Shield checks every package before it reaches your Mac. You can undo all of this.'}</p></div></div>
 {#if s}
   <section class="sec">
     <header><h3>Protection</h3></header>
@@ -44,7 +44,7 @@
       </div>
     </div>
   </section>
-  {#if s.service}
+  {#if s.installed}
     <section class="sec">
       <header><h3>Your tools</h3><span>Cargo needs no change</span></header>
       <div class="card">

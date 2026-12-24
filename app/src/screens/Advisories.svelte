@@ -1,19 +1,20 @@
 <script lang="ts">
-  import { ask, type Found } from '../lib/api';
+  import { ask, explain, type Found } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Pick from '../lib/Pick.svelte';
   import { app } from '../lib/state.svelte';
   import { tone } from '../lib/text';
 
   let search = $state('');
+  let problem = $state('');
   let data = $state<{ found: Found[]; more: boolean } | null>(null);
   $effect(() => {
     const question = { search, ecosystem: app.ecosystem === 'all' ? null : app.ecosystem };
     if (search.trim().length < 2) { data = null; return; }
     let current = true;
     const timer = setTimeout(async () => {
-      const answer = await ask<{ found: Found[]; more: boolean }>('advisories', question).catch(() => null);
-      if (current && answer) data = answer;
+      const answer = await ask<{ found: Found[]; more: boolean }>('advisories', question).catch((e) => { problem = explain(e); return null; });
+      if (current && answer) { data = answer; problem = ''; }
     }, 200);
     return () => { current = false; clearTimeout(timer); };
   });
@@ -37,4 +38,5 @@
     {:else}<p class="empty">No report matches. That means nothing is known, not that a package is safe.</p>{/each}
   </div>
   {#if data.more}<p class="key">Showing the 100 closest. Type more to narrow it down.</p>{/if}
+{:else if problem}<div class="card"><p class="empty">{problem}</p></div>
 {:else}<div class="card"><p class="empty">{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} reports from OSV are stored on this Mac.</p></div>{/if}

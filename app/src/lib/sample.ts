@@ -32,7 +32,7 @@ const overview: Overview = {
 };
 const day = (i: number) => new Date((now - i * D) * 1000).toLocaleDateString('sv-SE');
 export function answer(name: string, args: Record<string, any>): unknown {
-  if (name === 'setup_state') return { service: true, installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, fingerprint: true, tools: [
+  if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, fingerprint: true, tools: [
     { name: 'Gradle', file: '/Users/me/.gradle/gradle.properties', lines: ['systemProp.javax.net.ssl.trustStore=/Library/GuardianShield/java-trust.jks'], state: 'change', why: '' },
     { name: 'uv', file: '/Users/me/.config/uv/uv.toml', lines: [], state: 'ready', why: '' }] };
   if (name === 'theme') return args.name ?? 'system';

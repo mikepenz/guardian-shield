@@ -1,17 +1,25 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte';
-  import { app, asking, go, isOff, outdated } from '../lib/state.svelte';
+  import { app, asking, go, isOff } from '../lib/state.svelte';
   import { ago, clock, folder, plural, words } from '../lib/text';
 
   const d = $derived(app.data!);
   const waiting = $derived(asking());
   const total = $derived(d.lanes.reduce((a, l) => a + l.bars.reduce((x, y) => x + y, 0), 0));
   const malware = $derived(d.blocked.filter((b) => b.reason === 'malware' && d.now - b.at < 86_400).length);
+  const rows = $derived([
+    ...d.malware.map((m) => ({ title: `${m.package} is malware`, text: m.projects.map(folder).join(', ') || m.version, go: () => go('packages', '', 'problem') })),
+    ...waiting.slice(0, 4).map((w) => ({ title: w.package, text: w.fixes.length ? 'Fixes a known problem' : w.published ? `Came out ${ago(w.published, d.now)}` : 'Has no known publish date', go: () => go('approvals', w.id) })),
+    ...(d.problems ? [{ title: `${plural(d.problems, 'package has', 'packages have')} known problems`, text: d.fixable === d.problems ? 'All have a fixed version' : `${d.fixable.toLocaleString('en-US')} have a fixed version`, go: () => go('packages', '', 'problem') }] : []),
+    ...[...new Map(d.not_set_up.map((t) => [t.tool.split(' > ').at(-1), t])).entries()].slice(0, 3).map(([tool, t]) => ({ title: `${tool || 'A program'} isn’t set up yet`, text: `It rejects the certificate for ${t.host}`, go: () => go('setup') })),
+  ]);
   const title = $derived(
     isOff() ? 'Protection is off.'
       : d.status.paused_until ? `The ${d.status.wait_days}-day wait is paused.`
       : d.malware.length ? `${words(d.malware.length, 'package is', 'packages are')} malware.`
       : waiting.length ? `${words(waiting.length, 'package is', 'packages are')} waiting for you.`
+      : d.problems ? `${words(d.problems, 'package has', 'packages have')} known problems.`
+      : rows.length ? 'Nothing is urgent.'
       : 'Nothing needs you.');
   const text = $derived(
     isOff() ? 'Packages download unchecked, malware included.'
@@ -20,13 +28,6 @@
       : (total ? `${plural(total, 'download')} came through checked in the last 24 hours.` : 'No package was downloaded in the last 24 hours.')
         + (malware ? ` ${words(malware, 'malware download was', 'malware downloads were')} stopped.` : ''));
   const label = (hours: number) => clock(d.now - hours * 3600);
-  const rows = $derived([
-    ...(outdated() ? [{ title: 'Finish the update', text: 'A part of Guardian Shield is still the old version', go: () => go('setup') }] : []),
-    ...d.malware.map((m) => ({ title: `${m.package} is malware`, text: m.projects.map(folder).join(', ') || m.version, go: () => go('packages', '', 'problem') })),
-    ...waiting.slice(0, 4).map((w) => ({ title: w.package, text: w.fixes.length ? 'Fixes a known problem' : w.published ? `Came out ${ago(w.published, d.now)}` : 'Has no known publish date', go: () => go('approvals', w.id) })),
-    ...(d.problems ? [{ title: `${plural(d.problems, 'package has', 'packages have')} known problems`, text: d.fixable === d.problems ? 'All have a fixed version' : `${d.fixable.toLocaleString('en-US')} have a fixed version`, go: () => go('packages', '', 'problem') }] : []),
-    ...[...new Map(d.not_set_up.map((t) => [t.tool.split(' > ').at(-1), t])).entries()].slice(0, 3).map(([tool, t]) => ({ title: `${tool || 'A program'} isn’t set up yet`, text: `It rejects the certificate for ${t.host}`, go: () => go('setup') })),
-  ]);
 </script>
 
 <div class="head"><div><h1>{title}</h1><p class="lead">{text}</p></div></div>

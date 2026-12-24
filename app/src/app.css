@@ -217,3 +217,7 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
 /* They lie on a darkened page, which would shine through. */
 .sheet.glass, .drawer.glass { background: color-mix(in srgb, var(--raised) 91%, transparent); }
 .bar .search:not(.wide) input { width: 136px; }
+.back { margin: -12px 0 10px -11px; } .update { align-items: center; margin: 0 0 24px; } .update span { flex: 1; color: var(--text); } .update .btn { flex: none; }
+.toast { max-width: min(560px, 80%); border-radius: 16px; }
+.parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } .parts div { display: grid; gap: 7px; justify-items: start; padding: 14px 16px; box-shadow: -1px 0 var(--line); } .parts small { color: var(--text-3); font-size: 12.5px; } .parts + .row { border-top: 1px solid var(--line); }
+.update { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); padding: 13px 16px; }

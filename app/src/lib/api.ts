@@ -60,6 +60,8 @@ export const on = (event: string, f: (payload: unknown) => void) => { if (!previ
 /** Errors come as short words. These say what to do. */
 export function explain(e: unknown): string {
   const text = String(e);
+  // An older service does not know what this app asks for.
+  if (text.includes('unknown variant')) return 'This needs the new background service. Update it first.';
   return ({
     cancelled: '',
     'not-running': 'The background service is not running',

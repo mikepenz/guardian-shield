@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { ask, type History } from '../lib/api';
+  import { ask, explain, type History } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { app } from '../lib/state.svelte';
   import { moment } from '../lib/text';
   let data = $state<History | null>(null);
-  $effect(() => { void app.version; void ask<History>('history', { days: 365 }).then((a) => (data = a)).catch(() => {}); });
+  let problem = $state('');
+  $effect(() => { void app.version; void ask<History>('history', { days: 365 }).then((a) => { data = a; problem = ''; }).catch((e) => (problem = explain(e))); });
   const NAMES: Record<string, string> = {
     allow: 'Allowed', revoke: 'Approval removed', trust: 'Trusted', untrust: 'No longer trusted', resume: 'Pause ended', setting: 'Setting changed',
     protection: 'Protection', 'confirm-with': 'Confirm with', request: 'An agent asked', start: 'Service started', stop: 'Service stopped',
@@ -20,4 +21,4 @@
     {:else}<p class="empty">Nothing was changed yet.</p>{/each}
   </div>
   {#if data.entries.length > 300}<p class="key">Showing the last 300. All of them: guardian audit 365</p>{/if}
-{/if}
+{:else if problem}<div class="card"><p class="empty">{problem}</p></div>{/if}

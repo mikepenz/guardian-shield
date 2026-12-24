@@ -15,6 +15,7 @@ export const app = $state({
   running: true,
   data: null as Overview | null,
   setup: null as Setup | null,
+  updating: false,
   /** Goes up with every change, so open screens ask again. */
   version: 0,
   toast: '',
@@ -60,6 +61,20 @@ export async function act(done: string, command: string, args: Record<string, un
 
 export const inspect = () => call<Setup>('setup_state').then((s) => { app.setup = s; }).catch((e) => fail(e));
 export const outdated = () => !!app.setup && ((app.setup.installed && (!app.setup.service || !app.setup.trusted)) || app.setup.extension_old);
+
+/** Brings the parts that run outside of the app to its version. macOS asks for the password. */
+export async function update() {
+  if (app.updating || !app.setup) return;
+  app.updating = true;
+  try {
+    if (!app.setup.service || !app.setup.trusted) await call('install_service');
+    if (app.setup.extension_old) await ask('protection', { on: true });
+    toast('Everything is up to date');
+  } catch (e) { fail(e); }
+  app.updating = false;
+  await inspect();
+  await refresh();
+}
 
 export function start() {
   void refresh();
