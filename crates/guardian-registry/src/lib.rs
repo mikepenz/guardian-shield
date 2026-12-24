@@ -102,10 +102,45 @@ pub trait Ecosystem: Sync {
     fn proof(&self, _listing: &[u8], _version: &str, _file: &str) -> Option<Proof> {
         None
     }
+    /// Names of the files that pin exact versions for a project.
+    fn lockfiles(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// The versions a lockfile pins from the public registry. Skips what comes from elsewhere: folders, Git, other servers.
+    fn locked(&self, _file: &str, _body: &[u8]) -> Vec<Pin> {
+        Vec::new()
+    }
+    /// Where the tools of this ecosystem keep what they downloaded.
+    fn caches(&self) -> &'static [Cache] {
+        &[]
+    }
+    /// The version a file of a cache belongs to. `path` is relative to the folder of the cache, with `/` between its parts.
+    /// `body` is empty unless [`Cache::read`] is set.
+    fn cached(&self, _cache: &Cache, _path: &str, _body: &[u8]) -> Option<Pin> {
+        None
+    }
+
     /// Keys the registry signs with. Empty when it does not sign.
     fn signing_keys(&self) -> &'static [SigningKey] {
         &[]
     }
+}
+
+/// One exact version that is on this Mac already. The name is normalized.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Pin {
+    pub package: String,
+    pub version: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Cache {
+    /// Relative to the home folder.
+    pub folder: &'static str,
+    /// How many folders below it files can be.
+    pub depth: usize,
+    /// The path does not tell enough, so the content is needed.
+    pub read: bool,
 }
 
 /// Joins parts of an address. Names come from outside, so everything unusual in them is escaped.
@@ -270,6 +305,12 @@ mod tests {
                 let _ = e.mirror_file(body, "1.0.0", "x-1.0.0.crate");
                 let _ = e.proof(body, "1.0.0", "x");
                 let _ = e.present(body, "text/html");
+                for file in e.lockfiles() {
+                    let _ = e.locked(file, body);
+                }
+                for cache in e.caches() {
+                    let _ = e.cached(cache, "a/b/c", body);
+                }
             }
             assert_eq!(e.compare("1.10.0", "1.9.0"), Ordering::Greater, "{}", e.id());
             assert_eq!(e.compare("1.0.0", "1.0.0"), Ordering::Equal, "{}", e.id());
