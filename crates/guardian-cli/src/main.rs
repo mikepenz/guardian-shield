@@ -2,6 +2,7 @@
 
 mod mcp;
 
+use guardian_setup::stand_in;
 use serde_json::{Value, json};
 use std::{
     error::Error,
@@ -32,21 +33,26 @@ const USAGE: &str = "guardian <command> [--json]
   container ...               runs Apple's `container`, with the certificate for new containers
   service                     shows whether the background service runs
   command install             makes `guardian` available in every terminal. `command remove` takes it back
+  command container install   gives containers of scripts the certificate too: puts a `container` command before Apple's
+                              for new terminals. `command container remove` takes it back
   service install             installs it, or updates it to the version next to this program
   service remove              removes it, with all settings, certificates and its history";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let all: Vec<String> = std::env::args().skip(1).collect();
+    // Under this name, it stands before Apple's command.
+    if std::env::args_os().next().is_some_and(|a| std::path::Path::new(&a).file_name() == Some(stand_in::NAME.as_ref())) {
+        return container(&all);
+    }
     if let [command, rest @ ..] = &all[..]
         && command == "container"
     {
-        use std::os::unix::process::CommandExt;
-        let folder = std::path::PathBuf::from(std::env::var_os("GUARDIAN_FOLDER").unwrap_or_else(|| guardian_setup::FOLDER.into()));
-        return Err(std::process::Command::new("container").args(guardian_setup::container_arguments(&folder, rest)).exec().into());
+        return container(rest);
     }
     let (flags, args): (Vec<String>, Vec<String>) = all.into_iter().partition(|a| a.starts_with("--"));
     // These change files of the person. As root, a link among them could lead to a file of the system.
-    if args.first().is_some_and(|a| a == "setup" || a == "skill") && guardian_setup::service::is_root() {
+    let own_files = args.first().is_some_and(|a| a == "setup" || a == "skill") || args.starts_with(&["command".into(), "container".into()]);
+    if own_files && guardian_setup::service::is_root() {
         return Err("Run this without sudo.".into());
     }
     if args == ["setup"] {
@@ -63,6 +69,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             return guardian_setup::service::link(what == "install");
         }
+        ["command", "container", what @ ("install" | "remove")] => return stand_in_command(what == "install"),
         ["skill", ref what @ ..] => return skill(what),
         [switch @ ("on" | "off")] => return app(switch),
         _ => {}
@@ -94,6 +101,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         print(&question, &answer);
     }
+    Ok(())
+}
+
+/// Becomes Apple's command.
+fn container(args: &[String]) -> Result<(), Box<dyn Error>> {
+    use std::os::unix::process::CommandExt;
+    let folder = std::path::PathBuf::from(std::env::var_os("GUARDIAN_FOLDER").unwrap_or_else(|| guardian_setup::FOLDER.into()));
+    let Some(real) = stand_in::real(&std::env::var_os("PATH").unwrap_or_default()) else {
+        eprintln!("container: command not found");
+        std::process::exit(127);
+    };
+    Err(std::process::Command::new(real).args(guardian_setup::container_arguments(&folder, args)).exec().into())
+}
+
+fn stand_in_command(on: bool) -> Result<(), Box<dyn Error>> {
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
+    let changed = if on { stand_in::install(&home, &std::env::var("SHELL").unwrap_or_default(), std::path::Path::new(guardian_setup::FOLDER))? } else { stand_in::remove(&home)? };
+    changed.iter().for_each(|f| println!("Changed {}", f.display()));
+    println!("{}", if on { "Installed. It works in new terminals and what they start, not in apps from the Dock." } else { "Removed. Terminals that are open keep it until you close them." });
     Ok(())
 }
 

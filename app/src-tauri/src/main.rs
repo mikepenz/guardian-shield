@@ -9,7 +9,7 @@ mod uninstall;
 
 use serde_json::{Value, json};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -41,7 +41,7 @@ fn main() {
     }
     let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ask, checks, open_pane, report, secrets, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, setup_undo, uninstall::uninstall, uninstall::leave, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop, check_repositories])
+        .invoke_handler(tauri::generate_handler![ask, checks, open_pane, report, secrets, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, install_container, remove_container, setup_undo, uninstall::uninstall, uninstall::leave, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop, check_repositories])
         .menu(menus::for_app)
         .on_menu_event(|app, event| menus::chosen(app, event.id().as_ref()))
         .on_window_event(|window, event| match event {
@@ -470,7 +470,7 @@ fn menu_size(app: AppHandle, height: f64) {
 }
 
 fn tools() -> Result<Vec<guardian_setup::Tool>> {
-    guardian_setup::check(&home()?, &std::env::var("SHELL").unwrap_or_default(), &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string())
+    guardian_setup::check(&home()?, &shell(), &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string())
 }
 
 /// Whether the service that runs is the one that came with this app.
@@ -502,6 +502,7 @@ async fn setup_state() -> Result<Value> {
         "extension": bridge::call("extension", "").await.unwrap_or_default(),
         "extension_old": bridge::call("extension-version", "").await.is_ok_and(|v| v == "old"),
         "command": guardian_setup::service::is_linked(),
+        "container": container()?,
         "fingerprint": bridge::call("has-fingerprint", "").await.is_ok(),
         "tools": tools,
         "login": bridge::call("login", "").await.unwrap_or_default() == "on",
@@ -572,6 +573,31 @@ async fn install_command() -> Result<()> {
 #[tauri::command]
 async fn remove_command() -> Result<()> {
     as_admin("command remove", "Guardian Shield removes the guardian command from your terminal.").await
+}
+
+/// Whether containers of scripts get the certificate. Nothing on a Mac without Apple's `container`.
+fn container() -> Result<Option<bool>> {
+    use guardian_setup::stand_in;
+    let on = stand_in::is_installed(&home()?, &shell(), Path::new(guardian_setup::FOLDER));
+    Ok((on || stand_in::real(&std::env::var_os("PATH").unwrap_or_default()).is_some()).then_some(on))
+}
+
+#[tauri::command]
+fn install_container() -> Result<()> {
+    let files = guardian_setup::stand_in::install(&home()?, &shell(), Path::new(guardian_setup::FOLDER)).map_err(|e| e.to_string())?;
+    guardian_log::info!("the container command is installed: {files:?}");
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_container() -> Result<()> {
+    let files = guardian_setup::stand_in::remove(&home()?).map_err(|e| e.to_string())?;
+    guardian_log::info!("the container command is removed: {files:?}");
+    Ok(())
+}
+
+fn shell() -> String {
+    std::env::var("SHELL").unwrap_or_default()
 }
 
 /// Takes our lines out of the settings files again.

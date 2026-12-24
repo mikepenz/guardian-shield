@@ -26,7 +26,7 @@
   }
   const disconnect = () => (app.sheet = {
     title: 'Disconnect your tools?', bad: true, button: 'Disconnect',
-    text: `Only the lines that Guardian Shield added are removed from the files. As long as protection is on, these can’t download packages without them: ${connected.join(', ')}.`,
+    text: `Only the lines that Guardian Shield added are removed from the files${s?.container ? ', with the container command for scripts' : ''}. As long as protection is on, these can’t download packages without them: ${connected.join(', ')}.`,
     done: () => run('setup_undo', 'Your tools are disconnected'),
   });
 </script>
@@ -73,7 +73,13 @@
     <div class="card"><div class="row">
       <span class="m"><b>The guardian command</b><small>{s.command ? 'Try guardian status' : 'Shows the state, explains blocks, and turns protection on and off'}</small></span>
       {#if s.command}<span class="st ok">Installed</span><button class="btn sm" disabled={busy} onclick={() => run('remove_command', 'The guardian command is removed')}>Remove</button>{:else}<button class="btn sm" disabled={!s.service || busy} onclick={() => run('install_command', 'Type guardian in a new terminal')}>Install</button>{/if}
-    </div></div>
+    </div>
+    {#if s.container !== null}
+      <div class="row">
+        <span class="m"><b>The container command for scripts</b><small>Containers that a script starts get the certificate too. It puts a command before Apple’s in new terminals. Apps you open from the Dock aren’t covered.</small></span>
+        {#if s.container}<span class="st ok">Installed</span><button class="btn sm" disabled={busy} onclick={() => run('remove_container', 'The container command is removed. Open a new terminal.')}>Remove</button>{:else}<button class="btn sm" disabled={!s.service || busy} onclick={() => run('install_container', 'It works in new terminals and what they start')}>Install</button>{/if}
+      </div>
+    {/if}</div>
   </section>
   {#if !app.running && s.installed}<div class="acts sec"><button class="btn sm ghost" onclick={uninstall}>Remove Guardian Shield…</button></div>{/if}
   {#if ready}<button class="btn primary" onclick={() => go('overview')}>Show overview</button>{/if}

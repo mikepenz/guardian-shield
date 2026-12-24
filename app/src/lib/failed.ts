@@ -18,6 +18,6 @@ export function failed(entries: Overview['not_set_up']): Failed[] {
 
 /** What helps with one kind of program. Each case says itself which program it is about. */
 const remedies = [
-  { tool: 'container', text: 'It got no certificate. In scripts, use “guardian container run” instead of “container run”. Image builds don’t get one yet.' },
+  { tool: 'container', text: 'It got no certificate. If a script started it, install the container command for scripts below. Image builds and apps from the Dock don’t get one yet.' },
 ];
 export const remedy = (tool: string) => remedies.find((r) => r.tool === tool)?.text ?? 'If it was open before you connected your tools, quit it and start it again.';

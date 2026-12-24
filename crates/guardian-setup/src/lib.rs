@@ -3,9 +3,11 @@
 //! Every change is one marked block in a settings file of the user. It can be shown before it is made, is replaced and
 //! never repeated, and removing it leaves the file as it was, including edits made in the meantime.
 
+mod block;
 pub mod service;
 pub mod session;
 pub mod skill;
+pub mod stand_in;
 
 use std::{
     fs, io,
@@ -26,8 +28,7 @@ pub const JAVA: &str = "java-trust.jks";
 pub const TRUST: &str = "trust";
 pub const BUNDLE: &str = "bundle.pem";
 
-const START: &str = "# Guardian Shield: start (added so this tool trusts the local certificate)";
-const END: &str = "# Guardian Shield: end";
+const BLOCK: block::Block = block::Block { start: "# Guardian Shield: start (added so this tool trusts the local certificate)", end: "# Guardian Shield: end" };
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
@@ -162,7 +163,7 @@ pub fn check(home: &Path, shell: &str, folder: &Path) -> io::Result<Vec<Tool>> {
         let name = r.instead.filter(|other| !home.join(r.file).exists() && home.join(other).exists()).unwrap_or(r.file);
         let (file, lines) = (home.join(name), (r.lines)(folder));
         let state = match read(&file) {
-            Ok(before) => match r.others.iter().filter(|o| **o != name).find_map(|o| Some((o, conflict(&r, &remove(&read(&home.join(o)).ok()??)?)?))) {
+            Ok(before) => match r.others.iter().filter(|o| **o != name).find_map(|o| Some((o, conflict(&r, &BLOCK.remove(&read(&home.join(o)).ok()??)?)?))) {
                 Some((other, line)) => State::Conflict(format!("Already set in ~/{other}: {line}")),
                 None => state(&r, before, &lines, folder),
             },
@@ -176,7 +177,7 @@ pub fn check(home: &Path, shell: &str, folder: &Path) -> io::Result<Vec<Tool>> {
 
 fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path) -> State {
     let text = before.clone().unwrap_or_default();
-    let Some(own) = remove(&text) else { return State::Conflict("Our block in this file is damaged. Remove it by hand.".into()) };
+    let Some(own) = BLOCK.remove(&text) else { return State::Conflict("Our block in this file is damaged. Remove it by hand.".into()) };
     let own = without_unmarked(r, own, folder);
     // A setting that is already right needs nothing from us.
     if lines.iter().all(|l| own.lines().any(|o| o.trim() == l)) {
@@ -189,7 +190,7 @@ fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path) -> S
     if !r.top && own.trim_end().ends_with('\\') {
         return State::Conflict("The last line ends with \\ and is not complete.".into());
     }
-    let after = add(&own, lines, r.top);
+    let after = BLOCK.add(&own, lines, r.top);
     if after == text { State::Ready } else { State::Change { before, after } }
 }
 
@@ -207,13 +208,13 @@ pub fn apply(tool: &Tool) -> io::Result<()> {
     write(&tool.file, after)
 }
 
-/// Removes our blocks, for every tool, whether in use or not. Returns the changed files.
+/// Removes our blocks, for every tool, whether in use or not, and the `container` command. Returns the changed files.
 pub fn undo(home: &Path) -> io::Result<Vec<PathBuf>> {
     let mut changed = Vec::new();
     for r in rules("zsh").into_iter().chain(rules("bash")) {
         for file in [Some(r.file), r.instead].into_iter().flatten().map(|f| home.join(f)) {
             let Ok(Some(text)) = read(&file) else { continue };
-            let own = remove(&text).ok_or_else(|| io::Error::other(format!("the block in {} is damaged", file.display())))?;
+            let own = BLOCK.remove(&text).ok_or_else(|| io::Error::other(format!("the block in {} is damaged", file.display())))?;
             let own = without_unmarked(&r, own, Path::new(FOLDER));
             if own == text {
                 continue;
@@ -222,6 +223,9 @@ pub fn undo(home: &Path) -> io::Result<Vec<PathBuf>> {
             changed.push(file);
         }
     }
+    changed.extend(stand_in::remove(home)?);
+    changed.sort();
+    changed.dedup();
     Ok(changed)
 }
 
@@ -255,32 +259,12 @@ fn write(file: &Path, text: &str) -> io::Result<()> {
     fs::rename(temp, real)
 }
 
-fn add(text: &str, lines: &[String], top: bool) -> String {
-    let block = format!("{START}\n{}\n{END}", lines.join("\n"));
-    match text {
-        _ if top => format!("{block}\n{text}"),
-        "" => format!("{block}\n"),
-        t if t.ends_with('\n') => format!("{t}{block}\n"),
-        // Without a line break at the end as well, which tells `remove` to take back the one before the block.
-        t => format!("{t}\n{block}"),
-    }
-}
-
-/// The text without our block. `None` when only a part of the block is left.
-fn remove(text: &str) -> Option<String> {
-    let Some(start) = text.find(START) else { return (!text.contains(END)).then(|| text.to_owned()) };
-    let end = start + text[start..].find(END)? + END.len();
-    let (before, after) = (&text[..start], &text[end..]);
-    let own = match after.strip_prefix('\n') {
-        Some(after) => format!("{before}{after}"),
-        None => format!("{}{after}", before.strip_suffix('\n').unwrap_or(before)),
-    };
-    (!own.contains(START) && !own.contains(END)).then_some(own)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const START: &str = BLOCK.start;
+    const END: &str = BLOCK.end;
 
     fn home(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

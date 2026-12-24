@@ -118,7 +118,7 @@ function setMirror({ registry, url, login }: Record<string, any>) {
 export function answer(name: string, args: Record<string, any>): unknown {
   const first = start(name, args);
   if (first !== undefined) return first;
-  if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, fingerprint: flag !== 'no-touch', tools: [
+  if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, container: false, fingerprint: flag !== 'no-touch', tools: [
     { name: 'Gradle', file: '/Users/me/.gradle/gradle.properties', lines: ['systemProp.javax.net.ssl.trustStore=/Library/GuardianShield/java-trust.jks'], state: 'change', why: '' },
     { name: 'uv', file: '/Users/me/.config/uv/uv.toml', lines: [], state: 'ready', why: '' }] };
   if (name === 'check_repositories') {

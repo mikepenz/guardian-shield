@@ -3,7 +3,7 @@
 // and &state=no-agents change what is found. The preview presses the buttons that lead there.
 const q = new URLSearchParams(location.search), at = q.get('start'), fail = q.get('fail');
 const n = ['welcome', 'service', 'extension', 'tools', 'extras', 'done'].indexOf(at ?? '');
-const mac = { installed: n > 1 || fail === 'trust', trusted: n > 1, extension: n > 2 ? 'on' : 'missing', connected: n > 3, command: false, login: false };
+const mac = { installed: n > 1 || fail === 'trust', trusted: n > 1, extension: n > 2 ? 'on' : 'missing', connected: n > 3, command: false, container: false, login: false };
 let skill = 'missing', trusted: { ecosystem: string; name: string; pattern: string }[] = [], asked = false;
 if (at) localStorage.setItem('first-run', 'open');
 else localStorage.removeItem('first-run');
@@ -34,7 +34,7 @@ export function start(name: string, args: Record<string, any>): unknown {
   if (!at) return;
   const c = args.command;
   switch (name) {
-    case 'setup_state': return { service: mac.installed, installed: mac.installed, trusted: mac.trusted, extension: mac.extension, extension_old: false, command: mac.command, login: mac.login, fingerprint: true, tools: mac.installed ? tools() : [] };
+    case 'setup_state': return { service: mac.installed, installed: mac.installed, trusted: mac.trusted, extension: mac.extension, extension_old: false, command: mac.command, container: mac.container, login: mac.login, fingerprint: true, tools: mac.installed ? tools() : [] };
     case 'install_service':
       if (fail === 'cancel') throw 'cancelled';
       mac.installed = true;
@@ -44,6 +44,8 @@ export function start(name: string, args: Record<string, any>): unknown {
     case 'setup_apply': if (fail === 'tools') throw 'Permission denied (os error 13)'; mac.connected = true; return null;
     case 'install_command': if (fail === 'command') throw 'cancelled'; mac.command = true; return null;
     case 'remove_command': mac.command = false; return null;
+    case 'install_container': mac.container = true; return null;
+    case 'remove_container': mac.container = false; return null;
     case 'login': return (mac.login = args.on);
     case 'import_state': return { folders: [], usual: ['/Users/me/Development', '/Users/me/Projects'], at: null, projects: 0, packages: 0, running: false };
     case 'skill_state': return q.get('state') === 'no-agents' ? [] : [{ agent: 'Claude Code', file: '/Users/me/.claude/skills/guardian-shield/SKILL.md', state: skill }];

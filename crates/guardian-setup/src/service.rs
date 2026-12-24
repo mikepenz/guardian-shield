@@ -1,6 +1,6 @@
 //! Installs, updates and removes the background service. Needs root.
 
-use crate::{ADDED, CERTIFICATE, FOLDER, ROOT};
+use crate::{ADDED, CERTIFICATE, FOLDER, ROOT, stand_in};
 use std::{
     ffi::{CStr, OsStr},
     fs, io,
@@ -259,6 +259,11 @@ pub fn install(trust: bool) -> Result<()> {
     for name in ["guardiand", "guardian"] {
         fs::rename(new(name), bin.join(name))?;
     }
+    // Nobody gets to it before a person puts this folder into the search path.
+    let commands = Path::new(FOLDER).join(stand_in::COMMANDS);
+    folder(&commands)?;
+    let _ = fs::remove_file(commands.join(stand_in::NAME));
+    std::os::unix::fs::symlink("../bin/guardian", commands.join(stand_in::NAME))?;
     let temp = plist_path().with_extension("new");
     fs::write(&temp, plist())?;
     fs::set_permissions(&temp, fs::Permissions::from_mode(0o644))?;

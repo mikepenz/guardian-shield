@@ -1,7 +1,7 @@
 //! Takes Guardian Shield off this Mac. Until the administrator agrees, everything can be put back, and is, if the person
 //! cancels. After that nothing stops halfway: what macOS does not let go of is told at the end.
 
-use crate::{Result, as_admin, bridge, home, session, setup_apply, setup_undo, switch, tools};
+use crate::{Result, as_admin, bridge, container, home, install_container, session, setup_apply, setup_undo, switch, tools};
 use guardian_setup::{State, service, skill::Skill};
 use serde_json::{Value, json};
 use std::{
@@ -39,6 +39,7 @@ pub async fn uninstall() -> Result<Value> {
     let certificates: Vec<Vec<u8>> = service::certificates().iter().filter_map(|c| fs::read(c).ok()).collect();
     let was_on = bridge::call("extension", "").await.is_ok_and(|s| s == "on");
     let connected = tools()?.iter().any(|t| t.state == State::Ready);
+    let stands_in = container()? == Some(true);
     // Asks the person. While the extension runs without the service, no registry can be reached at all.
     switch(false).await?;
     GONE.store(true, Ordering::Release);
@@ -53,6 +54,9 @@ pub async fn uninstall() -> Result<Value> {
         if service::is_running() {
             if connected && let Err(e) = setup_apply() {
                 guardian_log::error!("the tools could not be connected again: {e}");
+            }
+            if stands_in && let Err(e) = install_container() {
+                guardian_log::error!("the container command could not be installed again: {e}");
             }
             if was_on && let Err(e) = switch(true).await {
                 guardian_log::error!("protection could not be turned on again: {e}");

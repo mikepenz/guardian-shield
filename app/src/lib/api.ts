@@ -75,7 +75,7 @@ export interface Setup {
   /** Runs, and is the one that came with this app. */
   service: boolean; installed: boolean; trusted: boolean; extension: 'on' | 'off' | 'missing' | ''; login: boolean;
   /** Another version of it runs than the one in this app. */
-  extension_old: boolean; command: boolean; fingerprint: boolean;
+  extension_old: boolean; command: boolean; container: boolean | null; fingerprint: boolean;
   tools: { name: string; file: string; lines: string[]; state: 'ready' | 'change' | 'conflict'; why: string }[];
 }
 

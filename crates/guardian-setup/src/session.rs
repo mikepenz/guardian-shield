@@ -1,7 +1,7 @@
 //! The certificate for Node programs that are started from the Dock or by another app, such as editors. They do not read
 //! the shell profile, so macOS gives them the variable. It goes away with the login session, so the app sets it each time.
 
-use super::{CERTIFICATE, read, remove};
+use super::{BLOCK, CERTIFICATE, read};
 use std::{io, path::Path, process::Command};
 
 const NAME: &str = "NODE_EXTRA_CA_CERTS";
@@ -26,7 +26,7 @@ fn follow_with(home: &Path, folder: &Path, ask: impl Fn(&[&str]) -> io::Result<S
     let certificate = folder.join(CERTIFICATE);
     let ours = certificate.display().to_string();
     let wanted = certificate.exists()
-        && PROFILES.iter().any(|p| read(&home.join(p)).ok().flatten().is_some_and(|text| remove(&text).is_some_and(|own| own != text) && text.contains(&ours)));
+        && PROFILES.iter().any(|p| read(&home.join(p)).ok().flatten().is_some_and(|text| BLOCK.remove(&text).is_some_and(|own| own != text) && text.contains(&ours)));
     let now = ask(&["getenv", NAME])?;
     match (wanted, now.as_str()) {
         (true, "") => ask(&["setenv", NAME, &ours]).map(drop),
