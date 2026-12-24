@@ -2,19 +2,26 @@
   import { ask, call, type Settings } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Import from '../lib/Import.svelte';
+  import Seg from '../lib/Seg.svelte';
+  import { accent, ACCENTS, setAccent } from '../lib/accent.svelte';
+  import { glide } from '../lib/motion';
   import { act, app, fail, go, inspect, isOff, outdated, refresh, toast, trust, turnOn, update } from '../lib/state.svelte';
   import { ago, clock } from '../lib/text';
 
   let s = $state<Settings | null>(null);
+  let failed = $state(false);
   const login = $derived(app.setup?.login ?? false);
   void inspect();
   $effect(() => {
     void app.version;
-    void ask<Settings>('settings').then((a) => (s = a)).catch(() => {});
+    void ask<Settings>('settings').then((a) => (s = a)).catch(() => (failed = true));
   });
 
   const AGES = [3, 7, 14];
   const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
+  // -1 stands for a number of days of one's own.
+  const own = $derived(s && s.min_age > 0 && !AGES.includes(s.min_age) ? s.min_age : 0);
+  const ages = $derived<[number, string][]>([...AGES.map((n): [number, string] => [n, days(n)]), [-1, own ? days(own) : 'Custom']]);
   const setAge = (n: number) => act(n ? `New versions wait ${days(n)}` : 'New versions no longer wait', 'set', { key: 'min_age', value: n * 86_400 });
   const custom = () => (app.sheet = {
     title: 'How long should new versions wait?', text: 'Seven days catch most malware. Fewer than three are often too short for anyone to notice it.',
@@ -25,9 +32,10 @@
     text: 'Every version comes through the moment it is published. Known malware is still blocked, but new malware is unknown in its first hours or days. That is what the wait protects you from.',
     done: () => setAge(0),
   });
-  let look = $state('system');
+  // Nothing is chosen until the answer is here, so the thumb doesn't travel on its own.
+  let look = $state('');
   void call<string>('theme', { name: null }).then((t) => (look = t)).catch(() => {});
-  const LOOKS = [['system', 'Like macOS'], ['light', 'Light'], ['dark', 'Dark']];
+  const LOOKS: [string, string][] = [['system', 'Like macOS'], ['light', 'Light'], ['dark', 'Dark']];
   const setLook = (name: string) => call<string>('theme', { name }).then((t) => (look = t)).catch((e) => fail(e));
   const parts = $derived.by(() => {
     const p = app.setup;
@@ -40,6 +48,7 @@
       ['The guardian command', p.command ? 'Installed' : 'Not installed', p.command ? true : null],
     ] as [string, string, boolean | null][];
   });
+  const KEEP: [number, string][] = [7, 14, 30, 90].map((n) => [n, days(n)]);
   const EVERY: [number, string][] = [[3600, 'Hourly'], [21_600, 'Every 6 hours'], [86_400, 'Daily']];
   // Google publishes these itself, and only its own repository serves them.
   const GOOGLE = ['androidx.*', 'com.google.*'];
@@ -86,10 +95,7 @@
     <div class="card">
       <div class="row">
         <span class="m"><b>New versions wait</b><small>{s.min_age ? 'Malware is usually found within days' : 'Turned off. New malware can come through before anyone knows it.'}</small></span>
-        <div class="seg" role="group" aria-label="Minimum age">
-          {#each AGES as d}<button aria-pressed={s.min_age === d} onclick={() => setAge(d)}>{days(d)}</button>{/each}
-          <button aria-pressed={s.min_age > 0 && !AGES.includes(s.min_age)} onclick={custom}>{s.min_age && !AGES.includes(s.min_age) ? days(s.min_age) : 'Custom'}</button>
-        </div>
+        <Seg label="Minimum age" value={own ? -1 : s.min_age} options={ages} pick={(n) => (n < 0 ? custom() : setAge(n))} />
       </div>
       <div class="row"><span class="m"><b>Trust Google</b><small>androidx.* and com.google.* skip the wait</small></span>{@render toggle(google, 'Trust Google', trustGoogle)}</div>
       <div class="row"><span class="m"><b>Block critical known problems</b><small>Off means they come through and are listed</small></span>{@render toggle(s.block_critical, 'Block critical known problems', () => act('Saved', 'set', { key: 'block_critical', value: s!.block_critical ? 0 : 1 }))}</div>
@@ -112,9 +118,7 @@
     <header><h3>Your approval</h3></header>
     <div class="card"><div class="row">
       <span class="m"><b>Confirm with</b><small>{app.setup?.fingerprint || s.fingerprints ? 'With fingerprint only, nobody who knows your password can approve anything here. That includes agents.' : 'This Mac has no fingerprint set up, so your password confirms.'}</small></span>
-      {#if app.setup?.fingerprint || s.fingerprints}<div class="seg" role="group" aria-label="Confirm with">
-        <button aria-pressed={!s.fingerprints} onclick={() => confirmWith(false)}>Fingerprint or password</button><button aria-pressed={!!s.fingerprints} onclick={() => confirmWith(true)}>Fingerprint only</button>
-      </div>{/if}
+      {#if app.setup?.fingerprint || s.fingerprints}<Seg label="Confirm with" value={!!s.fingerprints} options={[[false, 'Fingerprint or password'], [true, 'Fingerprint only']]} pick={confirmWith} />{/if}
     </div></div>
   </section>
   <section class="sec">
@@ -122,24 +126,36 @@
     <div class="card">
       <div class="row">
         <span class="m"><b>{s.advisories_checked ? `Updated ${ago(s.advisories_checked, app.data?.now ?? s.advisories_checked)}` : 'Not loaded yet'}</b><small>{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} advisories from OSV. Your package names never leave this Mac.</small></span>
-        <div class="seg" role="group" aria-label="How often">{#each EVERY as [v, name]}<button aria-pressed={s.interval === v} onclick={() => act('Saved', 'set', { key: 'advisory_interval', value: v })}>{name}</button>{/each}</div>
+        <Seg label="How often" value={s.interval} options={EVERY} pick={(v) => act('Saved', 'set', { key: 'advisory_interval', value: v })} />
       </div>
     </div>
   </section>
   <section class="sec">
     <header><h3>Existing projects</h3><span>Repeats every 6 hours</span></header>
     <Import />
+    <div class="card" style="margin-top:10px"><div class="row">
+      <span class="m"><b>Keep deleted projects</b><small>How long a project stays after its folder is gone. New reports about its packages still reach you until then. Malware is reported even later.</small></span>
+      <Seg label="Keep deleted projects" value={s.keep_deleted} options={KEEP} pick={(n) => act('Saved', 'set', { key: 'keep_deleted', value: n })} />
+    </div></div>
   </section>
   <section class="sec">
     <header><h3>This app</h3></header>
     <div class="card">
-      <div class="row"><span class="m"><b>Appearance</b></span><div class="seg" role="group" aria-label="Appearance">{#each LOOKS as [id, name]}<button aria-pressed={look === id} onclick={() => setLook(id)}>{name}</button>{/each}</div></div>
+      <div class="row"><span class="m"><b>Appearance</b></span><Seg label="Appearance" value={look} options={LOOKS} pick={setLook} /></div>
+      <div class="row">
+        <span class="m"><b>Accent color</b><small>{accent.name}</small></span>
+        <div class="swatches" role="group" aria-label="Accent color" use:glide={'[aria-pressed="true"]'}>
+          <span class="thumb" aria-hidden="true" hidden></span>
+          {#each ACCENTS as [id, name] (id)}<button type="button" data-accent={id} aria-label={name} title={name} aria-pressed={accent.id === id} onclick={() => setAccent(id)}></button>{/each}
+        </div>
+      </div>
       <div class="row"><span class="m"><b>Open at login</b><small>Starts quietly in the menu bar, without a window, and tells you when something waits. Protection runs either way.</small></span>{@render toggle(login, 'Open at login', toggleLogin)}</div>
       <button class="row" onclick={() => go('history')}><span class="m"><b>History</b><small>What was allowed or changed, when and by whom</small></span><Icon name="chev" size={15} tone="dim" /></button>
       <div class="row"><span class="m"><b>Detailed log</b><small>Writes down every download. Turn it on while you look for a problem.</small></span>{@render toggle(s.detailed_log, 'Detailed log', () => act('Saved', 'set', { key: 'detailed_log', value: s!.detailed_log ? 0 : 1 }))}</div>
     </div>
   </section>
 {/if}
+{#if s || failed}
 <section class="sec">
   <header><h3>Danger</h3></header>
   <div class="card danger">
@@ -157,3 +173,4 @@
     </div>
   </div>
 </section>
+{/if}

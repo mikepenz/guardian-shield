@@ -1,8 +1,10 @@
 import { mount } from 'svelte';
 import './app.css';
+import { useAccent } from './lib/accent.svelte';
 import App from './App.svelte';
 import Menu from './Menu.svelte';
 
+useAccent();
 const dark = matchMedia('(prefers-color-scheme: dark)');
 const theme = () => document.documentElement.toggleAttribute('data-dark', dark.matches);
 dark.addEventListener('change', theme);

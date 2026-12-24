@@ -2,14 +2,18 @@
   import { ask, type Statistics } from '../lib/api';
   import { app, go } from '../lib/state.svelte';
   import Icon from '../lib/Icon.svelte';
+  import { rise } from '../lib/motion';
+  import Seg from '../lib/Seg.svelte';
   import { folder, home } from '../lib/text';
 
   let days = $state(30);
   let data = $state<Statistics | null>(null);
+  /** The period of the figures on screen. They settle in anew when it changes, not when they only count on. */
+  let shown = $state(0);
   $effect(() => {
     void app.version;
     const wanted = days;
-    void ask<Statistics>('statistics', { days }).then((a) => { if (wanted === days) data = a; }).catch(() => {});
+    void ask<Statistics>('statistics', { days }).then((a) => { if (wanted === days) { data = a; shown = wanted; } }).catch(() => {});
   });
   const RANGES: [number, string, string][] = [[7, '7 days', 'in the last 7 days'], [30, '30 days', 'in the last 30 days'], [365, 'Year', 'in the last 12 months']];
   const n = (v: number) => v.toLocaleString('en-US');
@@ -44,18 +48,18 @@
 <div class="head">
   <div><h1>Statistics</h1><p class="lead">What came through, and what didn’t, {RANGES.find((r) => r[0] === days)![2]}.</p></div>
   <span class="sp"></span>
-  <div class="seg" role="group" aria-label="Period">{#each RANGES as [d, name]}<button aria-pressed={days === d} onclick={() => { days = d; at = -1; }}>{name}</button>{/each}</div>
+  <Seg label="Period" value={days} options={RANGES} pick={(d) => { days = d; at = -1; }} />
 </div>
 {#if data}
   {@const most = Math.max(1, ...data.ecosystems.map((e) => e.checked))}
   <div class="card figs">
-    {#each [[sum('checked'), 'files checked'], [sum('first'), 'versions used for the first time'], [sum('held'), 'versions had to wait'], [sum('malware'), 'malware blocked']] as [v, name]}<div><b>{n(v as number)}</b><small>{name}</small></div>{/each}
+    {#each [[sum('checked'), 'files checked'], [sum('first'), 'versions used for the first time'], [sum('held'), 'versions had to wait'], [sum('malware'), 'malware blocked']] as [v, name]}<div>{#key shown}<b>{n(v as number)}</b>{/key}<small>{name}</small></div>{/each}
   </div>
   <section class="sec">
     <header><h3>Files checked</h3><span>{data.step === 'month' ? 'Per month' : 'Per day'}</span></header>
     <div class="card pad">
       <div class="chart" onpointerleave={() => (at = -1)} role="presentation">
-        <div class="cols24" role="slider" tabindex="0" aria-label="Files checked, by {data.step}" aria-valuemin={0} aria-valuemax={bars.length - 1} aria-valuenow={at < 0 ? bars.length - 1 : at} aria-valuetext={said(bars[at] ?? bars.at(-1)!)} onkeydown={move} onblur={() => (at = -1)}>
+        <div class="cols24" use:rise={'files'} role="slider" tabindex="0" aria-label="Files checked, by {data.step}" aria-valuemin={0} aria-valuemax={bars.length - 1} aria-valuenow={at < 0 ? bars.length - 1 : at} aria-valuetext={said(bars[at] ?? bars.at(-1)!)} onkeydown={move} onblur={() => (at = -1)}>
           {#each bars as b, i}<span class:on={i === at} onpointerenter={() => (at = i)} role="presentation"><i style="height:{b.n ? Math.max(2, (b.n / max) * 100) : 0}%"></i></span>{/each}
         </div>
         {#if bars[at]}

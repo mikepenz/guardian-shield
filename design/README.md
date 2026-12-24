@@ -54,3 +54,14 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 
 - Add the licence texts for the Inter and Playfair Display fonts (SIL Open Font License).
 - Test with VoiceOver and large text in the real app.
+
+## Motion and accent
+
+- Motion says where you went, what you chose or where a thing came from. It never loops, never has to finish before something can be read, and there is none with reduced motion.
+- A highlight glides to the chosen item in the sidebar, in every segmented control (`lib/Seg.svelte`) and between the accent colors. It shows what is set, not what was clicked: a choice that was cancelled stays where it was. When only the layout changes, it jumps.
+- A new screen fades up and starts at the top. New data on the same screen never moves it.
+- The details panel and dialogs slide or scale in, and leave faster than they came. Chart bars grow the first time they are shown.
+- Only transform and opacity move. The two exceptions cost next to nothing: the highlight also changes its width, and the dimming behind a panel fades its color.
+- In every drop-down list you can just type. The list filters at once, names that start with the text come first, and Enter takes the marked one. Escape clears the text, then closes.
+- Accent color is chosen in Settings: Orange (default), Teal, Blue, Violet, Plum or Graphite. Each has its own light and dark values, with button and accent text at 4.5:1 or more. No green, amber or red, as those carry a meaning.
+- Paused has its own icon, a shield with pause bars in the waiting color. Offline shows an empty shield in that color, never the check.

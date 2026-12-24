@@ -2,6 +2,7 @@
   import { ask, type Packages } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Pick from '../lib/Pick.svelte';
+  import Seg from '../lib/Seg.svelte';
   import { app } from '../lib/state.svelte';
   import { folder, home, names, span, tone } from '../lib/text';
 
@@ -19,7 +20,7 @@
     }, search ? 120 : 0);
     return () => { current = false; clearTimeout(timer); };
   });
-  const STATES = [['all', 'All'], ['problem', 'Known problems'], ['waiting', 'Waiting'], ['blocked', 'Blocked']];
+  const STATES: [string, string][] = [['all', 'All'], ['problem', 'Known problems'], ['waiting', 'Waiting'], ['blocked', 'Blocked']];
   const filtered = $derived(!!search || app.filter !== 'all' || app.ecosystem !== 'all' || app.project !== 'all');
   function reset() { search = ''; Object.assign(app, { filter: 'all', ecosystem: 'all', project: 'all' }); }
 </script>
@@ -30,9 +31,7 @@
   <Pick label="Project" all="All projects" value={app.project} options={(data?.projects ?? []).map((p) => ({ id: p.path, name: folder(p.path), note: home(p.path), n: p.n }))} pick={(id) => (app.project = id)} />
   <Pick label="Ecosystem" all="All ecosystems" value={app.ecosystem} options={data?.ecosystems ?? []} pick={(id) => (app.ecosystem = id)} />
   <span class="sp"></span>
-  <div class="seg" role="group" aria-label="State">
-    {#each STATES as [id, name]}<button aria-pressed={app.filter === id} onclick={() => (app.filter = id)}>{name}</button>{/each}
-  </div>
+  <Seg label="State" value={app.filter} options={STATES} pick={(id) => (app.filter = id)} />
 </div>
 {#if data}
   <div class="card">

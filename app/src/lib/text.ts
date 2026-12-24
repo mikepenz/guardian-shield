@@ -13,6 +13,7 @@ export function span(seconds: number): string {
   return plural(Math.round(s / DAY), 'day');
 }
 export const ago = (at: number, now: number) => (now - at < MINUTE ? 'just now' : `${span(now - at)} ago`);
+export const date = (at: number) => new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' });
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 export const moment = (at: number, now: number) => (now - at < 20 * HOUR ? clock(at) : new Date(at * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
 export const known = (path: string) => app.data?.folders?.find((f) => f.path === path);

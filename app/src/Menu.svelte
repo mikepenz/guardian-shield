@@ -12,6 +12,8 @@
   const open = (screen: string) => call('open_screen', { screen });
   const total = $derived(d?.lanes.reduce((a, l) => a + l.bars.reduce((x, y) => x + y, 0), 0) ?? 0);
   const view = $derived(!app.running ? 'gone' : isOff() ? 'off' : bad ? 'bad' : first ? 'held' : 'ok');
+  const paused = $derived(d?.status.paused_until);
+  const online = $derived(d?.status.protection === 'on');
   const count = (l: Lane) => l.bars.reduce((a, b) => a + b, 0);
   // The busiest ones, in their usual order.
   const busy = $derived.by(() => {
@@ -22,7 +24,7 @@
   $effect(() => { if (height) void call('menu_size', { height }).catch(() => {}); });
 </script>
 
-{#snippet top(tone: string, icon: 'shieldok' | 'shieldoff' | 'stop' | 'approvals', title: string, text: string)}
+{#snippet top(tone: string, icon: 'shieldok' | 'shield' | 'shieldpause' | 'shieldoff' | 'stop' | 'approvals', title: string, text: string)}
   <div class="top {tone}"><Icon name={icon} size={22} /><div><h2>{title}</h2><p>{text}</p></div></div>
 {/snippet}
 {#snippet lanes()}
@@ -50,11 +52,11 @@
     </div>
     {#if asking().length > 1}<div class="blk tag" style="font-size:13px">{asking().length - 1} more waiting after this</div>{/if}
   {:else if d}
-    {@render top('', 'shieldok', d.status.paused_until ? 'The wait is paused' : d.status.protection === 'on' ? 'You’re protected' : 'You’re offline', d.status.paused_until ? `Until ${clock(d.status.paused_until)}. Known malware is still blocked.` : `${plural(total, 'file')} checked in 24 hours. Nothing needs you.`)}
+    {@render top(paused || !online ? 'held' : '', paused ? 'shieldpause' : online ? 'shieldok' : 'shield', paused ? 'The wait is paused' : online ? 'You’re protected' : 'You’re offline', paused ? `Until ${clock(paused)}. Known malware is still blocked.` : `${plural(total, 'file')} checked in 24 hours. Nothing needs you.`)}
     {@render lanes()}
   {/if}
   <div class="foot">
     <button class="btn ghost sm" onclick={() => open('')}>Open Guardian Shield</button><span class="sp"></span>
-    {#if d?.status.wait_days && (view === 'ok' || view === 'held' || view === 'bad')}<button class="btn ghost sm" onclick={pause}><Icon name="pause" size={14} />{d.status.paused_until ? 'Resume' : 'Pause the wait'}</button>{/if}
+    {#if d?.status.wait_days && (view === 'ok' || view === 'held' || view === 'bad')}<button class="btn ghost sm" onclick={pause}><Icon name={paused ? 'play' : 'pause'} size={14} />{paused ? 'Resume' : 'Pause the wait'}</button>{/if}
   </div>
 </div>

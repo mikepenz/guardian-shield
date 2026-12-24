@@ -29,7 +29,7 @@ export interface Details {
 }
 export interface Found extends Report { ecosystem: string; name: string; package: string; affected: string[]; used: boolean }
 export interface Import { folders: string[]; usual: string[]; at: number | null; projects: number; packages: number; running: boolean }
-export interface Project { path: string; gone?: boolean; ecosystems: string[]; packages: number; last: number; problems: Problem[] }
+export interface Project { path: string; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[] }
 export interface Statistics {
   now: number; step: 'day' | 'month'; series: { at: string; ecosystem: string; kind: 'checked' | 'waited' | 'blocked'; n: number }[];
   ecosystems: { id: string; name: string; checked: number; first: number; held: number; malware: number; problems: number }[];
@@ -40,6 +40,8 @@ export interface Settings {
   trusted: { ecosystem: string; name: string; pattern: string }[];
   approvals: { id: number; name: string | null; package: string | null; version: string | null; expires: number | null }[];
   registries: { ecosystem: string; name: string; host: string }[]; version: string;
+  /** Days a project stays after its folder is gone. */
+  keep_deleted: number;
 }
 export interface History { now: number; changed_at: number | null; entries: { id: number; at: number; actor: string; action: string; detail: string }[] }
 export interface Setup {

@@ -3,8 +3,9 @@
   import Icon from '../lib/Icon.svelte';
   import Import from '../lib/Import.svelte';
   import Pick from '../lib/Pick.svelte';
+  import Seg from '../lib/Seg.svelte';
   import { act, app, copy, go } from '../lib/state.svelte';
-  import { ago, home, known, own, plural, relation, tone } from '../lib/text';
+  import { ago, date, home, known, own, plural, relation, tone } from '../lib/text';
 
   let projects = $state<Project[] | null>(null);
   $effect(() => {
@@ -15,8 +16,8 @@
   /** Shown until someone looked for existing projects once. */
   let fresh = $state(false);
   void call<Found>('import_state').then((i) => (fresh = !i?.at)).catch(() => {});
-  const gone = $derived((projects ?? []).filter((p) => p.gone && !p.problems.some((v) => v.malware)).length);
-  const shown = $derived((projects ?? []).filter((p) => (removed || !p.gone || p.problems.some((v) => v.malware)) && (only === 'all' || p.problems.length)
+  const gone = $derived((projects ?? []).filter((p) => p.gone && !p.problems.length).length);
+  const shown = $derived((projects ?? []).filter((p) => (removed || !p.gone || p.problems.length) && (only === 'all' || p.problems.length)
     && `${own(p.path)} ${relation(p.path)} ${p.path} ${p.ecosystems.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase())));
   /** Every project, followed by its worktrees and scratch folders. */
   const rows = $derived.by(() => {
@@ -25,6 +26,8 @@
     return top.map((p) => { const inner = all.filter((c) => of(c) === p.path); return { p, inner, last: Math.max(p.last, ...inner.map((c) => c.last)) }; })
       .sort((a, b) => b.last - a.last).flatMap((g) => [{ p: g.p, inner: false }, ...g.inner.map((c) => ({ p: c, inner: true }))]);
   });
+  /** Known malware keeps a project past its date. */
+  const deleted = (p: Project) => (p.kept_until && p.kept_until > (app.data?.now ?? Date.now() / 1000) ? `Folder deleted, kept until ${date(p.kept_until)}` : 'Folder was deleted');
   const current = $derived(shown.find((p) => p.path === app.chosen) ?? rows[0]?.p);
   /** The project whose name is being changed. */
   let editing = $state(''), title = $state(''), part = $state('all');
@@ -45,7 +48,7 @@
 {#if projects && projects.length > 5}
   <div class="bar">
     <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Find a project" aria-label="Find a project" bind:value={search} /></label><span class="sp"></span>
-    <div class="seg" role="group" aria-label="Which projects"><button aria-pressed={only === 'all'} onclick={() => (only = 'all')}>All</button><button aria-pressed={only === 'fix'} onclick={() => (only = 'fix')}>To fix</button></div>
+    <Seg label="Which projects" value={only} options={[['all', 'All'], ['fix', 'To fix']]} pick={(v) => (only = v as 'all' | 'fix')} />
   </div>
 {/if}
 {#if projects && current}
@@ -53,7 +56,7 @@
     <div><div class="card" role="listbox" aria-label="Projects">
       {#each rows as { p, inner } (p.path)}
         <button class="row" class:inner role="option" aria-selected={p === current} onclick={() => (app.chosen = p.path)}>
-          <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small><small>{p.gone ? 'Folder was deleted' : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
+          <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small><small>{p.gone ? deleted(p) : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
           {#if p.problems.length}<span class="st {p.problems.some((v) => v.malware) ? 'bad' : 'held'}">{p.problems.length} to fix</span>{/if}
         </button>
       {/each}

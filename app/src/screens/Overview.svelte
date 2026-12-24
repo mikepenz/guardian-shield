@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte';
+  import { rise } from '../lib/motion';
   import { app, asking, go, isOff } from '../lib/state.svelte';
   import { ago, clock, folder, plural, words } from '../lib/text';
 
@@ -35,7 +36,7 @@
   <div>
     <section class="sec">
       <header><h3>Last 24 hours</h3><span>Files downloaded</span></header>
-      <div class="card">
+      <div class="card" use:rise={'day'}>
         {#each d.lanes as l (l.id)}
           {@const max = Math.max(...l.bars, 1)}
           {@const n = l.bars.reduce((a, b) => a + b, 0)}

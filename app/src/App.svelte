@@ -3,6 +3,7 @@
   import Details from './lib/Details.svelte';
   import Icon from './lib/Icon.svelte';
   import type { ICONS } from './lib/icons';
+  import { glide, linger, top } from './lib/motion';
   import Sheet from './lib/Sheet.svelte';
   import { app, asking, go, isOff, outdated, pause, start, turnOn, update, type Screen } from './lib/state.svelte';
   import { clock } from './lib/text';
@@ -27,15 +28,19 @@
   const screen = $derived(app.running || app.screen === 'agents' ? app.screen : 'setup');
   const Current = $derived(SCREENS[screen]);
   const paused = $derived(app.data?.status.paused_until);
+  // The words stay while the toast fades, or an empty pill would be left.
+  let said = $state('');
+  $effect(() => { if (app.toast) said = app.toast; });
 </script>
 
 {#snippet item(id: Screen & keyof typeof ICONS, name: string, n = 0)}
-  <button class="nav" title={name} aria-current={screen === id || (id === 'settings' && ['history', 'setup'].includes(screen)) ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}<i class="badge">{n}</i>{/if}</button>
+  <button class="nav" title={name} aria-current={screen === id || (id === 'settings' && ['history', 'setup'].includes(screen)) ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}{#key n}<i class="badge">{n}</i>{/key}{/if}</button>
 {/snippet}
 
 <div class="drag" data-tauri-drag-region></div>
 <div class="win">
-  <nav class="side" aria-label="Main">
+  <nav class="side" aria-label="Main" use:glide={'[aria-current]'}>
+    <span class="thumb" aria-hidden="true" hidden></span>
     {#each NAV as [id, name]}{@render item(id, name, id === 'approvals' ? asking().length : 0)}{/each}
     <span class="sp"></span>
     {@render item('settings', 'Settings')}
@@ -45,17 +50,17 @@
       <div class="guard" data-off="bad"><Icon name="shieldoff" size={20} /><div style="flex:1"><b>Off</b></div><button class="btn sm ghost" onclick={turnOn}>Turn on</button></div>
     {:else if app.data}
       <div class="guard" class:paused data-off={paused || app.data.status.protection !== 'on' ? '' : undefined}>
-        <Icon name={paused ? 'pause' : app.data.status.protection === 'on' ? 'shieldok' : 'shield'} size={20} />
+        <Icon name={paused ? 'shieldpause' : app.data.status.protection === 'on' ? 'shieldok' : 'shield'} size={20} />
         <div style="flex:1"><b>{paused ? 'Wait paused' : app.data.status.protection !== 'on' ? 'Offline' : app.data.status.wait_days ? 'Protected' : 'No wait'}</b>{#if paused}<small>Until {clock(paused)}</small>{/if}</div>
         {#if app.data.status.wait_days}<button class="btn sm ghost" onclick={pause}>{paused ? 'Resume' : 'Pause'}</button>{/if}
       </div>
     {/if}
   </nav>
-  <main class="main">{#key screen}<div class="page">
+  <main class="main">{#key screen}<div class="page" use:top>
     {#if ['history', 'setup'].includes(screen) && app.running}<button class="btn sm ghost back" onclick={() => go('settings')}><Icon name="back" size={14} />Settings</button>{/if}
     {#if outdated() && app.running && screen === 'overview'}<div class="callout held update"><Icon name="warn" /><span><b>One more step to finish the update.</b> A part of Guardian Shield is still the old version, so some screens don’t work yet.</span><button class="btn sm primary" disabled={app.updating} onclick={update}>{app.updating ? 'Updating…' : 'Update now'}</button></div>{/if}
     {#if app.data || ['setup', 'agents'].includes(screen)}<Current />{/if}</div>{/key}</main>
 </div>
-{#if app.details}{#key app.details}<Details />{/key}{/if}
-{#if app.sheet}<Sheet />{/if}
-<div class="toast" class:on={app.toast} role="status" aria-live="polite">{app.toast}</div>
+{#if app.details}<div class="floating" out:linger|global>{#key app.details}<Details />{/key}</div>{/if}
+{#if app.sheet}<div class="floating" out:linger|global><Sheet /></div>{/if}
+<div class="toast" class:on={app.toast} role="status" aria-live="polite" ontransitionend={() => { if (!app.toast) said = ''; }}>{app.toast || said}</div>
