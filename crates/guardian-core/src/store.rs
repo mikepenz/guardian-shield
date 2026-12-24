@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS alert(eco TEXT, package TEXT, version TEXT, advisory 
 CREATE TABLE IF NOT EXISTS held(eco TEXT, package TEXT, version TEXT, project TEXT, tool TEXT, first INTEGER, last INTEGER, published INTEGER,
   asked INTEGER, quiet INTEGER DEFAULT 0, note TEXT DEFAULT '', PRIMARY KEY(eco, package, version, project)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS folder(path TEXT PRIMARY KEY, name TEXT DEFAULT '', part_of TEXT DEFAULT '', kind TEXT DEFAULT '') WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS deleted(path TEXT PRIMARY KEY, since INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, hash TEXT);
 PRAGMA user_version = 1;";
 
@@ -590,7 +591,23 @@ impl Store {
         Ok(())
     }
 
-    /// Lets go of a project whose folder was deleted. What it used stays known without it, only for the case that it turns
+    /// Notes which projects have no folder any more, and since when. Nobody waits for a download there.
+    pub fn note_deleted(&self, projects: &[String], now: i64) -> Result<()> {
+        let list = serde_json::to_string(projects).unwrap_or_default();
+        let c = lock(&self.write);
+        let tx = c.unchecked_transaction()?;
+        let changed = tx.execute("DELETE FROM deleted WHERE path NOT IN (SELECT value FROM json_each(?))", [&list])?
+            + tx.execute("INSERT OR IGNORE INTO deleted SELECT value, ?2 FROM json_each(?1)", params![list, now])?
+            + tx.execute("DELETE FROM held WHERE project IN (SELECT value FROM json_each(?))", [&list])?;
+        tx.commit()?;
+        drop(c);
+        if changed > 0 {
+            self.tell();
+        }
+        Ok(())
+    }
+
+    /// Lets go of a project whose folder was deleted a while ago. What it used stays known without it, only for the case that it turns
     /// out to be malware later. Known malware keeps its folder, since it tells where it ran.
     pub fn forget_project(&self, project: &str) -> Result<()> {
         if project.is_empty() {
@@ -605,7 +622,7 @@ impl Store {
             &format!("INSERT INTO used(eco,package,version,project,first,last,count,gone) SELECT eco,package,version,'',first,last,0,1 FROM used WHERE {HARMLESS} ON CONFLICT DO UPDATE SET first=MIN(first,excluded.first), last=MAX(last,excluded.last)"),
             [project],
         )?;
-        let removed = tx.execute(&format!("DELETE FROM used WHERE {HARMLESS}"), [project])? + tx.execute("DELETE FROM held WHERE project=?", [project])?;
+        let removed = tx.execute(&format!("DELETE FROM used WHERE {HARMLESS}"), [project])?;
         tx.commit()?;
         drop(c);
         if removed > 0 {

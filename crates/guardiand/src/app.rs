@@ -183,6 +183,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
                 "min_age" => value.clamp(DAY, 90 * DAY),
                 "block_critical" | DETAILED => i64::from(value != 0),
                 INTERVAL => value.clamp(3600, DAY),
+                KEEP_DELETED => value.clamp(0, 365),
                 _ => return Err("unknown setting".into()),
             };
             store.set(&key, value)?;
@@ -252,7 +253,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         },
     )?;
     find_owners(store)?;
-    tidy(store)?;
+    tidy(store, now)?;
     let findings = findings(store, None)?;
     let mut status = control::status(store)?;
     status["off"] = store.policy().off.into();
@@ -273,14 +274,28 @@ fn is_gone(path: &str) -> bool {
     missing(path) && !drive.is_some_and(|d| missing(&d))
 }
 
-/// Lets go of projects whose folder was deleted, which is common for scratch folders.
-fn tidy(store: &Store) -> Result<(), Error> {
-    for path in store.query("SELECT DISTINCT project FROM used WHERE project != '' UNION SELECT project FROM held WHERE project != ''", [], |r| r.get::<_, String>(0))? {
-        if is_gone(&path) {
-            store.forget_project(&path)?;
-        }
+/// How many days a project is kept after its folder was deleted.
+const KEEP_DELETED: &str = "keep_deleted";
+
+fn keep_deleted(store: &Store) -> Result<i64, Error> {
+    Ok(store.setting(KEEP_DELETED)?.unwrap_or(14))
+}
+
+fn deleted(store: &Store) -> Result<HashMap<String, i64>, Error> {
+    Ok(store.query("SELECT path, since FROM deleted", [], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect())
+}
+
+/// Lets go of projects some time after their folder was deleted, which is common for scratch folders.
+fn tidy(store: &Store, now: i64) -> Result<(), Error> {
+    let mut gone = store.query("SELECT DISTINCT project FROM used WHERE project != '' UNION SELECT project FROM held WHERE project != ''", [], |r| r.get::<_, String>(0))?;
+    gone.retain(|p| is_gone(p));
+    store.note_deleted(&gone, now)?;
+    let (since, keep) = (deleted(store)?, keep_deleted(store)? * DAY);
+    let (old, kept): (Vec<_>, Vec<_>) = gone.into_iter().partition(|p| since.get(p).is_some_and(|s| s + keep <= now));
+    for path in old {
+        store.forget_project(&path)?;
     }
-    for f in store.folders()? {
+    for f in store.folders()?.into_iter().filter(|f| !kept.contains(&f.path)) {
         // A linked scratch folder tells what the others of its session belong to, so it stays as long as the session.
         let root = process::scratch_root(Path::new(&f.path));
         if is_gone(&f.path) && root.is_none_or(|r| is_gone(&r.to_string_lossy())) {
@@ -291,15 +306,23 @@ fn tidy(store: &Store) -> Result<(), Error> {
 }
 
 /// Known problems that matter now. Malware always does: it may have run already.
-/// Other problems do not in a folder that was deleted, or in a cache that nobody uses.
+/// Others do not in a cache that nobody uses, and in a deleted folder only when they were reported after that.
 pub fn findings(store: &Store, project: Option<&str>) -> Result<Vec<Finding>, Error> {
-    let (mut gone, mut found) = (HashMap::new(), store.findings(project)?);
+    let (deleted, mut found) = (deleted(store)?, store.findings(project)?);
+    let late: HashMap<_, _> = match deleted.values().min() {
+        Some(first) => store
+            .query("SELECT eco, package, version, advisory, at FROM alert WHERE at >= ?", [first], |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?), r.get(4)?)))?
+            .into_iter()
+            .collect::<HashMap<(String, String, String, String), i64>>(),
+        None => HashMap::new(),
+    };
     found.retain_mut(|f| {
         if f.malware {
             return true;
         }
         let known = !f.projects.is_empty();
-        f.projects.retain(|p| !*gone.entry(p.clone()).or_insert_with(|| is_gone(p)));
+        let reported = late.get(&(f.ecosystem.into(), f.package.clone(), f.version.clone(), f.advisory.clone()));
+        f.projects.retain(|p| deleted.get(p).is_none_or(|since| reported.is_some_and(|at| at >= since)));
         !f.only_cached && !(known && f.projects.is_empty())
     });
     Ok(found)
@@ -458,7 +481,7 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
 }
 
 fn projects(store: &Store) -> Result<Value, Error> {
-    let findings = findings(store, None)?;
+    let (findings, deleted, keep) = (findings(store, None)?, deleted(store)?, keep_deleted(store)? * DAY);
     let rows = store.query("SELECT project, json_group_array(DISTINCT eco), COUNT(*), MAX(last) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY 4 DESC LIMIT 2000", [], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
     })?;
@@ -466,7 +489,7 @@ fn projects(store: &Store) -> Result<Value, Error> {
     for (path, ecos, packages, last) in rows {
         let ecos: Vec<String> = serde_json::from_str(&ecos)?;
         let problems: Vec<_> = findings.iter().filter(|f| f.projects.contains(&path)).collect();
-        projects.push(json!({ "path": path, "gone": is_gone(&path), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
+        projects.push(json!({ "path": path, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
     }
     Ok(json!({ "projects": projects }))
 }
@@ -526,6 +549,7 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "detailed_log": store.setting(DETAILED)?.is_some_and(|v| v != 0),
         "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
         "interval": store.setting(INTERVAL)?.unwrap_or(3600),
+        "keep_deleted": keep_deleted(store)?,
         "advisories_checked": store.state("osv_checked")?.and_then(|t| t.parse::<i64>().ok()),
         "trusted": policy.trusted.iter().map(|t| json!({ "ecosystem": t.eco, "name": name(&t.eco), "pattern": t.pattern })).collect::<Vec<_>>(),
         "approvals": approvals,
@@ -659,7 +683,25 @@ mod tests {
         store.name_folder(lost, "Mine", None).unwrap();
         store.link_folder("/nowhere/tree", kept, "worktree").unwrap();
         store.link_folder("/private/tmp/agent-none/s/42/x", kept, "scratch").unwrap();
-        tidy(&store).unwrap();
+        let report = |id: &str| {
+            let body = format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"a"}},"versions":["1.0.0"]}}]}}"#);
+            store.update_advisories(&[guardian_core::advisory::parse(body.as_bytes()).unwrap()]).unwrap();
+        };
+        let concerns = |p: &str| findings(&store, None).unwrap().into_iter().filter(|f| f.projects.iter().any(|q| q == p)).map(|f| f.advisory).collect::<Vec<_>>();
+        report("GHSA-before");
+        store.find_alerts(90).unwrap();
+        tidy(&store, 100).unwrap();
+        assert!(concerns(lost).is_empty(), "nothing left to fix there");
+        report("GHSA-after");
+        assert_eq!(store.find_alerts(200).unwrap().len(), 1);
+        assert_eq!(concerns(lost), ["GHSA-after"], "news about what it used");
+        assert_eq!(concerns(kept).len(), 2);
+        tidy(&store, 99 + 14 * DAY).unwrap();
+        assert_eq!(concerns(lost), ["GHSA-after"], "still kept");
+        store.set(KEEP_DELETED, 20).unwrap();
+        tidy(&store, 100 + 14 * DAY).unwrap();
+        assert_eq!(concerns(lost), ["GHSA-after"], "a longer time was chosen");
+        tidy(&store, 100 + 20 * DAY).unwrap();
         let mut left = store.query("SELECT project FROM used WHERE project != ''", [], |r| r.get::<_, String>(0)).unwrap();
         left.sort();
         assert_eq!(left, [away, kept], "a drive that is not connected may come back");

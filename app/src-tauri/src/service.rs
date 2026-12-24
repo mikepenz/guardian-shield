@@ -44,7 +44,8 @@ fn stricter(c: &Value, now: &Value) -> bool {
     let key = c["key"].as_str().unwrap_or_default();
     let Some(new) = c["value"].as_i64() else { return false };
     match key {
-        "detailed_log" => true,
+        // Malware found later is noticed however long deleted projects are kept.
+        "detailed_log" | "keep_deleted" => true,
         // The service tells the wait in days, and takes it in seconds.
         "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
         "block_critical" => new != 0,
