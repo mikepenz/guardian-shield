@@ -1,0 +1,13 @@
+[package]
+name = "guardian-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+guardian-registry.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

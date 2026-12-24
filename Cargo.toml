@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 guardian-core = { path = "crates/guardian-core" }
+guardian-import = { path = "crates/guardian-import" }
 guardian-log = { path = "crates/guardian-log" }
 guardian-proxy = { path = "crates/guardian-proxy" }
 guardian-setup = { path = "crates/guardian-setup" }

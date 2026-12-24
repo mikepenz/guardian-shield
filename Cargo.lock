@@ -375,6 +375,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "guardian-import"
+version = "0.0.1"
+dependencies = [
+ "guardian-registry",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "guardian-log"
 version = "0.0.1"
 dependencies = [
