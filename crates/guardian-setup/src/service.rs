@@ -282,7 +282,9 @@ pub fn install(trust: bool) -> Result<()> {
     if let Some((bytes, hash)) = old
         && bytes != current
     {
-        let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash, "-t", KEYCHAIN]);
+        // Taking back the trust as well would open a window of macOS, which nobody can see from here. The key is gone, so
+        // it does no harm.
+        let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash, KEYCHAIN]);
     }
     if trust && !is_trusted() {
         let args = ["add-trusted-cert", "-d", "-r", "trustRoot", "-p", "ssl", "-k", KEYCHAIN].map(OsStr::new);

@@ -56,6 +56,8 @@ impl Authority {
     fn load(root_pem: String, issuer_pem: &str, issuer_key: &str, hosts: &[&str]) -> Result<Self, Error> {
         let issuer = Issuer::from_ca_cert_pem(issuer_pem, KeyPair::from_pem(issuer_key)?)?;
         let issuer_pem = CertificateDer::from_pem_slice(issuer_pem.as_bytes())?;
+        // macOS can trust the root without having it in a keychain. Then programs find it only in what we send.
+        let root = CertificateDer::from_pem_slice(root_pem.as_bytes())?;
         // One certificate for all names and one for all addresses, made at every start and kept in memory only.
         let leaf = |hosts: Vec<String>| -> Result<Option<Arc<CertifiedKey>>, Error> {
             if hosts.is_empty() {
@@ -67,7 +69,7 @@ impl Authority {
             leaf.key_usages = vec![KeyUsagePurpose::DigitalSignature];
             leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
             leaf.use_authority_key_identifier_extension = true;
-            let chain = vec![leaf.signed_by(&key, &issuer)?.der().clone(), issuer_pem.clone()];
+            let chain = vec![leaf.signed_by(&key, &issuer)?.der().clone(), issuer_pem.clone(), root.clone()];
             Ok(Some(Arc::new(CertifiedKey::from_der(chain, PrivateKeyDer::try_from(key.serialize_der())?, &aws_lc_rs::default_provider())?)))
         };
         let (addresses, names) = hosts.iter().map(|h| (*h).to_owned()).partition(|h: &String| h.parse::<IpAddr>().is_ok());

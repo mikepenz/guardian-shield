@@ -268,6 +268,9 @@ fn print(question: &Value, a: &Value) {
                 "off" => "PROTECTION IS OFF: downloads reach the registries unchecked. To start: guardian on",
                 _ => "Could not check whether protection is on. Is this Mac online?",
             });
+            if guardian_setup::service::is_running() && !guardian_setup::service::is_trusted() {
+                println!("DOWNLOADS FAIL: macOS does not trust our certificate yet. Open Guardian Shield to finish the update.");
+            }
             let wait = if a["wait_days"] == 0 { "NEW VERSIONS DO NOT WAIT.".into() } else { format!("New versions wait {} days.", a["wait_days"]) };
             println!("{wait} {} packages used, {} downloads blocked this week.", a["packages"], a["blocked_this_week"]);
             println!("{} known advisories, {} open alerts.", a["advisories"], a["open_alerts"]);
