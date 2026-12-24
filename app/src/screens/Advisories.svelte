@@ -1,9 +1,10 @@
 <script lang="ts">
   import { ask, explain, type Found } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
+  import Level from '../lib/Level.svelte';
   import Pick from '../lib/Pick.svelte';
   import { app } from '../lib/state.svelte';
-  import { tone } from '../lib/text';
+  import { level } from '../lib/text';
 
   let search = $state('');
   let problem = $state('');
@@ -33,7 +34,7 @@
         <span class="eco">{a.name}</span>
         <span class="m"><b>{a.package}</b><small>{a.malware ? 'Malicious package' : a.summary || 'No short description'}</small><small>{[a.id, ...a.cves].join(', ')}</small></span>
         {#if a.affected.length}<span class="st bad">You use {a.affected[0]}</span>{:else if a.used}<span class="st ok">Your version is fine</span>{/if}
-        <span class="st {tone(a)}">{a.malware ? 'Malware' : a.severity === 'Unknown' ? 'Not rated' : a.severity}</span>
+        <Level level={level(a)} />
       </button>
     {:else}<p class="empty">No report matches. That means nothing is known, not that a package is safe.</p>{/each}
   </div>

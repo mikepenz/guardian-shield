@@ -1,7 +1,19 @@
 <script lang="ts">
   import Code from '../lib/Code.svelte';
+  import { call } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
-  import { copy } from '../lib/state.svelte';
+  import { copy, fail, toast } from '../lib/state.svelte';
+  import { home } from '../lib/text';
+
+  interface Place { agent: string; file: string; state: 'ready' | 'old' | 'missing' }
+  let skill = $state<Place[]>([]);
+  const load = () => call<Place[]>('skill_state').then((s) => (skill = s)).catch((e) => fail(e));
+  void load();
+  const missing = $derived(skill.some((s) => s.state === 'missing')), todo = $derived(skill.some((s) => s.state !== 'ready'));
+  async function change(command: 'skill_install' | 'skill_remove', done: string) {
+    try { await call(command); toast(done); } catch (e) { fail(e); }
+    await load();
+  }
   const command = 'claude mcp add guardian -- /Library/GuardianShield/bin/guardian mcp';
   const config = JSON.stringify({ mcpServers: { guardian: { command: '/Library/GuardianShield/bin/guardian', args: ['mcp'] } } }, null, 2);
 </script>
@@ -9,8 +21,18 @@
 <div class="head"><div><h1>Agents</h1><p class="lead">Let coding agents find and fix problems. They can ask for approval, but only you can give it.</p></div></div>
 <div class="cols">
   <div>
+    {#if skill.length}
+      <section class="sec">
+        <header><h3>Skill for your agents</h3><span>For all projects</span></header>
+        <div class="card">
+          <div class="row"><span class="m"><b>{todo ? 'Teach your agents to work with Guardian Shield' : 'Your agents know Guardian Shield'}</b><small>What to do when a download is refused, how to fix known problems, and not to work around a block.</small></span>
+            {#if todo}<button class="btn sm primary" onclick={() => change('skill_install', 'Your agents know it from their next session on')}>{missing ? 'Install' : 'Update'}</button>{:else}<button class="btn sm" onclick={() => change('skill_remove', 'The skill was removed')}>Remove</button>{/if}</div>
+          {#each skill as s (s.agent)}<div class="row"><span class="m"><b>{s.agent}</b><small>{home(s.file)}</small></span><span class="tag">{s.state === 'ready' ? 'Installed' : s.state === 'old' ? 'Another version' : 'Not installed'}</span></div>{/each}
+        </div>
+      </section>
+    {/if}
     <section class="sec">
-      <header><h3>Claude Code</h3></header>
+      <header><h3>Claude Code</h3><span>Direct access over MCP</span></header>
       <div class="card pad"><Code text={command} /><div class="acts" style="margin-top:12px"><button class="btn sm" onclick={() => copy(command, 'Command')}><Icon name="copy" size={14} />Copy command</button></div></div>
     </section>
     <section class="sec">

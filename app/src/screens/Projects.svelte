@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { ask, call, type Import as Found, type Project } from '../lib/api';
+  import { tick } from 'svelte';
+  import { ask, call, type Import as Found, type Problem, type Project } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Import from '../lib/Import.svelte';
+  import Level from '../lib/Level.svelte';
   import Pick from '../lib/Pick.svelte';
+  import Problems from '../lib/project/Problems.svelte';
   import Seg from '../lib/Seg.svelte';
-  import { act, app, copy, go } from '../lib/state.svelte';
-  import { ago, date, home, known, own, plural, relation, tone } from '../lib/text';
+  import { act, app, go } from '../lib/state.svelte';
+  import { ago, compare, date, home, known, own, plural, relation, split, worst } from '../lib/text';
 
   let projects = $state<Project[] | null>(null);
   $effect(() => {
@@ -13,22 +16,57 @@
     void ask<{ projects: Project[] }>('projects').then((a) => (projects = a.projects)).catch(() => {});
   });
   let search = $state(''), only = $state<'all' | 'fix'>('all'), removed = $state(false);
+  const ORDERS = [{ id: 'active', name: 'Last active' }, { id: 'severe', name: 'Most severe' }];
+  let order = $state(remembered());
+  function remembered() { try { return localStorage.getItem('projects-order') === 'severe' ? 'severe' : 'active'; } catch { return 'active'; } }
+  let list: HTMLDivElement | undefined = $state();
+  function sort(id: string) {
+    order = id;
+    try { localStorage.setItem('projects-order', id); } catch {}
+    if (list) list.scrollTop = 0;
+  }
+  /** A project stays where it is being worked on, also once nothing is left that keeps it in the list. */
+  let kept = $state('');
   /** Shown until someone looked for existing projects once. */
   let fresh = $state(false);
   void call<Found>('import_state').then((i) => (fresh = !i?.at)).catch(() => {});
   const gone = $derived((projects ?? []).filter((p) => p.gone && !p.problems.length).length);
-  const shown = $derived((projects ?? []).filter((p) => (removed || !p.gone || p.problems.length) && (only === 'all' || p.problems.length)
+  const shown = $derived((projects ?? []).filter((p) => ((p.path === kept && p.path === app.chosen) || ((removed || !p.gone || p.problems.length) && (only === 'all' || p.problems.length)))
     && `${own(p.path)} ${relation(p.path)} ${p.path} ${p.ecosystems.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase())));
   /** Every project, followed by its worktrees and scratch folders. */
   const rows = $derived.by(() => {
     const all = shown, of = (p: Project) => known(p.path)?.part_of ?? '', top = all.filter((p) => !all.some((o) => o.path === of(p)));
-    // A project is as recent as the last thing that happened in any of its folders.
-    return top.map((p) => { const inner = all.filter((c) => of(c) === p.path); return { p, inner, last: Math.max(p.last, ...inner.map((c) => c.last)) }; })
-      .sort((a, b) => b.last - a.last).flatMap((g) => [{ p: g.p, inner: false }, ...g.inner.map((c) => ({ p: c, inner: true }))]);
+    type Sorted = { problems: Problem[]; last: number };
+    const by = (a: Sorted, b: Sorted) => (order === 'severe' ? compare(a.problems, b.problems) : 0) || b.last - a.last;
+    // A project is as recent as the last thing that happened in any of its folders, and as bad as the worst of them.
+    return top.map((p) => {
+      const inner = all.filter((c) => of(c) === p.path).sort(by), folders = [p, ...inner];
+      return { p, inner, last: Math.max(...folders.map((c) => c.last)), problems: folders.map((c) => c.problems).sort(compare)[0] };
+    }).sort(by).flatMap((g) => [{ p: g.p, inner: false }, ...g.inner.map((c) => ({ p: c, inner: true }))]);
   });
   /** Known malware keeps a project past its date. */
   const deleted = (p: Project) => (p.kept_until && p.kept_until > (app.data?.now ?? Date.now() / 1000) ? `Folder deleted, kept until ${date(p.kept_until)}` : 'Folder was deleted');
   const current = $derived(shown.find((p) => p.path === app.chosen) ?? rows[0]?.p);
+  // Brings the chosen row into view, also when it was chosen elsewhere, such as in the details of a package.
+  const ready = $derived(projects !== null);
+  let revealed = '';
+  $effect(() => {
+    if (!ready || !list || app.chosen === revealed) return;
+    revealed = app.chosen;
+    void tick().then(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
+  });
+  /** Holds on to the project, without moving the page, before a change that could sort or filter it away. */
+  const hold = () => (app.chosen = revealed = kept = current!.path);
+  /** The list is one stop for Tab. Arrow keys, Home and End move in it. */
+  async function arrows(e: KeyboardEvent) {
+    const at = rows.findIndex((r) => r.p === current);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[e.key];
+    if (to === undefined || e.metaKey) return;
+    e.preventDefault();
+    app.chosen = rows[Math.max(0, Math.min(rows.length - 1, to))].p.path;
+    await tick();
+    list?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  }
   /** The project whose name is being changed. */
   let editing = $state(''), title = $state(''), part = $state('all');
   function edit(path: string) { const f = known(path); editing = path; title = f?.name ?? ''; part = f?.part_of || 'all'; }
@@ -40,28 +78,33 @@
   const owners = $derived([...new Set([...(projects ?? []).map((p) => p.path), ...(app.data?.folders ?? []).map((f) => f.part_of)])]
     .filter((p) => p && p !== editing && !known(p)?.part_of).map((p) => ({ id: p, name: own(p), note: home(p) })));
   const parent = $derived(projects?.some((p) => known(p.path)?.part_of === editing) ?? false);
-  const prompt = (p: Project) => `Fix the known problems in the packages of ${p.path}. Guardian Shield found:\n${p.problems.map((v) => `- ${v.package} ${v.version} (${v.ecosystem}, ${v.advisory}, ${v.severity}): ${v.fixed_in ? `fixed in ${v.fixed_in}` : 'no fixed version yet'}`).join('\n')}\nUpdate to a fixed version, run the tests, and check again with the list_vulnerabilities tool of Guardian Shield. If a version is refused because it is too new, use the oldest one that has the fix.`;
 </script>
+
+{#snippet fix(problems: Problem[])}
+  <Level level={worst(problems)} title={split(problems)}>{problems.length} to fix<span class="vh">: {split(problems)}</span></Level>
+{/snippet}
 
 <div class="head"><div><h1>Projects</h1><p class="lead">Which project uses what, and what to fix first.</p></div></div>
 {#if fresh && projects}<section class="sec"><Import /></section>{/if}
-{#if projects && projects.length > 5}
+{#if projects && projects.length > 1}
   <div class="bar">
-    <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Find a project" aria-label="Find a project" bind:value={search} /></label><span class="sp"></span>
-    <Seg label="Which projects" value={only} options={[['all', 'All'], ['fix', 'To fix']]} pick={(v) => (only = v as 'all' | 'fix')} />
+    <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Find a project" aria-label="Find a project" bind:value={search} /></label>
+    <Pick label="Sort" icon="sort" value={order} options={ORDERS} pick={sort} />
+    <span class="sp"></span>
+    <Seg label="Which projects" value={only} options={[['all', 'All'], ['fix', 'To fix']]} pick={(v) => { only = v as 'all' | 'fix'; kept = ''; }} />
   </div>
 {/if}
 {#if projects && current}
   <div class="split">
-    <div><div class="card" role="listbox" aria-label="Projects">
+    <div><div class="card list" role="listbox" tabindex="-1" aria-label="Projects" bind:this={list} onkeydown={arrows}>
       {#each rows as { p, inner } (p.path)}
-        <button class="row" class:inner role="option" aria-selected={p === current} onclick={() => (app.chosen = p.path)}>
+        <button class="row" class:inner role="option" aria-selected={p === current} tabindex={p === current ? 0 : -1} onclick={() => (app.chosen = p.path)}>
           <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small><small>{p.gone ? deleted(p) : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
-          {#if p.problems.length}<span class="st {p.problems.some((v) => v.malware) ? 'bad' : 'held'}">{p.problems.length} to fix</span>{/if}
+          {#if p.problems.length}{@render fix(p.problems)}{/if}
         </button>
       {/each}
     </div>{#if gone}<button class="btn sm ghost" onclick={() => (removed = !removed)}>{removed ? 'Hide' : 'Show'} {plural(gone, 'deleted folder')}</button>{/if}</div>
-    <div>
+    {#key current.path}<div class="detail">
       {#if editing === current.path}
         <form class="card naming" onsubmit={(e) => { e.preventDefault(); void save(); }}>
           <!-- svelte-ignore a11y_autofocus -->
@@ -74,19 +117,9 @@
       {/if}
       <p class="lead path">{home(current.path)}</p>
       {#if relation(current.path)}<p class="key">{relation(current.path)}</p>{/if}
-      <div class="acts" style="margin:14px 0 22px"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, 'package')}</button></div>
-      {#if current.problems.length}
-        <section class="sec">
-          <header><h3>Known problems</h3></header>
-          <div class="card">
-            {#each current.problems as v}
-              <button class="row" onclick={() => (app.details = { ecosystem: v.ecosystem, package: v.package, version: v.version })}><span class="m"><b>{v.package} <span class="tag">{v.version}</span></b><small>{v.fixed_in ? `Update to ${v.fixed_in}` : 'No fixed version yet'}, {v.advisory}</small></span><span class="st {tone(v)}">{v.malware ? 'Malware' : v.severity === 'Unknown' ? 'Not rated' : v.severity}</span></button>
-            {/each}
-          </div>
-        </section>
-        <button class="btn primary" onclick={() => copy(prompt(current), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
-      {:else}<p>Nothing to fix.</p>{/if}
-    </div>
+      <div class="acts" style="margin:14px 0 22px; align-items:center"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, 'package')}</button>{#if current.problems.length}{@render fix(current.problems)}{/if}</div>
+      <Problems project={current} marking={hold} />
+    </div>{/key}
   </div>
 {:else if projects}
   <div class="card"><p class="empty">{projects.length ? 'No project fits.' : 'Projects show up here after their first download.'}</p></div>{#if gone && !removed}<button class="btn sm ghost" onclick={() => (removed = true)}>Show {plural(gone, 'deleted folder')}</button>{/if}

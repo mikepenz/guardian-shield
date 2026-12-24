@@ -25,11 +25,15 @@ export interface Packages { total: number; packages: Package[]; ecosystems: { id
 export interface Report { id: string; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string }
 export interface Details {
   ecosystem: string; name: string; package: string; version: string; page: string; update_to: string | null; reports: Report[];
+  /** Projects where a person marked one of the reports as not relevant. */
+  not_relevant?: { project: string; advisory: string; reason: string }[];
   uses: { project: string; version: string; first: number; last: number }[];
 }
 export interface Found extends Report { ecosystem: string; name: string; package: string; affected: string[]; used: boolean }
 export interface Import { folders: string[]; usual: string[]; at: number | null; projects: number; packages: number; running: boolean }
-export interface Project { path: string; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[] }
+/** A problem that a person marked as not relevant. `from` is the project it was marked in, which also covers what belongs to it. */
+export type Marked = Problem & { reason: string; from: string };
+export interface Project { path: string; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[] }
 export interface Statistics {
   now: number; step: 'day' | 'month'; series: { at: string; ecosystem: string; kind: 'checked' | 'waited' | 'blocked'; n: number }[];
   ecosystems: { id: string; name: string; checked: number; first: number; held: number; malware: number; problems: number }[];

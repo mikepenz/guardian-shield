@@ -29,5 +29,21 @@ export function chain(tool: string): string[] {
   const all = tool.split(' > ').filter(Boolean), told = all.filter((t, i) => !/^-?(login|zsh|bash|sh|fish|env|sudo)$/.test(t) && t !== all[i - 1]);
   return told.length ? told : all.slice(-1);
 }
-export const tone = (p: { malware?: boolean; severity?: string }) => (p.malware || p.severity === 'Critical' || p.severity === 'High' ? 'bad' : p.severity === 'Unknown' ? '' : 'held');
+
+/** How serious a problem is, the worst first. Every tag, count and order goes by this. */
+export const LEVELS = ['malware', 'critical', 'high', 'medium', 'low', 'unrated'] as const;
+export type Level = (typeof LEVELS)[number];
+export const WORD: Record<Level, string> = { malware: 'Malware', critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', unrated: 'Not rated' };
+type Rated = { malware?: boolean; severity?: string };
+export const level = (p: Rated): Level => (p.malware ? 'malware' : LEVELS.find((l) => l === p.severity?.toLowerCase()) ?? 'unrated');
+const tally = (all: Rated[]) => LEVELS.map((l) => all.filter((p) => level(p) === l).length);
+/** Such as “1 critical, 3 high, 12 medium”. */
+export const split = (all: Rated[]) => tally(all).flatMap((n, i) => (n ? [`${n} ${WORD[LEVELS[i]].toLowerCase()}`] : [])).join(', ');
+export const worst = (all: Rated[]) => LEVELS[Math.min(...all.map((p) => LEVELS.indexOf(level(p))))] ?? 'unrated';
+export const byLevel = (a: Rated, b: Rated) => LEVELS.indexOf(level(a)) - LEVELS.indexOf(level(b));
+/** Below zero if the first list is worse: more malware, then more critical ones, and so on down. */
+export function compare(a: Rated[], b: Rated[]) {
+  const x = tally(a), y = tally(b), i = x.findIndex((n, at) => n !== y[at]);
+  return i < 0 ? 0 : y[i] - x[i];
+}
 export const names = (paths: string[]) => paths.map(folder).filter(Boolean).join(', ') || 'No project known';

@@ -1,7 +1,9 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import type { ICONS } from './icons';
   interface Option { id: string; name: string; note?: string; n?: number }
-  let { label, all, value, options, pick }: { label: string; all: string; value: string; options: Option[]; pick: (id: string) => void } = $props();
+  // Without `all` it is a plain choice: one of the options is always taken, and there is nothing to clear.
+  let { label, all, value, options, pick, icon }: { label: string; all?: string; value: string; options: Option[]; pick: (id: string) => void; icon?: keyof typeof ICONS } = $props();
   const uid = $props.id();
   let open = $state(false), search = $state('');
   /** Which of the rows is marked. Enter takes it. */
@@ -12,7 +14,7 @@
   // One letter in, one letter out, so a place found here is the same place in the name. Accents don't count.
   const plain = (text: string) => Array.from({ length: text.length }, (_, i) => text[i].normalize('NFD')[0].toLowerCase()).join('');
   const typed = $derived(plain(search.normalize('NFC').trim()));
-  const list = $derived([{ id: 'all', name: all } as Option, ...options].map((o, key) => ({ ...o, key, name: o.name.normalize('NFC'), note: o.note?.normalize('NFC') })));
+  const list = $derived([...(all ? [{ id: 'all', name: all } as Option] : []), ...options].map((o, key) => ({ ...o, key, name: o.name.normalize('NFC'), note: o.note?.normalize('NFC') })));
   // Names that start with the text, then names that hold it, then places that do. "All" comes after a real one that fits as well.
   const rows = $derived.by(() => {
     if (!typed) return list;
@@ -53,11 +55,11 @@
 
 <svelte:window onpointerdown={(e) => { if (open && !box?.contains(e.target as Node)) close(false); }} />
 <div class="pick" bind:this={box} onkeydown={key} role="presentation">
-  <button type="button" class="btn sm" class:set={current} aria-haspopup="listbox" aria-expanded={open} aria-label="{label}: {current?.name ?? all}" onclick={() => (open ? close() : show())}>{current?.name ?? all}<Icon name="down" size={13} /></button>
-  {#if current}<button type="button" class="clear" aria-label="Show {all.toLowerCase()}" onclick={() => pick('all')}><Icon name="close" size={12} /></button>{/if}
+  <button type="button" class="btn sm" class:set={all && current} aria-haspopup="listbox" aria-expanded={open} aria-label="{label}: {current?.name ?? all}" onclick={() => (open ? close() : show())}>{#if icon}<Icon name={icon} size={14} tone="pre" />{/if}{current?.name ?? all}<Icon name="down" size={13} /></button>
+  {#if all && current}<button type="button" class="clear" aria-label="Show {all.toLowerCase()}" onclick={() => pick('all')}><Icon name="close" size={12} /></button>{/if}
   {#if open}
     <!-- A click in the panel keeps the focus in the field. -->
-    <div class="drop glass" role="presentation" onmouseup={() => field?.focus()}>
+    <div class="drop glass" class:narrow={!all} role="presentation" onmouseup={() => field?.focus()}>
       <input bind:this={field} type="text" class:idle={options.length <= 7 && !search} placeholder="Find" autocomplete="off" autocapitalize="off" spellcheck="false"
         role="combobox" aria-label="Find in {label.toLowerCase()}" aria-expanded="true" aria-autocomplete="list" aria-controls="{uid}-list" aria-activedescendant={marked ? `${uid}-${marked.key}` : undefined}
         bind:value={search} oninput={type} />

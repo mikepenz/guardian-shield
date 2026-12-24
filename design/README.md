@@ -71,3 +71,12 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 - ⌘W and ⌘Q close the windows and leave the menu bar icon, so questions and notifications still arrive. ⌥⌘Q, "Quit" behind a right click on the icon, and quitting from the Dock end the app.
 - The service and the network extension are not part of the app. They go on protecting without it, and the menu says so.
 - A left click on the icon opens the small window. A right click opens a plain menu: how things are, open, what waits, pause or resume, a few screens, quit.
+
+## Severity and "not relevant"
+
+- Six levels, worst first: malware, critical, high, medium, low, not rated. `lib/text.ts` holds the order, `lib/Level.svelte` draws the tag.
+- Malware and critical are solid red with a sign (stop, warning triangle). High is soft red, medium amber, low green, not rated grey. The word always stays, so green never reads as "all fine". The accent is never used.
+- "3 to fix" takes the look of its worst problem. Tooltip and screen reader say the split, and the project shows it in words above the list.
+- Projects sort by "Last active" or "Most severe": the number of each level is compared from the worst down, then the last activity. A project sorts by its worst folder. The choice is remembered.
+- One advisory of a package can be marked "not relevant" for a project, with a reason. It covers every version, and the project's worktrees and scratch folders. It leaves the list and the counts, can be taken back, and is never offered for malware.
+- A long project list scrolls past the chosen project, which stays in place. In a narrow window the list scrolls by itself above it.

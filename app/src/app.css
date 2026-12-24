@@ -9,6 +9,7 @@ html {
   --text: #19191c; --text-2: #525157; --text-3: #65646b;
   --ok: #1a7039; --ok-soft: #e7f4eb; --warn: #855600; --warn-soft: #faf0da; --warn-mark: #d08a10; --bad: #b0261e; --bad-soft: #fbe9e8;
   --bar: #a9a6a0; --card: var(--surface); --raised: var(--surface);
+  --solid: #b0261e; --on-solid: #fff;
   --glass: rgb(255 255 255 / .74); --edge: rgb(255 255 255 / .6); --syn-key: #1d5fa8; --syn-str: #1a7039; --scrim: rgb(18 18 20 / .34);
   --float: 0 0 0 1px rgb(20 18 14 / .08), 0 2px 4px rgb(20 18 14 / .05), 0 16px 40px -8px rgb(20 18 14 / .28);
   --sans: "GS Inter", ui-sans-serif, system-ui, sans-serif; --display: "GS Playfair", ui-serif, Georgia, serif;
@@ -23,6 +24,7 @@ html {
   --text: #ededf0; --text-2: #b6b5be; --text-3: #92919c;
   --ok: #79d596; --ok-soft: #122419; --warn: #eeb550; --warn-soft: #261d0c; --warn-mark: #eeb550; --bad: #ff8e88; --bad-soft: #2a1413;
   --bar: #5d5c66; --card: var(--subtle); --raised: var(--subtle);
+  --solid: #c9352e; --on-solid: #fff;
   --glass: rgb(30 30 35 / .72); --edge: rgb(255 255 255 / .09); --syn-key: #8fc1ff; --syn-str: #9bd8a9; --scrim: rgb(0 0 0 / .6);
   --float: 0 0 0 1px rgb(255 255 255 / .1), 0 20px 48px -8px rgb(0 0 0 / .8);
   color-scheme: dark;
@@ -108,6 +110,10 @@ h3 { font-size: 14px; font-weight: 600; }
 .st { display: inline-flex; align-items: center; gap: 5px; height: 23px; padding: 0 9px; border-radius: 999px; background: var(--subtle); color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
 html[data-dark] .card .st { background: var(--press); }
 html .card .st.ok, .st.ok { background: var(--ok-soft); color: var(--ok); } html .card .st.held, .st.held { background: var(--warn-soft); color: var(--warn); } html .card .st.bad, .st.bad { background: var(--bad-soft); color: var(--bad); }
+/* How serious a problem is, see lib/Level.svelte. Solid for the two worst, soft below them. Never the accent. */
+html .card .st.malware, .st.malware, html .card .st.critical, .st.critical { background: var(--solid); color: var(--on-solid); font-weight: 600; }
+html .card .st.high, .st.high { background: var(--bad-soft); color: var(--bad); } html .card .st.medium, .st.medium { background: var(--warn-soft); color: var(--warn); } html .card .st.low, .st.low { background: var(--ok-soft); color: var(--ok); }
+.st .ico { stroke-width: 2.4; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 9px 16px; } .row + .row { border-top: 1px solid var(--line); }
 button.row:hover { background: var(--hover); } button.row:active, button.lane:active { background: var(--press); } button.row:focus-visible { outline-offset: -2px; }
 .row[aria-selected="true"] { background: var(--press); }
@@ -125,6 +131,15 @@ code, .code { font: 12.5px/1.6 var(--mono); }
 /* layout */
 .cols { display: grid; gap: 0 32px; } @container main (min-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr) 300px; } }
 .split { display: grid; gap: 24px; } @container main (min-width: 700px) { .split { grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); align-items: start; } }
+/* A long list must not take the chosen project out of sight. Side by side the project stays while the list scrolls past,
+   one under the other the list scrolls by itself. The heights are those of the window. */
+.split .list { max-height: max(190px, 36cqh); overflow-y: auto; }
+@container main (min-width: 700px) {
+  .split .list { max-height: none; overflow: clip; }
+  .split > .detail { position: sticky; top: 12px; max-height: calc(100cqh - 42px); margin: -4px; padding: 4px; overflow-y: auto; }
+  /* A drop-down of the name form must not be cut off by a short project. */
+  .split > .detail:has(.naming) { min-height: calc(100cqh - 42px); }
+}
 
 /* one lane per ecosystem, last 24 hours, ending at now */
 .lane { display: grid; grid-template-columns: 118px minmax(0, 1fr) 56px; gap: 16px; align-items: center; width: 100%; padding: 13px 16px; } .lane + .lane { border-top: 1px solid var(--line); } button.lane:hover { background: var(--hover); }
@@ -217,6 +232,7 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
 .pick { position: relative; display: flex; } .pick > .btn { min-height: 32px; max-width: 220px; overflow: hidden; } .pick > .btn .ico { color: var(--text-3); } .pick > .btn.set { background: var(--press); padding-right: 34px; } .pick > .btn.set .ico { display: none; }
 .clear { position: absolute; right: 5px; top: 5px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--text-2); } .clear:hover { background: var(--line-2); }
 .drop { position: absolute; z-index: 10; top: 38px; left: 0; width: 290px; padding: 5px; border-radius: 12px; }
+.drop.narrow { width: 190px; } .pick > .btn .ico.pre { margin-right: -1px; }
 .drop input { width: 100%; box-sizing: border-box; height: 32px; margin-bottom: 5px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 8px; background: transparent; } .drop > div { max-height: 300px; overflow-y: auto; } .drop p { padding: 10px; }
 /* Until something is typed, a short list shows no field, but the field is there and has the focus. */
 .drop input.idle { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; outline: 0; opacity: 0; }
@@ -264,7 +280,7 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
   .nav:active > .ico, .icon:active, .clear:active, .swatches > button:active::before { transform: scale(.86); }
   .toggle::after { transform-origin: left; }
   .toggle:active::after { transform: scaleX(1.17); } .toggle[aria-checked="true"]:active::after { transform: translateX(13px) scaleX(1.17); }
-  .pick > .btn[aria-expanded="true"] .ico { transform: rotate(180deg); }
+  .pick > .btn[aria-expanded="true"] .ico:not(.pre) { transform: rotate(180deg); }
 
   .drop { transform-origin: top left; animation: unfold var(--d-s) var(--out); } @keyframes unfold { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
   .layer { animation: dim var(--d-m) var(--out); } @keyframes dim { from { background-color: transparent; } }

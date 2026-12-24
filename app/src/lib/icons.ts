@@ -14,6 +14,8 @@ export const ICONS = {
   shieldoff: '<path d="M12 3l7.500 2.500v6c0 4.500-3 7.800-7.500 9.500-4.500-1.700-7.500-5-7.500-9.500v-6z"/><path d="M4 4l16 16"/>',
   shieldpause: '<path d="M12 3l7.500 2.500v6c0 4.500-3 7.800-7.500 9.500-4.500-1.700-7.500-5-7.500-9.500v-6z"/><path d="M9.800 8.800v6M14.200 8.800v6"/>',
   stop: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M12 8v5M12 16v.1"/>',
+  // The stop sign filled, for the solid tag of malware. A thin outline this small would look like a circle.
+  malware: '<path fill="currentColor" d="M8 2.500h8l5.500 5.500v8L16 21.500H8L2.500 16V8z"/><path style="stroke:var(--solid)" d="M12 7v5.500M12 16.500v.1"/>',
   warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.1"/>',
   check: '<path d="M5 12.500l4.500 4.500L19 7"/>',
   edit: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/><path d="M13.500 7l3.500 3.500"/>',
@@ -30,4 +32,6 @@ export const ICONS = {
   advisories: '<path d="M6 3h9l4 4v5M6 3v18h6"/><path d="M9 9h5M9 13h3"/><circle cx="16.500" cy="16.500" r="3.500"/><path d="M19.200 19.200L22 22"/>',
   bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  sort: '<path d="M8 5v14M4.500 15.500L8 19l3.500-3.500M16 19V5M12.500 8.500L16 5l3.500 3.500"/>',
+  mute: '<path d="M4 4l16 16M9.500 6.300A9 9 0 0 1 12 6c5 0 8 4.500 9 6a16 16 0 0 1-2.600 3.100M14.800 17.500A8 8 0 0 1 12 18c-5 0-8-4.500-9-6a16 16 0 0 1 3.700-4M10 10a3 3 0 0 0 4 4"/>',
 } as const;

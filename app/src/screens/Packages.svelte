@@ -1,10 +1,11 @@
 <script lang="ts">
   import { ask, type Packages } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
+  import Level from '../lib/Level.svelte';
   import Pick from '../lib/Pick.svelte';
   import Seg from '../lib/Seg.svelte';
   import { app } from '../lib/state.svelte';
-  import { folder, home, names, span, tone } from '../lib/text';
+  import { folder, home, level, names, span } from '../lib/text';
 
   let search = $state('');
   let data = $state<Packages | null>(null);
@@ -40,7 +41,7 @@
         <span class="eco">{p.name}</span>
         <span class="m"><b>{p.package} <span class="tag">{p.version}</span></b><small>{names(p.projects)}{(p.problems ?? 0) > 1 ? `, ${p.problems} known problems` : ''}</small></span>
         {#if p.state === 'problem'}
-          <span class="tag">{p.fixed_in ? `Update to ${p.fixed_in}` : 'No full fix yet'}</span><span class="st {tone(p)}">{p.malware ? 'Malware' : p.severity === 'Unknown' ? 'Not rated' : p.severity}</span>
+          <span class="tag">{p.fixed_in ? `Update to ${p.fixed_in}` : 'No full fix yet'}</span><Level level={level(p)} />
         {:else if p.state === 'waiting'}<span class="st held">{p.allowed_at ? `${span(p.allowed_at - app.data!.now)} left` : 'No date'}</span>
         {:else if p.state === 'blocked'}<span class="st bad">{p.reason === 'malware' ? 'Malware blocked' : 'Blocked'}</span>
         {:else}<span class="st">Fine</span>{/if}

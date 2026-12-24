@@ -4,11 +4,31 @@ const now = Math.floor(Date.now() / 1000), H = 3600, D = 24 * H, base = '/Users/
 const held = (ecosystem: string, name: string, version: string, age: number, project: string, more = {}) => ({
   ecosystem, package: name, version, project: base + project, tool: 'zsh > node', at: now - H, published: now - age, allowed_at: now - age + 7 * D,
   asked: true, quiet: false, note: '', used: null, fixes: [], publisher: name.includes(':') ? name.split(':')[0] + ':*' : name, ...more });
+const found = (n: number, ecosystem: string, name: string, version: string, severity: string, fixed_in: string | null, projects: string[], malware = false) => (
+  { ecosystem, package: name, version, advisory: `${malware ? 'MAL' : 'GHSA'}-xxxx-sample-${n}`, malware, severity, fixed_in, projects: projects.map((p) => (p[0] === '/' ? p : base + p)) });
+const AGENT = '/private/tmp/agent/app';
 const problems = [
-  { ecosystem: 'maven', package: 'io.kestrel:kestrel-json', version: '2.14.0', advisory: 'GHSA-xxxx-sample-1', malware: false, severity: 'High', fixed_in: '2.14.3', projects: [base + 'lantern-android', base + 'ferry-api'] },
-  { ecosystem: 'cargo', package: 'lattice-serde', version: '0.9.2', advisory: 'GHSA-xxxx-sample-2', malware: false, severity: 'High', fixed_in: '0.9.3', projects: [base + 'tide-cli'] },
-  { ecosystem: 'pypi', package: 'fjordpy', version: '3.1.0', advisory: 'GHSA-xxxx-sample-3', malware: false, severity: 'Medium', fixed_in: null, projects: [base + 'survey-notebooks'] },
+  found(1, 'maven', 'io.kestrel:kestrel-json', '2.14.0', 'High', '2.14.3', ['lantern-android', 'ferry-api']),
+  found(2, 'cargo', 'lattice-serde', '0.9.2', 'High', '0.9.3', ['tide-cli']),
+  found(3, 'pypi', 'fjordpy', '3.1.0', 'Medium', null, ['survey-notebooks']),
+  found(4, 'npm', 'marrow-template', '2.0.4', 'Critical', '2.0.9', ['harbor-web', 'harbor-web-cart']),
+  found(5, 'npm', 'pebble-colors', '1.4.0', 'Low', '1.4.1', ['harbor-web', 'harbor-web-cart']),
+  found(6, 'npm', 'drift-queue', '0.3.0', 'Unknown', null, [AGENT]),
+  found(7, 'maven', 'org.quartzite:lock', '5.1.0', 'Medium', '5.2.0', ['lantern-android']),
+  found(8, 'npm', 'pebble-colors', '1.3.0', 'Low', '1.4.1', [AGENT]),
 ];
+/** What was marked as not relevant. ?marked starts with some. Kept until the page is loaded again. */
+let marks: { project: string; ecosystem: string; package: string; advisory: string; reason: string }[] = new URLSearchParams(location.search).has('marked') ? [
+  { project: base + 'harbor-web', ecosystem: 'npm', package: 'pebble-colors', advisory: 'GHSA-xxxx-sample-5', reason: 'Only used while building' },
+  { project: base + 'lantern-android', ecosystem: 'maven', package: 'org.quartzite:lock', advisory: 'GHSA-xxxx-sample-7', reason: 'The lock is only taken by the release script on the build server, which nobody can reach from outside and which runs on our own files' },
+  { project: base + 'lantern-android', ecosystem: 'maven', package: 'io.kestrel:kestrel-json', advisory: 'GHSA-xxxx-sample-1', reason: 'The affected part isn’t used' },
+] : [];
+/** Parts the problems of a folder into those that count and those that were marked, in it or in the project it belongs to. */
+function judged<T extends { ecosystem: string; package: string; advisory: string; malware: boolean }>(path: string, all: T[]) {
+  const owners = [path, overview.folders!.find((f) => f.path === path)?.part_of];
+  const mark = (v: T) => (v.malware ? undefined : marks.find((m) => owners.includes(m.project) && m.ecosystem === v.ecosystem && m.package === v.package && m.advisory === v.advisory));
+  return { problems: all.filter((v) => !mark(v)), not_relevant: all.flatMap((v) => { const m = mark(v); return m ? [{ ...v, reason: m.reason, from: m.project }] : []; }) };
+}
 const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com' });
 const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python' };
 const flag = new URLSearchParams(location.search).get('state');
@@ -28,7 +48,7 @@ const overview: Overview = {
   ],
   blocked: [{ ecosystem: 'npm', package: 'quillbox-logger', version: '1.0.4', project: base + 'harbor-web', tool: 'container', reason: 'malware', advisory: 'MAL-0000-0000', at: now - (flag === 'bad' ? 60 : 19 * H) }],
   not_set_up: [{ tool: 'Studio > java', project: base + 'lantern-android', host: 'repo.maven.apache.org', at: now - H }],
-  problems: 3, fixable: 2, malware: [],
+  problems: problems.length, fixable: problems.filter((v) => v.fixed_in).length, malware: [],
   folders: [{ path: base + 'harbor-web-cart', name: '', part_of: base + 'harbor-web', kind: 'worktree' }, { path: '/private/tmp/agent/app', name: 'Upload test', part_of: base + 'harbor-web', kind: 'scratch' }],
 };
 const day = (i: number) => new Date((now - i * D) * 1000).toLocaleDateString('sv-SE');
@@ -54,10 +74,21 @@ const MORE = ['café-orders', 'ferry-api', 'survey-notebooks', 'old/harbor-docs'
 /** Projects whose folder is gone (?state=deleted): one with nothing left, one still in time, one that malware keeps. */
 const deleted = ([['old-prototype', 6, []], ['spring-demo', 14, [problems[1]]], ['form-test', -3, [{ ...problems[2], malware: true, severity: 'Critical' }]]] as const).map(([name, days, found]) => (
   { path: base + name, gone: true, kept_until: now + days * D, ecosystems: ['npm'], packages: 40, last: now - 20 * D, problems: [...found] }));
+/** Many projects with all kinds of problems and long names: ?projects=60 */
+function many(n: number) {
+  const levels = ['Unknown', 'Low', 'Medium', 'High', 'Critical'];
+  return Array.from({ length: Math.max(0, n - 5) }, (_, i) => {
+    const path = base + (i === 3 ? 'release-notes-generator-for-the-whole-mobile-organisation' : i === 40 ? 'org.lantern.internal.experiments.checkout/a-very-long-folder-name-without-any-break-in-it-at-all' : `${MORE[i % MORE.length]}-${i + 1}`);
+    const count = i === 9 ? 38 : i % 4 === 3 ? 0 : (i % 5) + 1;
+    const all = Array.from({ length: count }, (_, k) => found(100 + i * 50 + k, 'npm', `sample-package-${k + 1}`, '1.0.0', levels[(i * 3 + k * (i % 3)) % (i % 7 === 2 ? 2 : i % 7 === 5 ? 3 : 5)], k % 3 === 2 ? null : '1.0.1', [path], (i === 9 && k === 0) || (i === 46 && k === 0)));
+    return { path, ecosystems: ['npm'], packages: 20 + i * 3, last: now - (i + 1) * 7 * H, problems: all };
+  });
+}
 export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, fingerprint: true, tools: [
     { name: 'Gradle', file: '/Users/me/.gradle/gradle.properties', lines: ['systemProp.javax.net.ssl.trustStore=/Library/GuardianShield/java-trust.jks'], state: 'change', why: '' },
     { name: 'uv', file: '/Users/me/.config/uv/uv.toml', lines: [], state: 'ready', why: '' }] };
+  if (name === 'skill_state') return [['Claude Code', '.claude'], ['Codex and others', '.agents'], ['Gemini CLI', '.gemini']].map(([agent, f]) => ({ agent, file: `/Users/me/${f}/skills/guardian-shield/SKILL.md`, state: flag === 'new' ? 'missing' : 'ready' }));
   if (name === 'import_state') return { folders: [], usual: ['/Users/me/Development', '/Users/me/Projects'], at: flag === 'new' ? null : now - 3 * H, projects: 41, packages: 8210, running: false };
   if (name === 'theme') return args.name ?? 'system';
   if (name !== 'ask') return null;
@@ -74,13 +105,21 @@ export function answer(name: string, args: Record<string, any>): unknown {
       const state = new URLSearchParams(location.search).get('details');
       if (state) return sampleDetails(state, c);
       const all = problems.filter((p) => p.package === c.package).map(report);
-      return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version: c.version, page: 'https://example.com', update_to: c.version ? (all[0]?.fixed_in ?? null) : null, reports: all, uses: [{ project: base + 'lantern-android', version: '2.14.0', first: now - 9 * D, last: now - H }, { project: base + 'ferry-api', version: '2.14.0', first: now - 9 * D, last: now - 3 * D }] };
+      const not_relevant = marks.filter((m) => m.ecosystem === c.ecosystem && m.package === c.package).map(({ project, advisory, reason }) => ({ project, advisory, reason }));
+      return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version: c.version, page: 'https://example.com', not_relevant, update_to: c.version ? (all[0]?.fixed_in ?? null) : null, reports: all, uses: [{ project: base + 'lantern-android', version: '2.14.0', first: now - 9 * D, last: now - H }, { project: base + 'ferry-api', version: '2.14.0', first: now - 9 * D, last: now - 3 * D }] };
     }
     case 'advisories': return { more: false, found: problems.filter((p) => p.package.includes(c.search)).map((p, i) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, affected: i ? [] : [p.version], used: true })) };
-    case 'projects': return { projects: ['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })).concat(flag === 'deleted' ? deleted : []) };
+    case 'projects': return { projects: ['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })).concat(many(Number(new URLSearchParams(location.search).get('projects')) || 0), flag === 'deleted' ? deleted : []).map((p) => ({ ...p, ...judged(p.path, p.problems) })) };
+    case 'not-relevant': {
+      marks = marks.filter((m) => !(m.project === c.project && m.ecosystem === c.ecosystem && m.package === c.package && m.advisory === c.advisory));
+      if (c.reason !== null) marks.push({ project: c.project, ecosystem: c.ecosystem, package: c.package, advisory: c.advisory, reason: c.reason });
+      return { ok: true };
+    }
     case 'statistics': return { now, step: c.days > 90 ? 'month' : 'day', series: Array.from({ length: 30 }, (_, i) => ({ at: c.days > 90 ? day(i * 30).slice(0, 7) : day(i), ecosystem: 'npm', kind: 'checked', n: i % 7 < 2 ? 12 : 200 + ((i * 97) % 260) })).concat([{ at: day(3), ecosystem: 'maven', kind: 'checked', n: 88 }, { at: day(3), ecosystem: 'npm', kind: 'waited', n: 2 }, { at: day(3), ecosystem: 'npm', kind: 'blocked', n: 1 }]),
       ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90][i], first: [210, 96, 40, 9][i], held: [6, 9, 3, 1][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1][i] })), projects: [{ project: base + 'lantern-android', n: 3180 }, { project: base + 'harbor-web', n: 1860 }] };
     case 'history': return { now, changed_at: null, entries: [
+      { id: 5, at: now - 300, actor: 'a person', action: 'relevant-again', detail: 'GHSA-xxxx-sample-5 for pebble-colors in /Users/me/Development/harbor-web' },
+      { id: 4, at: now - 600, actor: 'a person', action: 'not-relevant', detail: 'GHSA-xxxx-sample-5 for pebble-colors in /Users/me/Development/harbor-web: Only used while building' },
       { id: 3, at: now - 900, actor: 'a person, with a fingerprint', action: 'allow', detail: 'npm mapgrid 3.0.1' },
       { id: 2, at: now - H, actor: 'zsh > claude > guardian', action: 'request', detail: 'cargo lattice-serde 0.9.3: Clears the advisory' },
       { id: 1, at: now - D, actor: 'the service', action: 'start', detail: 'version 0.0.1' }] };
