@@ -24,6 +24,10 @@ pub trait Ecosystem: Sync {
     fn id(&self) -> &'static str;
     /// Name shown to people.
     fn name(&self) -> &'static str;
+    /// Whether it is shown before anything of this kind was seen on the Mac.
+    fn shown_at_first(&self) -> bool {
+        false
+    }
     /// Ecosystem name in OSV data. Empty if there is none about it.
     fn osv(&self) -> &'static str;
     /// Public hosts that serve metadata or packages.

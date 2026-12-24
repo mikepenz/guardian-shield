@@ -12,6 +12,13 @@ export function span(seconds: number): string {
   if (s < 2 * DAY) return plural(Math.round(s / HOUR), 'hour');
   return plural(Math.round(s / DAY), 'day');
 }
+/** As the Finder counts: a thousand makes the next unit. */
+export function size(bytes: number) {
+  const units = ['bytes', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  for (; bytes >= 999.5 && i < units.length - 1; i++) bytes /= 1000;
+  return `${bytes.toLocaleString('en-US', { maximumFractionDigits: i > 1 && bytes < 100 ? 1 : 0 })} ${units[i]}`;
+}
 export const ago = (at: number, now: number) => (now - at < MINUTE ? 'just now' : `${span(now - at)} ago`);
 export const date = (at: number) => new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' });
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

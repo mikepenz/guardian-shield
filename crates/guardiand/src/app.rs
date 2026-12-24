@@ -8,6 +8,7 @@ use crate::{
     peer::App,
     pin, process,
     repositories::{Found, Repositories},
+    shown::shown,
 };
 use guardian_core::{
     DAY, Reason, Store,
@@ -17,7 +18,7 @@ use guardian_core::{
     store::{Finding, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
-use guardian_registry::{ALL, by_id};
+use guardian_registry::by_id;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc, time::Duration};
@@ -328,20 +329,21 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     let waiting = store.waiting(now)?;
     let since = now - DAY;
     let rows = store.query(
-        "SELECT eco, (at - ?1) / 3600, result IN ('ok','warn'), result, COUNT(*), COUNT(DISTINCT project) FROM event
+        "SELECT eco, (at - ?1) / 3600, result IN ('ok','warn'), result, COUNT(*), SUM(bytes) FROM event
          WHERE at > ?1 AND result != 'untrusted' GROUP BY 1, 2, 4",
         [since],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?)),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?)),
     )?;
     let projects: HashMap<String, i64> = store
         .query("SELECT eco, COUNT(DISTINCT project) FROM event WHERE at > ?1 AND project != '' GROUP BY 1", [since], |r| Ok((r.get(0)?, r.get(1)?)))?
         .into_iter()
         .collect();
-    let lanes: Vec<Value> = ALL
+    let bytes: i64 = rows.iter().filter(|r| r.2).map(|r| r.5).sum();
+    let lanes: Vec<Value> = shown(store)?
         .iter()
         .map(|e| {
             let (mut bars, mut marks) = ([0i64; 24], Vec::new());
-            for (_, hour, passed, result, n) in rows.iter().filter(|r| r.0 == e.id()) {
+            for (_, hour, passed, result, n, _) in rows.iter().filter(|r| r.0 == e.id()) {
                 let hour = (*hour).clamp(0, 23);
                 if *passed {
                     bars[hour as usize] += n;
@@ -369,7 +371,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     status["off"] = store.policy().off.into();
     status["paused_until"] = paused_until(store, now)?.into();
     Ok(json!({
-        "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "waiting": waiting, "blocked": blocked, "not_set_up": control::not_set_up(store, now - 7 * DAY)?,
+        "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "bytes": bytes, "waiting": waiting, "blocked": blocked, "not_set_up": control::not_set_up(store, now - DAY)?,
         "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
@@ -572,7 +574,7 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
     let used: HashMap<String, i64> = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM used WHERE gone = 0) GROUP BY 1")?.into_iter().collect();
     let projects = count("SELECT project, COUNT(*) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 500")?;
     Ok(json!({ "total": total, "packages": rows,
-        "ecosystems": ALL.iter().map(|e| json!({ "id": e.id(), "name": e.name(), "n": used.get(e.id()).unwrap_or(&0) })).collect::<Vec<_>>(),
+        "ecosystems": shown(store)?.iter().map(|e| json!({ "id": e.id(), "name": e.name(), "n": used.get(e.id()).unwrap_or(&0) })).collect::<Vec<_>>(),
         "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n })).collect::<Vec<_>>() }))
 }
 
@@ -643,34 +645,57 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
     // A year is shown by month.
     let (form, step) = if days > 90 { ("%Y-%m", "month") } else { ("%Y-%m-%d", "day") };
     let series = store.query(
-        "SELECT strftime(?2, at, 'unixepoch', 'localtime'), eco, CASE WHEN result IN ('ok','warn') THEN 'checked' WHEN result IN ('too-new','unknown-date','unsigned','other-signer') THEN 'waited' ELSE 'blocked' END, COUNT(*)
+        "SELECT strftime(?2, at, 'unixepoch', 'localtime'), eco, CASE WHEN result IN ('ok','warn') THEN 'checked' WHEN result IN ('too-new','unknown-date','unsigned','other-signer') THEN 'waited' ELSE 'blocked' END, COUNT(*), SUM(bytes)
          FROM event WHERE at > ?1 AND result != 'untrusted' GROUP BY 1, 2, 3 ORDER BY 1",
         (since, form),
-        |r| Ok(json!({ "at": r.get::<_, String>(0)?, "ecosystem": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "n": r.get::<_, i64>(3)? })),
+        |r| Ok(json!({ "at": r.get::<_, String>(0)?, "ecosystem": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "n": r.get::<_, i64>(3)?, "bytes": r.get::<_, i64>(4)? })),
     )?;
     let count = |sql: &str| -> Result<HashMap<String, i64>, Error> { Ok(store.query(sql, [since], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect()) };
     let checked = count("SELECT eco, COUNT(*) FROM event WHERE at > ?1 AND result IN ('ok','warn') GROUP BY 1")?;
     let first = count("SELECT eco, COUNT(*) FROM (SELECT eco FROM used GROUP BY eco, package, version HAVING MIN(first) > ?1 AND MAX(count) > 0) GROUP BY 1")?;
     let held = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM held WHERE first > ?1) GROUP BY 1")?;
     let malware = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM event WHERE at > ?1 AND result = 'malware') GROUP BY 1")?;
+    let bytes = count("SELECT eco, SUM(bytes) FROM event WHERE at > ?1 AND result IN ('ok','warn') GROUP BY 1")?;
     let mut problems: HashMap<&str, std::collections::HashSet<(String, String)>> = HashMap::new();
     for f in findings(store, None)? {
         problems.entry(f.ecosystem).or_default().insert((f.package, f.version));
     }
     let of = |m: &HashMap<String, i64>, id: &str| *m.get(id).unwrap_or(&0);
-    let ecosystems: Vec<Value> = ALL
+    let ecosystems: Vec<Value> = shown(store)?
         .iter()
         .map(|e| {
             let id = e.id();
-            json!({ "id": id, "name": e.name(), "checked": of(&checked, id), "first": of(&first, id), "held": of(&held, id), "malware": of(&malware, id), "problems": problems.get(id).map_or(0, |p| p.len()) })
+            json!({ "id": id, "name": e.name(), "checked": of(&checked, id), "bytes": of(&bytes, id), "first": of(&first, id), "held": of(&held, id), "malware": of(&malware, id), "problems": problems.get(id).map_or(0, |p| p.len()) })
         })
         .collect();
     let busiest = store.query(
-        "SELECT project, COUNT(*) FROM event WHERE at > ?1 AND project != '' AND result IN ('ok','warn') GROUP BY 1 ORDER BY 2 DESC LIMIT 6",
+        "SELECT project, COUNT(*), SUM(bytes) FROM event WHERE at > ?1 AND project != '' AND result IN ('ok','warn') GROUP BY 1 ORDER BY 2 DESC LIMIT 6",
         [since],
-        |r| Ok(json!({ "project": r.get::<_, String>(0)?, "n": r.get::<_, i64>(1)? })),
+        |r| Ok(json!({ "project": r.get::<_, String>(0)?, "n": r.get::<_, i64>(1)?, "bytes": r.get::<_, i64>(2)? })),
     )?;
-    Ok(json!({ "now": now, "step": step, "series": series, "ecosystems": ecosystems, "projects": busiest }))
+    Ok(json!({ "now": now, "step": step, "series": series, "ecosystems": ecosystems, "projects": busiest, "traffic": traffic(store, since)? }))
+}
+
+/// How much came through, and how much of that had come before, which a cache that lasts could have saved.
+fn traffic(store: &Store, since: i64) -> Result<Value, Error> {
+    // One row for each file that came through whole, or in parts, which all count as one.
+    const FILES: &str = "SELECT eco, package, version, file, COUNT(*) AS n, SUM(bytes) AS total, SUM(bytes) - MAX(bytes) AS again,
+         json_group_array(DISTINCT project) FILTER (WHERE project != '') AS projects
+         FROM event WHERE at > ?1 AND bytes > 0 AND result IN ('ok','warn') GROUP BY 1,2,3,4";
+    let (total, first) = store
+        .query("SELECT COALESCE(SUM(bytes), 0), MIN(at) FROM event WHERE at > ?1 AND bytes > 0 AND result IN ('ok','warn')", [since], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)))?
+        .pop()
+        .unwrap_or_default();
+    let again: i64 = store.query(&format!("SELECT COALESCE(SUM(again), 0) FROM ({FILES}) WHERE file != ''"), [since], |r| r.get(0))?.pop().unwrap_or(0);
+    let rows = store.query(&format!("{FILES} HAVING file != '' AND n > 1 ORDER BY again DESC LIMIT 10"), [since], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(7)?))
+    })?;
+    let mut repeated = Vec::with_capacity(rows.len());
+    for (eco, package, version, file, n, bytes, projects) in rows {
+        let projects: Vec<String> = serde_json::from_str(&projects)?;
+        repeated.push(json!({ "ecosystem": eco, "name": name(&eco), "package": package, "version": version, "file": file, "n": n, "bytes": bytes, "projects": projects }));
+    }
+    Ok(json!({ "total": total, "again": again, "since": first, "repeated": repeated }))
 }
 
 pub fn history(store: &Store, since: i64) -> Result<Value, Error> {
@@ -687,6 +712,7 @@ fn known(key: &str) -> bool {
 fn settings(store: &Store, now: i64) -> Result<Value, Error> {
     let pattern = |t: &Trust| json!({ "ecosystem": t.eco, "name": name(&t.eco), "pattern": t.pattern });
     let policy = store.policy();
+    let kinds = shown(store)?;
     let approvals: Vec<Value> = store
         .approvals(now)?
         .into_iter()
@@ -697,8 +723,8 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "block_critical": policy.block_critical,
         "off": policy.off,
         "require_https": policy.require_https,
-        "signed": ALL.iter().filter_map(|e| Some((e, e.signed_by()?))).map(|(e, by)| json!({ "ecosystem": e.id(), "name": e.name(), "text": by, "on": policy.signed.iter().any(|s| s == e.id()) })).collect::<Vec<_>>(),
-        "waits": ALL.iter().map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": !policy.hasty.iter().any(|h| h == e.id()), "usual": e.waits() })).collect::<Vec<_>>(),
+        "signed": kinds.iter().filter_map(|e| Some((e, e.signed_by()?))).map(|(e, by)| json!({ "ecosystem": e.id(), "name": e.name(), "text": by, "on": policy.signed.iter().any(|s| s == e.id()) })).collect::<Vec<_>>(),
+        "waits": kinds.iter().map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": !policy.hasty.iter().any(|h| h == e.id()), "usual": e.waits() })).collect::<Vec<_>>(),
         "detailed_log": store.setting(DETAILED)?.is_some_and(|v| v != 0),
         "pin": pin::is_set(store)?,
         "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
@@ -709,7 +735,7 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "denied": policy.denied.iter().map(pattern).collect::<Vec<_>>(),
         "unsigned": policy.unsigned.iter().map(pattern).collect::<Vec<_>>(),
         "approvals": approvals,
-        "registries": ALL.iter().flat_map(|e| e.registries().iter().map(|r| json!({ "ecosystem": e.id(), "name": r.name, "host": r.hosts[0] }))).collect::<Vec<_>>(),
+        "registries": kinds.iter().flat_map(|e| e.registries().iter().map(|r| json!({ "ecosystem": e.id(), "name": r.name, "host": r.hosts[0] }))).collect::<Vec<_>>(),
         "version": env!("CARGO_PKG_VERSION"),
     }))
 }
@@ -764,6 +790,46 @@ mod tests {
 
     fn event(package: &str, version: &str, result: &'static str, published: Option<i64>) -> Event {
         Event { at: now() - 60, eco: "npm", package: package.into(), version: version.into(), result, project: SHOP.clone(), tool: "npm".into(), published, ..Default::default() }
+    }
+
+    #[test]
+    fn only_kinds_that_were_seen_are_shown_and_repeated_files_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let ids = |v: &Value| v.as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(ids(&run(json!({ "command": "overview" }))["lanes"]), ["maven", "npm"], "a new Mac");
+        let file = |file: &str, bytes: i64| Event { eco: "cargo", file: file.into(), bytes, ..event("a", "1.0.0", "ok", None) };
+        // The last one was a part of a file.
+        for e in [file("a.crate", 100), file("a.crate", 100), file("a.crate", 100), file("b.crate", 7), file("", 5), file("", 5)] {
+            store.record(e);
+        }
+        let s = run(json!({ "command": "statistics", "days": 7 }));
+        assert_eq!(ids(&s["ecosystems"]), ["cargo"]);
+        assert_eq!((&s["traffic"]["total"], &s["traffic"]["again"], &s["ecosystems"][0]["bytes"]), (&json!(317), &json!(200), &json!(317)));
+        let r = s["traffic"]["repeated"].as_array().unwrap();
+        assert_eq!((r.len(), &r[0]["file"], &r[0]["n"], &r[0]["bytes"], &r[0]["projects"]), (1, &json!("a.crate"), &json!(3), &json!(300), &json!([*SHOP])));
+        assert_eq!(run(json!({ "command": "overview" }))["bytes"], json!(317));
+    }
+
+    #[test]
+    fn a_refused_certificate_is_forgotten_once_the_program_downloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let refused = |ago: i64, eco: &'static str, tool: &str| Event {
+            at: now() - ago, eco, result: "untrusted", detail: "registry.example".into(), project: SHOP.clone(), tool: tool.into(), ..Default::default()
+        };
+        let tools = || {
+            let o = answer(&store, serde_json::from_value(json!({ "command": "overview" })).unwrap()).unwrap();
+            o["not_set_up"].as_array().unwrap().iter().map(|t| t["tool"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        // The download of `event` is by npm, a minute ago.
+        for e in [refused(2 * DAY, "maven", "gradle"), refused(90, "npm", "npm"), refused(90, "maven", "npm"), event("a", "1.0.0", "ok", None)] {
+            store.record(e);
+        }
+        assert_eq!(tools(), ["npm"], "only the one for Maven: the other works now, and Gradle's was long ago");
+        store.record(refused(10, "npm", "npm"));
+        assert_eq!(tools(), ["npm", "npm"], "refused again after that download");
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod pin;
 mod plain;
 mod process;
 mod repositories;
+mod shown;
 mod sni;
 
 use guardian_core::{Store, store::Event};

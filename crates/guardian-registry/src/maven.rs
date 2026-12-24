@@ -25,6 +25,7 @@ const M2: Cache = Cache { folder: ".m2/repository", depth: 16, read: Read::Named
 impl Ecosystem for Maven {
     fn id(&self) -> &'static str { "maven" }
     fn name(&self) -> &'static str { "Gradle" }
+    fn shown_at_first(&self) -> bool { true }
     fn osv(&self) -> &'static str { "Maven" }
     fn hosts(&self) -> &'static [&'static str] { &["repo.maven.apache.org", "repo1.maven.org", "dl.google.com", "plugins.gradle.org"] }
     fn root(&self) -> (&'static str, &'static str) { ("repo1.maven.org", "/maven2/") }

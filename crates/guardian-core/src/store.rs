@@ -37,8 +37,9 @@ CREATE TABLE IF NOT EXISTS checked(source TEXT, package TEXT, file TEXT, version
 CREATE TABLE IF NOT EXISTS listing(id INTEGER PRIMARY KEY, key TEXT UNIQUE, etag TEXT, modified TEXT, gzip INTEGER, fresh_until INTEGER, used INTEGER, body BLOB);
 CREATE TABLE IF NOT EXISTS used(eco TEXT, package TEXT, version TEXT, project TEXT, first INTEGER, last INTEGER, count INTEGER,
   PRIMARY KEY(eco, package, version, project)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, at INTEGER, eco TEXT, package TEXT, version TEXT, result TEXT, detail TEXT, project TEXT, tool TEXT);
+CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, at INTEGER, eco TEXT, package TEXT, version TEXT, result TEXT, detail TEXT, project TEXT, tool TEXT, file TEXT NOT NULL DEFAULT '', bytes INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS event_at ON event(at);
+CREATE INDEX IF NOT EXISTS event_eco ON event(eco);
 CREATE TABLE IF NOT EXISTS alert(eco TEXT, package TEXT, version TEXT, advisory TEXT, malware INTEGER, at INTEGER, done INTEGER DEFAULT 0,
   PRIMARY KEY(eco, package, version, advisory)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS held(eco TEXT, package TEXT, version TEXT, project TEXT, tool TEXT, first INTEGER, last INTEGER, published INTEGER,
@@ -114,6 +115,10 @@ pub struct Event {
     pub tool: String,
     /// Set when a version waits for its age.
     pub published: Option<i64>,
+    /// Of a file that came through whole, so that the same one can be told from others of its version.
+    pub file: String,
+    /// How much of it came through.
+    pub bytes: i64,
 }
 
 /// A newer version was left out of a listing. Nobody has asked for exactly this one.
@@ -222,6 +227,9 @@ impl Store {
         }
         if write.prepare("SELECT why FROM held").is_err() {
             write.execute_batch("ALTER TABLE held ADD COLUMN why TEXT NOT NULL DEFAULT ''")?;
+        }
+        if write.prepare("SELECT bytes FROM event").is_err() {
+            write.execute_batch("ALTER TABLE event ADD COLUMN file TEXT NOT NULL DEFAULT ''; ALTER TABLE event ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0")?;
         }
         let policy = load_policy(&write)?;
         let mut own = open(path)?;
@@ -563,6 +571,12 @@ impl Store {
             }
         }
     }
+    /// Whether anything of this kind was ever downloaded, found on the Mac or asked for.
+    pub fn seen(&self, eco: &str) -> Result<bool> {
+        const ANY: &str = "SELECT EXISTS(SELECT 1 FROM used WHERE eco=?1) OR EXISTS(SELECT 1 FROM held WHERE eco=?1) OR EXISTS(SELECT 1 FROM event WHERE eco=?1)";
+        Ok(self.query(ANY, [eco], |r| r.get(0))?.pop().unwrap_or(false))
+    }
+
     /// Waits until everything recorded so far is stored.
     pub fn flush(&self) {
         let (tx, rx) = mpsc::sync_channel(1);
@@ -1011,8 +1025,8 @@ fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
                 if held {
                     continue;
                 }
-                tx.prepare_cached("INSERT INTO event(at,eco,package,version,result,detail,project,tool) VALUES(?,?,?,?,?,?,?,?)")?
-                    .execute(params![e.at, e.eco, e.package, e.version, e.result, e.detail, e.project, e.tool])?;
+                tx.prepare_cached("INSERT INTO event(at,eco,package,version,result,detail,project,tool,file,bytes) VALUES(?,?,?,?,?,?,?,?,?,?)")?
+                    .execute(params![e.at, e.eco, e.package, e.version, e.result, e.detail, e.project, e.tool, e.file, e.bytes])?;
                 if matches!(e.result, "ok" | "warn") {
                     tx.prepare_cached("INSERT INTO used(eco,package,version,project,first,last,count) VALUES(?1,?2,?3,?4,?5,?5,1) ON CONFLICT DO UPDATE SET last=?5, count=count+1, gone=0")?
                         .execute(params![e.eco, e.package, e.version, e.project, e.at])?;

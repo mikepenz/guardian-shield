@@ -1,16 +1,22 @@
 <script lang="ts">
   import { call } from '../lib/api';
+  import { failed, remedy } from '../lib/failed';
   import Icon from '../lib/Icon.svelte';
   import { uninstall } from '../lib/uninstall/uninstall.svelte';
   import { connect } from '../lib/start/connect';
   import ToolList from '../lib/start/ToolList.svelte';
   import { app, fail, go, inspect, openSettings, outdated, toast, turnOn } from '../lib/state.svelte';
+  import { ago, folder, plural } from '../lib/text';
 
   const s = $derived(app.setup);
   let busy = $state(false);
   $effect(() => { void app.version; void inspect(); });
+  const failures = $derived(failed(app.data?.not_set_up ?? []));
   const change = $derived(s?.tools.filter((t) => t.state === 'change') ?? []);
+  const connected = $derived(s?.tools.filter((t) => t.state === 'ready').map((t) => t.name) ?? []);
   const ready = $derived(!!s && s.service && s.trusted && s.extension === 'on' && !s.extension_old && !change.length);
+
+  const where = (projects: string[]) => projects.length ? ` in ${folder(projects[0])}${projects.length > 1 ? ` and ${plural(projects.length - 1, 'other project', 'other projects')}` : ''}` : '';
 
   async function run(name: string, done: string) {
     busy = true;
@@ -20,15 +26,25 @@
   }
   const disconnect = () => (app.sheet = {
     title: 'Disconnect your tools?', bad: true, button: 'Disconnect',
-    text: 'Only the lines that Guardian Shield added are removed from the files. As long as protection is on, Gradle, Maven, Node and uv can’t download packages without them.',
+    text: `Only the lines that Guardian Shield added are removed from the files. As long as protection is on, these can’t download packages without them: ${connected.join(', ')}.`,
     done: () => run('setup_undo', 'Your tools are disconnected'),
   });
 </script>
 
 {#snippet step(done: boolean, title: string, text: string)}<Icon name={done ? 'check' : 'warn'} tone={done ? 'ok' : 'held'} /><span class="m"><b>{title}</b><small>{text}</small></span>{/snippet}
 
-<div class="head"><div><h1>{ready ? 'Everything is connected.' : outdated() ? 'One more step.' : 'Let’s connect your Mac.'}</h1><p class="lead">{!ready && outdated() ? 'The app is new, but a part that runs outside of it is still the old version. Update it below.' : 'Guardian Shield checks every package before it reaches your Mac. You can undo all of this.'}</p></div></div>
+<div class="head"><div><h1>{ready ? failures.length ? 'Your tools are connected.' : 'Everything is connected.' : outdated() ? 'One more step.' : 'Let’s connect your Mac.'}</h1><p class="lead">{!ready && outdated() ? 'The app is new, but a part that runs outside of it is still the old version. Update it below.' : ready && failures.length ? 'Some programs still didn’t accept the certificate, so their downloads failed.' : 'Guardian Shield checks every package before it reaches your Mac. You can undo all of this.'}</p></div></div>
 {#if s}
+  {#if failures.length}
+    <section class="sec">
+      <header><h3>Failed downloads</h3><span>Last 24 hours</span></header>
+      <div class="card">
+        {#each failures as f (f.tool)}
+          <div class="row">{@render step(false, `${f.tool}${where(f.projects)}, ${ago(f.at, app.data!.now)}`, `${remedy(f.tool)} Refused for ${f.hosts.join(', ')}.`)}</div>
+        {/each}
+      </div>
+    </section>
+  {/if}
   <section class="sec">
     <header><h3>Protection</h3></header>
     <div class="card">
@@ -44,7 +60,7 @@
   </section>
   {#if s.installed}
     <section class="sec">
-      <header><h3>Your tools</h3><span>Cargo needs no change</span></header>
+      <header><h3>Your tools</h3>{#if app.data?.lanes.some((l) => l.id === 'cargo')}<span>Cargo needs no change</span>{/if}</header>
       <ToolList tools={s.tools} />
     </section>
     <div class="acts sec" style="margin-top:-14px">

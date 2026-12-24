@@ -16,6 +16,7 @@ const FULL: &str = "application/json";
 impl Ecosystem for Npm {
     fn id(&self) -> &'static str { "npm" }
     fn name(&self) -> &'static str { "npm" }
+    fn shown_at_first(&self) -> bool { true }
     fn osv(&self) -> &'static str { "npm" }
     fn hosts(&self) -> &'static [&'static str] { &["registry.npmjs.org"] }
     // Yarn asks for the first by default.

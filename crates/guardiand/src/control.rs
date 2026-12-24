@@ -72,9 +72,14 @@ pub fn protection(store: &Store) -> Result<String, Error> {
     Ok(store.state(STATE)?.as_deref().map_or("unknown", |s| s.split(' ').next().unwrap_or_default()).to_owned())
 }
 
-/// Tools that ended the connection when they saw our certificate, and still would.
+/// Tools that ended the connection when they saw our certificate, and still would. One that has downloaded for the same
+/// project and ecosystem since then works by now.
 pub fn not_set_up(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
-    let mut all = store.query("SELECT tool, project, detail, MAX(at) FROM event WHERE at > ?1 AND result = 'untrusted' GROUP BY 1,2,3 ORDER BY 4 DESC LIMIT 50", [since], |r| {
+    const STILL: &str = "SELECT tool, project, detail, at FROM
+         (SELECT tool, project, eco, detail, MAX(at) AS at FROM event WHERE at > ?1 AND result = 'untrusted' GROUP BY 1,2,3,4) f
+         WHERE NOT EXISTS(SELECT 1 FROM event e WHERE e.at > f.at AND e.result IN ('ok','warn') AND e.tool = f.tool AND e.project = f.project AND e.eco = f.eco)
+         ORDER BY 4 DESC LIMIT 50";
+    let mut all = store.query(STILL, [since], |r| {
         Ok(json!({"tool": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?, "host": r.get::<_, String>(2)?, "at": r.get::<_, i64>(3)?}))
     })?;
     all.retain(|v| !exceptions::settles(v["tool"].as_str().unwrap_or_default(), v["host"].as_str().unwrap_or_default()));

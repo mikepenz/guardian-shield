@@ -848,7 +848,9 @@ impl Engine {
             _ => None,
         };
         let engine = self.clone();
-        let done = move |outcome: Result<(), _>| {
+        // A part of a file says nothing about how often the file was fetched.
+        let file = if all { item.file.clone() } else { String::new() };
+        let done = move |outcome: Result<(), _>, size: u64| {
             guardian_log::debug!(package = event.package, version = event.version, ecosystem = event.eco, project = event.project, ok = outcome.is_ok(), "downloaded");
             match outcome {
                 Err(Failure { result, detail }) => {
@@ -857,11 +859,11 @@ impl Engine {
                 }
                 // Read for versions that are never used.
                 Ok(()) if !counts => return,
-                Ok(()) => {}
+                Ok(()) => (event.file, event.bytes) = (file, size as i64),
             }
             engine.store.record(event);
         };
-        Ok(response.map(|inner| Body::Checked(Box::new(CheckedBody { inner, seal, held: None, done: Some(Box::new(done)) }))))
+        Ok(response.map(|inner| Body::Checked(Box::new(CheckedBody { inner, seal, held: None, size: 0, done: Some(Box::new(done)) }))))
     }
 
     /// Date and checksum of a file, from the database or the listing.

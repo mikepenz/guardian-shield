@@ -16,7 +16,7 @@ export interface Folder { path: string; name: string; part_of: string; kind: '' 
 export interface Overview {
   now: number; folders?: Folder[];
   status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number };
-  lanes: Lane[]; waiting: Waiting[]; blocked: Blocked[]; not_set_up: { tool: string; project: string; host: string; at: number }[];
+  lanes: Lane[]; bytes?: number; waiting: Waiting[]; blocked: Blocked[]; not_set_up: { tool: string; project: string; host: string; at: number }[];
   problems: number; fixable: number; malware: Problem[];
 }
 export interface Package {
@@ -37,9 +37,14 @@ export interface Import { folders: string[]; usual: string[]; at: number | null;
 export type Marked = Problem & { reason: string; from: string };
 export interface Project { path: string; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[] }
 export interface Statistics {
-  now: number; step: 'day' | 'month'; series: { at: string; ecosystem: string; kind: 'checked' | 'waited' | 'blocked'; n: number }[];
-  ecosystems: { id: string; name: string; checked: number; first: number; held: number; malware: number; problems: number }[];
-  projects: { project: string; n: number }[];
+  now: number; step: 'day' | 'month'; series: { at: string; ecosystem: string; kind: 'checked' | 'waited' | 'blocked'; n: number; bytes?: number }[];
+  ecosystems: { id: string; name: string; checked: number; bytes?: number; first: number; held: number; malware: number; problems: number }[];
+  projects: { project: string; n: number; bytes?: number }[];
+  /** Sizes, which an older service does not count. `since` is the first download with a size. */
+  traffic?: {
+    total: number; again: number; since: number | null;
+    repeated: { ecosystem: string; name: string; package: string; version: string; file: string; n: number; bytes: number; projects: string[] }[];
+  };
 }
 /** One setting that every kind of package has its own answer for. */
 export interface Choice { ecosystem: string; name: string; on: boolean; usual?: boolean; text?: string }

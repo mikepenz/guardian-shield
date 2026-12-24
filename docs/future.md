@@ -26,6 +26,7 @@ Save the rules of the app as one file: waiting time, trusted publishers, approva
 
 ## Certificates in container image builds
 `container run` gets the certificate through a wrapper. `container build` does not: commands in a Dockerfile that download packages fail with a certificate error, unless the image already trusts the certificate.
+- The wrapper is a zsh function. Scripts in bash and apps call `container` directly and get no certificate, unless they use `guardian container` themselves.
 - Possible: a build secret with the certificate, or a changed copy of the Dockerfile. The certificate must not end up in an image that is published.
 
 ## Swift packages

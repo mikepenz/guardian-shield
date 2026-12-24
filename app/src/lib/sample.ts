@@ -38,6 +38,7 @@ const flag = new URLSearchParams(location.search).get('state');
 const overview: Overview = {
   now,
   status: { protection: flag === 'off' ? 'off' : flag === 'offline' ? 'unknown' : 'on', off: flag === 'off', paused_until: flag?.startsWith('paused') ? now + 800 : null, wait_days: 7, packages: 1204, advisories: 275484 },
+  bytes: 1_284_000_000,
   lanes: [
     { id: 'maven', name: NAMES.maven, bars: [38, 22, 0, 14, 61, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 47, 112, 38, 52, 19], marks: [{ hour: 20, bad: false }], projects: 2 },
     { id: 'npm', name: NAMES.npm, bars: [0, 0, 0, 0, 0, 74, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 58, 8, 31], marks: [{ hour: 5, bad: true }, { hour: 23, bad: false }], projects: 1 },
@@ -164,7 +165,10 @@ export function answer(name: string, args: Record<string, any>): unknown {
       return { ok: true };
     }
     case 'statistics': return { now, step: c.days > 90 ? 'month' : 'day', series: Array.from({ length: 30 }, (_, i) => ({ at: c.days > 90 ? day(i * 30).slice(0, 7) : day(i), ecosystem: 'npm', kind: 'checked', n: i % 7 < 2 ? 12 : 200 + ((i * 97) % 260) })).concat([{ at: day(3), ecosystem: 'maven', kind: 'checked', n: 88 }, { at: day(3), ecosystem: 'npm', kind: 'waited', n: 2 }, { at: day(3), ecosystem: 'npm', kind: 'blocked', n: 1 }]),
-      ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90, 12, 0][i], first: [210, 96, 40, 9, 5, 0][i], held: [6, 9, 3, 1, 0, 0][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1, 0, 0][i] })), projects: [{ project: base + 'lantern-android', n: 3180 }, { project: base + 'harbor-web', n: 1860 }] };
+      ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90, 12, 0][i], bytes: [4_810_000_000, 912_000_000, 610_000_000, 74_000_000, 14_000_000, 0][i], first: [210, 96, 40, 9, 5, 0][i], held: [6, 9, 3, 1, 0, 0][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1, 0, 0][i] })), projects: [{ project: base + 'lantern-android', n: 3180, bytes: 4_810_000_000 }, { project: base + 'harbor-web', n: 1860, bytes: 912_000_000 }],
+      traffic: { total: 6_420_000_000, again: 2_150_000_000, since: now - 12 * D, repeated: [
+        { ecosystem: 'maven', name: NAMES.maven, package: 'io.kestrel:kestrel-compiler', version: '2.3.0', file: 'kestrel-compiler-2.3.0.jar', n: 14, bytes: 812_000_000, projects: [base + 'lantern-android', base + 'tide-cli', base + 'harbor-web'] },
+        { ecosystem: 'npm', name: 'npm', package: 'pebble-colors', version: '4.1.0', file: 'pebble-colors-4.1.0.tgz', n: 9, bytes: 3_400_000, projects: [base + 'harbor-web'] }] } };
     case 'history': return { now, changed_at: null, entries: [
       { id: 5, at: now - 300, actor: 'a person', action: 'relevant-again', detail: 'GHSA-xxxx-sample-5 for pebble-colors in /Users/me/Development/harbor-web' },
       { id: 4, at: now - 600, actor: 'a person', action: 'not-relevant', detail: 'GHSA-xxxx-sample-5 for pebble-colors in /Users/me/Development/harbor-web: Only used while building' },

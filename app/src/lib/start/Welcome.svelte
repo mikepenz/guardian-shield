@@ -5,18 +5,21 @@
 
 <script lang="ts">
   import Icon from '../Icon.svelte';
+  import { app } from '../state.svelte';
   import Page from './Page.svelte';
   import type { Props } from './step';
 
   let { next }: Props = $props();
+  // Before the service runs, nothing was seen yet.
+  const kinds = $derived(app.data?.lanes.map((l) => l.name) ?? ['Gradle', 'npm']);
   const PATHS = [['ok', 'check', 'Passed on'], ['held', 'approvals', 'New: waits 7 days'], ['bad', 'stop', 'Malware: blocked']] as const;
 </script>
 
 <Page title="Packages are checked before they reach your Mac." lead="Guardian Shield sits between your developer tools and the places they download from.">
   <figure class="card">
-    <figcaption class="vh">A package from npm, Cargo, Gradle or Python is checked first. Then it is passed on to your Mac, waits 7 days because it is new, or is blocked because it is known malware.</figcaption>
+    <figcaption class="vh">A package from {kinds.join(' or ')} is checked first. Then it is passed on to your Mac, waits 7 days because it is new, or is blocked because it is known malware.</figcaption>
     <div class="flow" aria-hidden="true">
-      <small>npm, Cargo, Gradle, Python</small><span class="gate top"><Icon name="shield" size={30} /></span><small class="right">Your Mac</small>
+      <small>{kinds.join(', ')}</small><span class="gate top"><Icon name="shield" size={30} /></span><small class="right">Your Mac</small>
       {#each PATHS as [tone, icon, text], i}
         <span class="way in" style="--i:{i}"><Icon name="packages" size={19} /><i></i></span>
         <span class="gate {tone}" style="--i:{i}"><Icon name={icon} size={17} /></span>

@@ -4,7 +4,7 @@
   import Icon from '../lib/Icon.svelte';
   import { rise } from '../lib/motion';
   import Seg from '../lib/Seg.svelte';
-  import { folder, home } from '../lib/text';
+  import { date, folder, home, plural, size } from '../lib/text';
 
   let days = $state(30);
   let data = $state<Statistics | null>(null);
@@ -21,7 +21,7 @@
   function of(key: string) {
     const day = data!.series.filter((s) => s.at === key), all = (kind: string) => day.filter((s) => s.kind === kind).reduce((a, s) => a + s.n, 0);
     const parts = data!.ecosystems.map((e) => ({ name: e.name, n: day.filter((s) => s.kind === 'checked' && s.ecosystem === e.id).reduce((a, s) => a + s.n, 0) })).filter((p) => p.n).sort((a, b) => b.n - a.n);
-    return { n: all('checked'), waited: all('waited'), blocked: all('blocked'), parts };
+    return { n: all('checked'), bytes: day.filter((s) => s.kind === 'checked').reduce((a, s) => a + (s.bytes ?? 0), 0), waited: all('waited'), blocked: all('blocked'), parts };
   }
   let at = $state(-1);
   const said = (b: (typeof bars)[number]) => `${b.name}: ${n(b.n)} files checked${b.waited ? `, ${n(b.waited)} had to wait` : ''}${b.blocked ? `, ${n(b.blocked)} blocked` : ''}`;
@@ -69,6 +69,7 @@
             <b>{b.name}</b>
             <dl>
               <dt>Files checked</dt><dd>{n(b.n)}</dd>
+              {#if b.bytes}<dt>Size</dt><dd>{size(b.bytes)}</dd>{/if}
               {#each b.parts as p}<dt class="in">{p.name}</dt><dd>{n(p.n)}</dd>{/each}
               {#if b.waited}<dt class="held">Had to wait</dt><dd>{n(b.waited)}</dd>{/if}
               {#if b.blocked}<dt class="bad">Blocked</dt><dd>{n(b.blocked)}</dd>{/if}
@@ -83,19 +84,42 @@
     <header><h3>By ecosystem</h3></header>
     <div class="card">
       <table>
-        <thead><tr><th>Ecosystem</th><th>Checked</th><th class="barcol"><span class="vh">Share</span></th><th>Had to wait</th><th>Malware</th><th>Known problems now</th></tr></thead>
+        <thead><tr><th>Ecosystem</th><th>Checked</th><th class="barcol"><span class="vh">Share</span></th>{#if data.traffic?.total}<th>Size</th>{/if}<th>Had to wait</th><th>Malware</th><th>Known problems now</th></tr></thead>
         <tbody>
           {#each data.ecosystems as e (e.id)}
-            <tr><th scope="row"><button class="link" onclick={() => go('packages', '', 'all', e.id)}>{e.name}</button></th><td>{n(e.checked)}</td><td class="barcol"><i style="width:{(e.checked / most) * 100}%"></i></td><td>{n(e.held)}</td><td>{n(e.malware)}</td><td>{n(e.problems)}</td></tr>
+            <tr><th scope="row"><button class="link" onclick={() => go('packages', '', 'all', e.id)}>{e.name}</button></th><td>{n(e.checked)}</td><td class="barcol"><i style="width:{(e.checked / most) * 100}%"></i></td>{#if data.traffic?.total}<td style="white-space:nowrap">{e.bytes ? size(e.bytes) : '–'}</td>{/if}<td>{n(e.held)}</td><td>{n(e.malware)}</td><td>{n(e.problems)}</td></tr>
           {/each}
         </tbody>
       </table>
     </div>
   </section>
+  {#if data.traffic?.total}
+    {@const t = data.traffic}
+    <section class="sec">
+      <header><h3>Traffic</h3>{#if t.since}<span>Package files, sizes counted since {date(t.since)}</span>{/if}</header>
+      <div class="card figs">
+        <div><b>{size(t.total)}</b><small>came through</small></div>
+        <div><b>{size(t.again)}</b><small>of it had come through before</small></div>
+      </div>
+    </section>
+    {#if t.repeated.length}
+      <section class="sec">
+        <header><h3>Downloaded again and again</h3><span>A cache that lasts between builds would save this</span></header>
+        <div class="card">
+          {#each t.repeated as r (`${r.ecosystem} ${r.package} ${r.version} ${r.file}`)}
+            <button class="row" onclick={() => (app.details = { ecosystem: r.ecosystem, package: r.package, version: r.version })}>
+              <span class="m"><b>{r.package} {r.version}</b><small>{r.name}, {r.file}{r.projects.length ? `, in ${folder(r.projects[0])}${r.projects.length > 1 ? ` and ${plural(r.projects.length - 1, 'other project', 'other projects')}` : ''}` : ''}</small></span>
+              <span class="num tag">{n(r.n)} times, {size(r.bytes)}</span><Icon name="chev" size={14} tone="dim" />
+            </button>
+          {/each}
+        </div>
+      </section>
+    {/if}
+  {/if}
   {#if data.projects.length}
     <section class="sec">
       <header><h3>Busiest projects</h3></header>
-      <div class="card">{#each data.projects as p}<button class="row" onclick={() => go('packages', '', 'all', 'all', p.project)}><span class="m"><b>{folder(p.project)}</b><small class="path">{home(p.project)}</small></span><span class="num tag">{n(p.n)} files</span><Icon name="chev" size={14} tone="dim" /></button>{/each}</div>
+      <div class="card">{#each data.projects as p}<button class="row" onclick={() => go('packages', '', 'all', 'all', p.project)}><span class="m"><b>{folder(p.project)}</b><small class="path">{home(p.project)}</small></span><span class="num tag">{n(p.n)} files{p.bytes ? `, ${size(p.bytes)}` : ''}</span><Icon name="chev" size={14} tone="dim" /></button>{/each}</div>
     </section>
   {/if}
 {/if}

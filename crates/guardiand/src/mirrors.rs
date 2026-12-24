@@ -3,6 +3,7 @@
 //! The database knows the address and the kind of login. The secret itself is only in the keychain, together with the
 //! server it was entered for, so it can never be sent to another one.
 
+use crate::shown::shown;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use guardian_core::Store;
 use guardian_proxy::{Engine, Error, Mirror};
@@ -147,16 +148,23 @@ impl Mirrors {
         Ok(Self { store, engine, secrets, errors: errors.into() })
     }
 
-    /// Every registry, for the app.
+    /// Every registry of the kinds that are shown, and every one that has a mirror, for the app.
     pub fn all(&self) -> Result<Value, Error> {
+        let kinds: Vec<_> = shown(&self.store)?.iter().map(|e| e.id()).collect();
         let errors = self.errors.lock().unwrap_or_else(|e| e.into_inner());
-        let row = |(eco, r): (&str, &Registry)| {
+        let row = |(eco, r): (&str, &Registry)| -> Result<Value, Error> {
             let s = saved(&self.store, r.hosts[0])?;
             let url = s.as_ref().map(|s| s.url.clone());
             let s = s.unwrap_or_else(|| Saved { login: "none".into(), ..Default::default() });
             Ok(json!({ "ecosystem": eco, "registry": r.hosts[0], "name": r.name, "url": url, "login": s.login, "user": s.user, "error": errors.get(r.hosts[0]) }))
         };
-        registries().map(row).collect()
+        let mut rows = Vec::new();
+        for (eco, r) in registries() {
+            if kinds.contains(&eco) || saved(&self.store, r.hosts[0])?.is_some() {
+                rows.push(row((eco, r))?);
+            }
+        }
+        Ok(rows.into())
     }
 
     /// Without an address, the public registry is used again.
