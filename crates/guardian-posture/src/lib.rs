@@ -6,6 +6,7 @@
 mod checks {
     pub mod mac;
     pub mod sudo;
+    pub mod tools;
 }
 #[cfg(test)]
 mod testing;
@@ -65,6 +66,10 @@ pub trait Check: Sync {
     fn pane(&self) -> Option<&'static str> {
         None
     }
+    /// Whether there is something to check, such as a tool that is installed. `look` leaves out the others.
+    fn applies(&self, _: &Mac) -> bool {
+        true
+    }
     fn run(&self, mac: &Mac) -> io::Result<Outcome>;
 }
 
@@ -79,10 +84,17 @@ pub struct Group {
 pub const SUDO: Group = checks::sudo::GROUP;
 /// Settings of macOS that every user can read.
 pub const MAC: Group = checks::mac::GROUP;
+/// How the package managers of a person are set up. Needs a `Mac` with a home folder.
+pub const TOOLS: Group = checks::tools::GROUP;
+
+/// What a person can read about their own Mac: macOS, and the package managers they use.
+pub fn mine(home: &Path) -> Vec<Finding> {
+    [look(&Mac::this(), MAC), look(&Mac::of(home), TOOLS)].into_iter().flatten().collect()
+}
 
 /// The page of System Settings for a check.
 pub fn pane(id: &str) -> Option<&'static str> {
-    [SUDO, MAC].iter().flat_map(|g| g.checks).find(|c| c.id() == id)?.pane()
+    [SUDO, MAC, TOOLS].iter().flat_map(|g| g.checks).find(|c| c.id() == id)?.pane()
 }
 
 /// What a program said, on both of its channels.
@@ -110,29 +122,67 @@ fn ask(program: &str, args: &[&str]) -> io::Result<Said> {
     Ok(Said { ok: out.status.success(), text })
 }
 
+/// The folders where programs are usually installed. Apps are started without the PATH of a terminal.
+const PROGRAMS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+const OWN_PROGRAMS: [&str; 8] =
+    [".local/bin", ".volta/bin", ".bun/bin", "Library/pnpm", "Library/pnpm/bin", ".cargo/bin", ".npm-global/bin", ".yarn/bin"];
+
 /// Where to look. Tests use a folder and answers of their own.
 pub struct Mac {
     root: PathBuf,
     ask: fn(&str, &[&str]) -> io::Result<Said>,
+    /// The home folder of a person. `None` if only the system is looked at.
+    home: Option<PathBuf>,
+    /// The folders that programs are looked for in.
+    programs: Vec<PathBuf>,
 }
 
 impl Mac {
+    /// The system only.
     pub fn this() -> Self {
-        Self { root: "/".into(), ask }
+        Self { root: "/".into(), ask, home: None, programs: Vec::new() }
+    }
+    /// The system, and what the person with this home folder has set up.
+    pub fn of(home: &Path) -> Self {
+        let mut programs: Vec<_> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+        programs.extend(PROGRAMS.map(PathBuf::from));
+        programs.extend(OWN_PROGRAMS.map(|p| home.join(p)));
+        // A relative entry would depend on the folder that we happen to be in.
+        programs.retain(|p| p.is_absolute());
+        Self { home: Some(home.to_owned()), programs, ..Self::this() }
     }
     fn path(&self, absolute: &Path) -> PathBuf {
         self.root.join(absolute.strip_prefix("/").unwrap_or(absolute))
     }
+    /// A path in the home folder.
+    fn home(&self, relative: &str) -> Option<PathBuf> {
+        Some(self.home.as_ref()?.join(relative))
+    }
+    fn has(&self, relative: &str) -> bool {
+        self.home(relative).is_some_and(|p| self.path(&p).exists())
+    }
+    /// The file behind a program, with links followed. It is where it really is, so it is not passed to `path` again.
+    fn program(&self, name: &str) -> Option<PathBuf> {
+        self.programs.iter().filter_map(|dir| fs::canonicalize(self.path(&dir.join(name))).ok()).find(|p| p.is_file())
+    }
     /// `None` if there is no such file.
-    fn read(&self, absolute: &str) -> io::Result<Option<String>> {
-        match fs::read(self.path(Path::new(absolute))) {
-            Ok(text) => Ok(Some(String::from_utf8_lossy(&text).into_owned())),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
+    fn read(&self, absolute: impl AsRef<Path>) -> io::Result<Option<String>> {
+        read(&self.path(absolute.as_ref()))
+    }
+    /// `None` if there is no such file, or no home folder.
+    fn read_home(&self, relative: &str) -> io::Result<Option<String>> {
+        self.home(relative).map_or(Ok(None), |p| self.read(p))
     }
     fn ask(&self, program: &str, args: &[&str]) -> io::Result<Said> {
         (self.ask)(program, args)
+    }
+}
+
+fn read(file: &Path) -> io::Result<Option<String>> {
+    match fs::read(file) {
+        Ok(text) => Ok(Some(String::from_utf8_lossy(&text).into_owned())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -159,7 +209,7 @@ pub fn look(mac: &Mac, group: Group) -> Vec<Finding> {
     };
     // Most of the time goes into waiting for programs.
     std::thread::scope(|s| {
-        let all: Vec<_> = group.checks.iter().map(|c| s.spawn(move || find(*c))).collect();
+        let all: Vec<_> = group.checks.iter().filter(|c| c.applies(mac)).map(|c| s.spawn(move || find(*c))).collect();
         all.into_iter().filter_map(|t| t.join().ok()).collect()
     })
 }
@@ -170,7 +220,7 @@ mod tests {
 
     #[test]
     fn every_check_has_words_and_a_key_of_its_own() {
-        let all: Vec<_> = [SUDO, MAC].iter().flat_map(|g| g.checks.iter().map(|c| (g.id, *c))).collect();
+        let all: Vec<_> = [SUDO, MAC, TOOLS].iter().flat_map(|g| g.checks.iter().map(|c| (g.id, *c))).collect();
         for (i, (group, c)) in all.iter().enumerate() {
             assert!(c.id().starts_with(group) && !c.title().is_empty() && c.why().ends_with('.'), "{}", c.id());
             assert!(all[..i].iter().all(|(_, o)| o.id() != c.id()));
