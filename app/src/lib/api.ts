@@ -9,8 +9,10 @@ export interface Waiting {
 export interface Blocked { ecosystem: string; package: string; version: string; project: string; tool: string; reason: string; advisory: string; at: number }
 export interface Lane { id: string; name: string; bars: number[]; marks: { hour: number; bad: boolean }[]; projects: number }
 export interface Problem { ecosystem: string; package: string; version: string; advisory: string; malware: boolean; severity: string; fixed_in: string | null; projects: string[] }
+/** What is known about a project folder besides its path. */
+export interface Folder { path: string; name: string; part_of: string; kind: '' | 'worktree' | 'scratch' | 'chosen' }
 export interface Overview {
-  now: number;
+  now: number; folders?: Folder[];
   status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number };
   lanes: Lane[]; waiting: Waiting[]; blocked: Blocked[]; not_set_up: { tool: string; project: string; host: string; at: number }[];
   problems: number; fixable: number; malware: Problem[];

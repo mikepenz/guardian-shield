@@ -221,3 +221,5 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
 .toast { max-width: min(560px, 80%); border-radius: 16px; }
 .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } .parts div { display: grid; gap: 7px; justify-items: start; padding: 14px 16px; box-shadow: -1px 0 var(--line); } .parts small { color: var(--text-3); font-size: 12.5px; } .parts + .row { border-top: 1px solid var(--line); }
 .update { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); padding: 13px 16px; }
+.row.inner { padding-left: 34px; } .titled { display: flex; align-items: center; gap: 6px; } .naming { display: grid; gap: 14px; padding: 16px; margin-bottom: 14px; overflow: visible; } .path { overflow-wrap: anywhere; }
+.naming .pick { justify-self: start; }

@@ -11,6 +11,7 @@ const BSD_INFO_PPID: usize = 16; // offsetof(pbi_ppid)
 
 unsafe extern "C" {
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
+    fn proc_listallpids(buffer: *mut c_void, size: c_int) -> c_int;
     fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
 }
 
@@ -40,6 +41,43 @@ pub fn path(pid: i32) -> Option<String> {
 pub fn parent(pid: i32) -> Option<i32> {
     let b = info::<BSD_INFO_SIZE>(pid, PROC_PIDTBSDINFO)?;
     Some(u32::from_ne_bytes(b[BSD_INFO_PPID..BSD_INFO_PPID + 4].try_into().ok()?) as i32)
+}
+
+fn all() -> Vec<i32> {
+    // More room than macOS allows processes for one person.
+    let mut pids = vec![0i32; 16_384];
+    // SAFETY: the size is given in bytes and the kernel writes at most that many.
+    let n = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * size_of::<i32>()) as c_int) };
+    pids.truncate(n.max(0) as usize);
+    pids
+}
+
+/// Folders for things that do not last.
+pub fn is_temporary(path: &Path) -> bool {
+    ["/private/tmp", "/tmp", "/private/var/tmp", "/private/var/folders", "/var/folders"].iter().any(|t| path.starts_with(t))
+}
+
+/// The project someone works on while they use a temporary folder: that of the first parent that is somewhere else.
+/// Build services such as Gradle's have no such parent, so whoever else works in the folder is asked as well.
+pub fn owner(pid: Option<i32>, folder: &Path) -> Option<PathBuf> {
+    let above = |pid: i32| {
+        let parents = std::iter::successors(parent(pid), |p| parent(*p)).take_while(|p| *p > 1).take(24);
+        parents.filter_map(cwd).filter(|c| !is_temporary(c)).find_map(|c| project(&c)).map(|p| worktree(&p).unwrap_or(p))
+    };
+    pid.and_then(above).or_else(|| all().into_iter().filter(|p| cwd(*p).is_some_and(|c| c == folder)).find_map(above))
+}
+
+/// The repository a Git worktree was made from. Git writes it down on both sides, and both have to agree.
+pub fn worktree(dir: &Path) -> Option<PathBuf> {
+    let read = |p: &Path| std::fs::metadata(p).ok().filter(|m| m.is_file() && m.len() < 8192).and_then(|_| std::fs::read_to_string(p).ok());
+    let entry = dir.join(read(&dir.join(".git"))?.strip_prefix("gitdir:")?.trim());
+    let back = entry.join(read(&entry.join("gitdir"))?.trim());
+    if back.canonicalize().ok()? != dir.join(".git").canonicalize().ok()? {
+        return None;
+    }
+    let git = entry.parent().filter(|p| p.ends_with("worktrees"))?.parent()?.canonicalize().ok()?;
+    // Without a folder of its own it is a bare repository.
+    Some(if git.ends_with(".git") { git.parent()?.to_path_buf() } else { git })
 }
 
 /// Names from the oldest useful parent down to the process itself.
@@ -83,6 +121,41 @@ mod tests {
         assert_eq!(cwd(pid).unwrap(), std::env::current_dir().unwrap());
         assert_eq!(path(pid).unwrap(), std::env::current_exe().unwrap().to_string_lossy());
         assert_eq!(parent(pid).unwrap(), std::os::unix::process::parent_id() as i32);
+    }
+
+    #[test]
+    fn follows_a_worktree_back_only_if_both_sides_agree() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (main, tree) = (root.join("shop"), root.join("trees/new-cart"));
+        let git = |at: &Path, args: &[&str]| {
+            let clean = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
+            assert!(std::process::Command::new("git").current_dir(at).args(clean).args(args).output().unwrap().status.success(), "{args:?}");
+        };
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "-q"]);
+        git(&main, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&main, &["worktree", "add", "-q", tree.to_str().unwrap()]);
+        assert_eq!((worktree(&tree), worktree(&main)), (Some(main.clone()), None));
+        let liar = root.join("liar");
+        std::fs::create_dir(&liar).unwrap();
+        std::fs::copy(tree.join(".git"), liar.join(".git")).unwrap();
+        assert_eq!(worktree(&liar), None);
+    }
+
+    #[test]
+    fn a_temporary_folder_belongs_to_where_the_parent_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        assert!(is_temporary(&folder));
+        let mut child = std::process::Command::new("/bin/sleep").arg("30").current_dir(&folder).spawn().unwrap();
+        let mine = project(&std::env::current_dir().unwrap()).map(|p| worktree(&p).unwrap_or(p));
+        let found = (owner(Some(child.id() as i32), &folder), owner(None, &folder));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(mine.is_some());
+        assert_eq!(found, (mine.clone(), mine));
+        assert_eq!(owner(None, Path::new("/private/tmp/nobody-is-here")), None);
     }
 
     #[test]

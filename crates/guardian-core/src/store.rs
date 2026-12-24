@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS alert(eco TEXT, package TEXT, version TEXT, advisory 
   PRIMARY KEY(eco, package, version, advisory)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS held(eco TEXT, package TEXT, version TEXT, project TEXT, tool TEXT, first INTEGER, last INTEGER, published INTEGER,
   asked INTEGER, quiet INTEGER DEFAULT 0, note TEXT DEFAULT '', PRIMARY KEY(eco, package, version, project)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS folder(path TEXT PRIMARY KEY, name TEXT DEFAULT '', part_of TEXT DEFAULT '', kind TEXT DEFAULT '') WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, hash TEXT);
 PRAGMA user_version = 1;";
 
@@ -62,6 +63,18 @@ enum Job {
     Listing(String, Listing, i64),
     Fresh { key: String, until: i64, now: i64 },
     Flush(mpsc::SyncSender<()>),
+}
+
+/// What is known about a project folder besides its path.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Folder {
+    pub path: String,
+    /// The name a person gave it. Empty: the name of the folder.
+    pub name: String,
+    /// The folder of the project it belongs to, or empty.
+    pub part_of: String,
+    /// How that is known: `worktree`, `scratch`, or `chosen` by a person, which nothing else overrides.
+    pub kind: String,
 }
 
 /// One package download, allowed or not.
@@ -237,6 +250,35 @@ impl Store {
             before.clone_from(&e.hash);
         }
         Ok((all.into_iter().rev().filter(|e| e.at > since).collect(), broken))
+    }
+
+    pub fn folders(&self) -> Result<Vec<Folder>> {
+        self.query("SELECT path, name, part_of, kind FROM folder ORDER BY path", [], |r| Ok(Folder { path: r.get(0)?, name: r.get(1)?, part_of: r.get(2)?, kind: r.get(3)? }))
+    }
+    /// Remembers what a folder belongs to, unless that is known already.
+    pub fn link_folder(&self, path: &str, part_of: &str, kind: &str) -> Result<()> {
+        let new = lock(&self.write).execute(
+            "INSERT INTO folder(path, part_of, kind) VALUES(?1,?2,?3) ON CONFLICT DO UPDATE SET part_of=?2, kind=?3 WHERE kind = ''",
+            [path, part_of, kind],
+        )?;
+        if new > 0 {
+            self.tell();
+        }
+        Ok(())
+    }
+    pub fn is_linked(&self, path: &str) -> Result<bool> {
+        lock(&self.read).prepare_cached("SELECT 1 FROM folder WHERE path=? AND kind != ''")?.exists([path])
+    }
+    /// A person names a folder. `part_of` is only given if they changed it.
+    pub fn name_folder(&self, path: &str, name: &str, part_of: Option<&str>) -> Result<()> {
+        let c = lock(&self.write);
+        c.execute("INSERT INTO folder(path, name) VALUES(?1,?2) ON CONFLICT DO UPDATE SET name=?2", [path, name])?;
+        if let Some(p) = part_of {
+            c.execute("UPDATE folder SET part_of=?2, kind='chosen' WHERE path=?1", [path, p])?;
+        }
+        drop(c);
+        self.tell();
+        Ok(())
     }
 
     /// Bookkeeping that no decision depends on.

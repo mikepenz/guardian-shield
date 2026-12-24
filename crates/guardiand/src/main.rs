@@ -194,7 +194,7 @@ async fn from_extension(stream: UnixStream, server: server::Server, projects: Pr
     let mut line = String::new();
     tokio::time::timeout(Duration::from_secs(5), (&mut stream).take(4096).read_line(&mut line)).await??;
     let preface: Preface = serde_json::from_str(&line)?;
-    let origin = Process::new(preface.pid, projects);
+    let origin = Process::new(preface.pid, projects, server.clone());
     route(stream, Target::Address(preface.address), server, Arc::new(origin)).await
 }
 
@@ -211,7 +211,9 @@ async fn accept_containers(listener: TcpListener, network: containers::Network, 
         let _ = stream.set_nodelay(true);
         let (server, projects) = (server.clone(), projects.clone());
         tokio::spawn(async move {
-            let origin = Arc::new(containers::Container(projects.of(peer.ip()).await));
+            let project = projects.of(peer.ip()).await;
+            tokio::task::block_in_place(|| link(server.store(), None, Path::new(&project), Path::new(&project)));
+            let origin = Arc::new(containers::Container(project));
             if let Err(e) = route(stream, Target::Redirected(peer), server, origin).await {
                 guardian_log::warn!("a connection of a container failed: {e}");
             }
@@ -282,11 +284,27 @@ struct Process {
     /// Where it was when it connected. Short-lived tools can be gone when the answer arrives.
     start: Option<PathBuf>,
     projects: Projects,
+    server: server::Server,
+    /// The temporary folder that was looked at last. A connection can serve several projects one after the other.
+    linked: Mutex<PathBuf>,
+}
+
+/// Remembers which project a temporary folder is used for. That can only be seen while its programs run.
+fn link(store: &Store, pid: Option<i32>, cwd: &Path, project: &Path) {
+    let path = project.to_string_lossy();
+    if !process::is_temporary(project) || store.is_linked(&path).unwrap_or(true) {
+        return;
+    }
+    if let Some(owner) = process::owner(pid, cwd).filter(|o| o != project)
+        && let Err(e) = store.link_folder(&path, &owner.to_string_lossy(), "scratch")
+    {
+        guardian_log::warn!("could not remember a folder: {e}");
+    }
 }
 
 impl Process {
-    fn new(pid: i32, projects: Projects) -> Self {
-        Self { pid, tool: process::chain(pid).join(" > "), start: process::cwd(pid), projects }
+    fn new(pid: i32, projects: Projects, server: server::Server) -> Self {
+        Self { pid, tool: process::chain(pid).join(" > "), start: process::cwd(pid), projects, server, linked: Mutex::default() }
     }
 }
 
@@ -297,8 +315,16 @@ impl Origin for Process {
         if projects.len() > 4096 {
             projects.clear();
         }
-        let project = projects.entry(cwd).or_insert_with_key(|cwd| process::project(cwd).map(|p| p.display().to_string()).unwrap_or_default());
-        (project.clone(), self.tool.clone())
+        let project = projects.entry(cwd.clone()).or_insert_with_key(|cwd| process::project(cwd).map(|p| p.display().to_string()).unwrap_or_default()).clone();
+        drop(projects);
+        if process::is_temporary(Path::new(&project)) {
+            let mut linked = self.linked.lock().unwrap_or_else(|e| e.into_inner());
+            if *linked != cwd {
+                link(self.server.store(), Some(self.pid), &cwd, Path::new(&project));
+                *linked = cwd;
+            }
+        }
+        (project, self.tool.clone())
     }
 }
 

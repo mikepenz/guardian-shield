@@ -33,6 +33,8 @@ enum Command {
     /// Searches the whole advisory database.
     Advisories { search: String, ecosystem: Option<String> },
     Projects,
+    /// Names a project folder. Without `part_of`, what it belongs to stays as it is.
+    NameProject { path: String, name: String, part_of: Option<String> },
     Statistics { days: i64 },
     Settings,
     History { days: i64 },
@@ -117,6 +119,17 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         Command::Details { ecosystem, package, version } => details(store, &ecosystem, &package, &version),
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
         Command::Projects => projects(store),
+        Command::NameProject { path, name, part_of } => {
+            let folders = store.folders()?;
+            if let Some(p) = part_of.as_deref().filter(|p| !p.is_empty())
+                && (p == path || folders.iter().any(|f| (f.path == p && !f.part_of.is_empty()) || f.part_of == path))
+            {
+                return Err("A project that belongs to another one cannot have parts itself".into());
+            }
+            let name: String = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+            store.name_folder(&path, &name, part_of.as_deref())?;
+            done
+        }
         Command::Statistics { days } => statistics(store, days.clamp(1, 366), now),
         Command::Settings => settings(store, now),
         Command::History { days } => history(store, now - days * DAY),
@@ -226,16 +239,28 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
                 "tool": r.get::<_, String>(4)?, "reason": r.get::<_, String>(5)?, "advisory": r.get::<_, String>(6)?, "at": r.get::<_, i64>(7)? }))
         },
     )?;
+    find_worktrees(store)?;
     let findings = store.findings(None)?;
     let mut status = control::status(store)?;
     status["off"] = store.policy().off.into();
     status["paused_until"] = paused_until(store, now)?.into();
     Ok(json!({
-        "now": now, "status": status, "lanes": lanes, "waiting": waiting, "blocked": blocked, "not_set_up": control::not_set_up(store, now - 7 * DAY)?,
+        "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "waiting": waiting, "blocked": blocked, "not_set_up": control::not_set_up(store, now - 7 * DAY)?,
         "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
     }))
+}
+
+/// Looks for worktrees among the folders that nothing is known about yet.
+fn find_worktrees(store: &Store) -> Result<(), Error> {
+    let new = store.query("SELECT project FROM (SELECT DISTINCT project FROM used UNION SELECT project FROM held) WHERE project != '' AND project NOT IN (SELECT path FROM folder WHERE kind != '')", [], |r| r.get::<_, String>(0))?;
+    for path in new {
+        if let Some(main) = crate::process::worktree(std::path::Path::new(&path)) {
+            store.link_folder(&path, &main.to_string_lossy(), "worktree")?;
+        }
+    }
+    Ok(())
 }
 
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
@@ -524,6 +549,13 @@ mod tests {
         assert_eq!(run(json!({ "command": "packages", "search": "SHOP", "ecosystem": null, "state": "all" }))["packages"].as_array().unwrap().len(), 1);
         assert_eq!(run(json!({ "command": "packages", "search": "", "ecosystem": "cargo", "state": "blocked" }))["packages"], json!([]));
         assert_eq!(run(json!({ "command": "projects" }))["projects"][0]["packages"], 1);
+        run(json!({ "command": "name-project", "path": "/p/shop", "name": " Web shop " }));
+        store.link_folder("/p/shop", "/p/main", "worktree").unwrap();
+        run(json!({ "command": "name-project", "path": "/p/shop", "name": "Web shop", "part_of": "" }));
+        store.link_folder("/p/shop", "/p/main", "worktree").unwrap();
+        assert_eq!(run(json!({ "command": "overview" }))["folders"], json!([{ "path": "/p/shop", "name": "Web shop", "part_of": "", "kind": "chosen" }]), "a person has the last word");
+        let own = json!({ "command": "name-project", "path": "/p/shop", "name": "", "part_of": "/p/shop" });
+        assert!(answer(&store, serde_json::from_value(own).unwrap()).is_err());
         let s = run(json!({ "command": "statistics", "days": 7 }));
         assert_eq!((&s["series"][0]["n"], s["ecosystems"].as_array().unwrap().iter().map(|e| e["held"].as_i64().unwrap()).sum::<i64>()), (&json!(1), 2));
         assert!(explain(&store, "npm", "a", "1.1.0").unwrap()["explanation"].as_str().unwrap().contains("Approve it"));

@@ -96,7 +96,7 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
                 "open_alerts": count("SELECT COUNT(*) FROM alert WHERE done = ?1", 0)?,
             })
         }
-        Question::Vulnerabilities { project } => json!({ "vulnerabilities": store.findings(project.as_deref())? }),
+        Question::Vulnerabilities { project } => json!({ "vulnerabilities": store.findings(project.as_deref())?, "folders": store.folders()? }),
         Question::WhatsNew { since } => {
             store.flush();
             let since = since.unwrap_or(now() - DAY);

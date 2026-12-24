@@ -1,3 +1,5 @@
+import { app } from './state.svelte';
+
 const MINUTE = 60, HOUR = 3600, DAY = 86_400;
 
 export const plural = (n: number, one: string, many = one + 's') => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
@@ -13,8 +15,13 @@ export function span(seconds: number): string {
 export const ago = (at: number, now: number) => (now - at < MINUTE ? 'just now' : `${span(now - at)} ago`);
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 export const moment = (at: number, now: number) => (now - at < 20 * HOUR ? clock(at) : new Date(at * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
-/** The folder name is what people call a project. */
-export const folder = (path: string) => path.split('/').filter(Boolean).pop() ?? '';
+export const known = (path: string) => app.data?.folders?.find((f) => f.path === path);
+/** The name a person gave a project, or that of its folder, which is what people call it. */
+export const own = (path: string) => known(path)?.name || (path.split('/').filter(Boolean).pop() ?? '');
+/** The same, with the project it belongs to in front. */
+export const folder = (path: string) => { const of = known(path)?.part_of; return of ? `${own(of)} / ${own(path)}` : own(path); };
+/** Why a folder counts as part of a project. */
+export const relation = (path: string) => { const f = known(path); return f?.part_of ? `${{ worktree: 'Worktree', scratch: 'Scratch folder', chosen: 'Part', '': 'Part' }[f.kind]} of ${own(f.part_of)}` : ''; };
 export const home = (path: string) => path.replace(/^\/Users\/[^/]+/, '~');
 /** Shells only pass a command on. What is left says who started it. */
 export function chain(tool: string): string[] {
