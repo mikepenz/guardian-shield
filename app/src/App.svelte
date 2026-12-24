@@ -16,10 +16,13 @@
   import Projects from './screens/Projects.svelte';
   import Settings from './screens/Settings.svelte';
   import Setup from './screens/Setup.svelte';
+  import Start from './screens/Start.svelte';
+  import { starting } from './lib/start/first.svelte';
   import Statistics from './screens/Statistics.svelte';
+  import ThisMac from './screens/ThisMac.svelte';
 
-  const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['statistics', 'Statistics'], ['agents', 'Agents']];
-  const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, agents: Agents, settings: Settings, setup: Setup, history: History };
+  const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['statistics', 'Statistics'], ['mac', 'This Mac'], ['agents', 'Agents']];
+  const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, agents: Agents, settings: Settings, setup: Setup, history: History };
   const open = (hash: string) => { const [screen, chosen] = hash.split(':'); if (screen in SCREENS) go(screen as Screen, chosen && decodeURIComponent(chosen)); };
   open(location.hash.slice(1));
   on('go', (screen) => open(String(screen)));
@@ -38,6 +41,9 @@
 {/snippet}
 
 <div class="drag" data-tauri-drag-region></div>
+<!-- On a new Mac the first run takes the whole window. Until the state is known, a Mac without the service shows neither. -->
+{#if starting()}<Start />
+{:else if app.setup || app.running}
 <div class="win">
   <nav class="side" aria-label="Main" use:glide={'[aria-current]'}>
     <span class="thumb" aria-hidden="true" hidden></span>
@@ -61,6 +67,7 @@
     {#if outdated() && app.running && screen === 'overview'}<div class="callout held update"><Icon name="warn" /><span><b>One more step to finish the update.</b> A part of Guardian Shield is still the old version, so some screens don’t work yet.</span><button class="btn sm primary" disabled={app.updating} onclick={update}>{app.updating ? 'Updating…' : 'Update now'}</button></div>{/if}
     {#if app.data || ['setup', 'agents'].includes(screen)}<Current />{/if}</div>{/key}</main>
 </div>
+{/if}
 {#if app.details}<div class="floating" out:linger|global>{#key app.details}<Details />{/key}</div>{/if}
 {#if app.sheet}<div class="floating" out:linger|global><Sheet /></div>{/if}
 <div class="toast" class:on={app.toast} role="status" aria-live="polite" ontransitionend={() => { if (!app.toast) said = ''; }}>{app.toast || said}</div>

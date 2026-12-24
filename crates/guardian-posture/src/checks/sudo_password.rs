@@ -5,7 +5,7 @@ pub struct SudoPassword;
 
 impl Check for SudoPassword {
     fn id(&self) -> &'static str { "sudo-password" }
-    fn title(&self) -> &'static str { "Administrator rights need a password" }
+    fn title(&self) -> &'static str { "Password for administrator rights" }
     fn why(&self) -> &'static str { "With administrator rights, an agent or a bad package can turn off every protection of this Mac." }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {

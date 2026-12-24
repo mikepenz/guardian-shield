@@ -6,7 +6,7 @@ pub struct SudoTerminal;
 
 impl Check for SudoTerminal {
     fn id(&self) -> &'static str { "sudo-terminal" }
-    fn title(&self) -> &'static str { "Administrator rights stay in one terminal" }
+    fn title(&self) -> &'static str { "Administrator rights in other windows" }
     fn why(&self) -> &'static str { "Otherwise your password in one window also counts for an agent in another." }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {

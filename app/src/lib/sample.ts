@@ -1,5 +1,7 @@
 // Invented data for the preview build. None of it describes a real package.
 import type { Overview } from './api';
+import { start } from './start/sample';
+import { posture } from './mac/sample';
 const now = Math.floor(Date.now() / 1000), H = 3600, D = 24 * H, base = '/Users/me/Development/';
 const held = (ecosystem: string, name: string, version: string, age: number, project: string, more = {}) => ({
   ecosystem, package: name, version, project: base + project, tool: 'zsh > node', at: now - H, published: now - age, allowed_at: now - age + 7 * D,
@@ -65,9 +67,12 @@ function sampleDetails(state: string, c: Record<string, any>) {
   const projects = ['harbor-web', 'lantern-android/tools/release-notes-generator/packages/changelog-site', 'ferry-api', 'tide-cli', 'survey-notebooks'];
   const count = { many: 20, clean: 0, malware: 1 }[state] ?? 2;
   const version = state === 'whole' ? '' : state === 'commit' ? '0.0.0-20240101120000-abcdef123456' : '13.0.7';
+  // ?uses=0 or ?uses=1 for a version that no project or only one is known to use.
+  const limit = new URLSearchParams(location.search).get('uses');
   return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version, page: 'https://example.com',
+    not_relevant: marks.filter((m) => m.ecosystem === c.ecosystem && m.package === c.package),
     update_to: version && state !== 'nofix' && state !== 'malware' && reports.length ? '14.0.6' : null, reports,
-    uses: Array.from({ length: count }, (_, i) => ({ project: i === 6 ? '' : base + projects[(i + 1) % 5] + (i < 5 ? '' : `-${i}`), version: i % 2 ? '13.0.7' : '12.1.0', first: now - 9 * D, last: now - H - i * 7 * H })) };
+    uses: Array.from({ length: limit === null ? count : Number(limit) }, (_, i) => ({ project: i === 6 ? '' : base + projects[(i + 1) % 5] + (i < 5 ? '' : `-${i}`), version: i % 2 ? '13.0.7' : '12.1.0', first: now - 9 * D, last: now - H - i * 7 * H })) };
 }
 /** A long drop-down list: ?picks=20, or a short one: ?picks=2. */
 const MORE = ['café-orders', 'ferry-api', 'survey-notebooks', 'old/harbor-docs', 'release-notes', 'tools/tide-charts', 'atlas-ios', 'beacon-server', 'cove-sdk', 'delta-jobs', 'ember-cli', 'fathom-ui', 'gull-auth', 'inlet-proxy', 'jetty-web', 'keel-build', 'lagoon-data'];
@@ -84,17 +89,39 @@ function many(n: number) {
     return { path, ecosystems: ['npm'], packages: 20 + i * 3, last: now - (i + 1) * 7 * H, problems: all };
   });
 }
+/** Registries and their mirrors: ?state=mirrors starts with three. Kept until the page is loaded again.
+ *  An address with "offline" or "locked" in it saves with a warning, one with "cancel" acts as a cancelled fingerprint. */
+const mirrors = ([['npm', 'registry.npmjs.org', 'npm'], ['cargo', 'index.crates.io', 'crates.io'], ['pypi', 'pypi.org', 'PyPI'],
+  ['maven', 'repo.maven.apache.org', 'Maven Central'], ['maven', 'dl.google.com', 'Google Maven'], ['maven', 'plugins.gradle.org', 'Gradle plugins']] as const)
+  .map(([ecosystem, registry, name]) => ({ ecosystem, registry, name, url: null as string | null, login: 'none', user: '', error: null as string | null }));
+if (flag === 'mirrors') {
+  Object.assign(mirrors[0], { url: 'https://nexus.example.com/repository/npm', login: 'token' });
+  Object.assign(mirrors[2], { url: 'https://nexus.example.com/repository/pypi/simple', login: 'token', error: 'The saved login is gone from the keychain. Enter it again.' });
+  Object.assign(mirrors[3], { url: 'https://nexus.example.com/repository/maven-central', login: 'password', user: 'ci-reader' });
+}
+function setMirror({ registry, url, login }: Record<string, any>) {
+  if (url?.includes('cancel')) throw 'cancelled';
+  const m = mirrors.find((x) => x.registry === registry)!;
+  if (!url) Object.assign(m, { url, login: 'none', user: '', error: null });
+  else Object.assign(m, { url, error: null }, login.kind === 'keep' ? {} : { login: login.kind, user: login.user ?? '' });
+  return { ok: true, warning: url?.includes('offline') ? 'the mirror did not answer' : url?.includes('locked') ? 'the mirror refused access (401 Unauthorized)' : null };
+}
 export function answer(name: string, args: Record<string, any>): unknown {
+  const first = start(name, args);
+  if (first !== undefined) return first;
   if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, fingerprint: true, tools: [
     { name: 'Gradle', file: '/Users/me/.gradle/gradle.properties', lines: ['systemProp.javax.net.ssl.trustStore=/Library/GuardianShield/java-trust.jks'], state: 'change', why: '' },
     { name: 'uv', file: '/Users/me/.config/uv/uv.toml', lines: [], state: 'ready', why: '' }] };
-  if (name === 'skill_state') return [['Claude Code', '.claude'], ['Codex and others', '.agents'], ['Gemini CLI', '.gemini']].map(([agent, f]) => ({ agent, file: `/Users/me/${f}/skills/guardian-shield/SKILL.md`, state: flag === 'new' ? 'missing' : 'ready' }));
+  if (name === 'skill_state') return (flag === 'no-agents' ? [] : [['Claude Code', '.claude'], ['Codex', '.agents']]).map(([agent, f]) => ({ agent, file: `/Users/me/${f}/skills/guardian-shield/SKILL.md`, state: flag === 'new' ? 'missing' : 'ready' }));
   if (name === 'import_state') return { folders: [], usual: ['/Users/me/Development', '/Users/me/Projects'], at: flag === 'new' ? null : now - 3 * H, projects: 41, packages: 8210, running: false };
   if (name === 'theme') return args.name ?? 'system';
   if (name !== 'ask') return null;
   const c = args.command;
   switch (c.command) {
     case 'overview': return overview;
+    case 'posture': return posture(flag);
+    case 'mirrors': return mirrors.map((m) => ({ ...m }));
+    case 'set-mirror': return setMirror(c);
     case 'packages': if (new URLSearchParams(location.search).get('details') === 'long') return { total: 1, ecosystems: [], projects: [], packages: [{ ecosystem: 'maven', name: NAMES.maven, package: 'org.codehaus.plexus:plexus-utils', version: '13.0.7', projects: [], state: 'ok' }] };
     else return { total: 1204, ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, n: [640, 402, 131, 31][i] })), projects: ['lantern-android', 'harbor-web', 'tide-cli', ...MORE].slice(0, Number(new URLSearchParams(location.search).get('picks')) || 3).map((p, i) => ({ path: base + p, n: [318, 186, 64][i] ?? 40 - i })), packages: [
       ...problems.map((p, i) => ({ ...p, problems: i === 0 ? 2 : 1, name: NAMES[p.ecosystem], state: 'problem' })),

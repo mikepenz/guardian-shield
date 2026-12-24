@@ -79,4 +79,34 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 - "3 to fix" takes the look of its worst problem. Tooltip and screen reader say the split, and the project shows it in words above the list.
 - Projects sort by "Last active" or "Most severe": the number of each level is compared from the worst down, then the last activity. A project sorts by its worst folder. The choice is remembered.
 - One advisory of a package can be marked "not relevant" for a project, with a reason. It covers every version, and the project's worktrees and scratch folders. It leaves the list and the counts, can be taken back, and is never offered for malware.
+- It is marked in the details panel only. A row of "Known problems" is one button with its tag at the right edge, and no action of its own.
+- Opened from a project, the panel knows the project and the report: the report is tinted and scrolled to, "Not relevant…" asks why right there, and "Undo" takes it back. The summary counts what is left, and says so calmly when nothing is. The prompt for an agent leaves marked reports out.
+- Opened from elsewhere, it uses the one project that has the version, asks which one if there are several, and offers nothing if none is known.
+- Escape closes the question first, then the panel.
 - A long project list scrolls past the chosen project, which stays in place. In a narrow window the list scrolls by itself above it.
+
+## Mirrors
+
+- A section in Settings. While no mirror is set it is one line that says packages come from the public registries, and opens the list of registries. Most people never need it.
+- One form per registry, inline. The address has to be HTTPS. Sign-in is none, a token, or user name and password.
+- A saved token or password is never shown. It is kept by default, but only for the same server and user name.
+- Going back to the public registry warns first: a private package's name could be taken there by anyone.
+- A mirror that doesn't work is still saved, with a warning at its row. Downloads fail until it works, and never fall back to the public registry.
+
+## First run
+
+- On a Mac without the service, the whole window is a short sequence, one decision per step: what it does, background service and certificate, network extension, tools, extras, done. Later the Setup screen does repairs, updates and tools.
+- The step comes from the real state, so closing the app or a visit to System Settings goes on at the right place. Only the fact that the first run began is remembered.
+- "Not now" is offered for everything that protection does not need. The corner says "Not protected yet" until it is.
+- A failed or cancelled prompt keeps the step and says what to do.
+- Each step is a component in `app/src/lib/start/` that says when it is done and whether it can be left. Each extra decides whether it is offered. `screens/Start.svelte` only knows the list.
+- In the preview, `?start=welcome|service|extension|tools|extras|done` opens a step and `&fail=…` a failure, see `lib/start/sample.ts`.
+
+## This Mac
+
+- The title is one sentence for the worst finding: easy to get, could be safer, could not be checked, or set up well. "Set up well" also says what was looked at.
+- Findings, worst first. Weak and bad ones say why it matters and what to do. Good ones are one quiet line. What could not be checked has a grey question mark and never counts as good.
+- The app changes nothing. The person makes each change and can copy the command or line. The settings of sudo are only edited with `sudo visudo`, which checks them first.
+- No prompt for an agent here, ever. Agents can't see the results.
+- It checks again when the window gets the focus, so coming back from Terminal shows the result.
+- A new check needs nothing here. Steps for its fix go in `lib/mac/guides.ts`, the title sentences of a new group in `lib/mac/areas.ts`.

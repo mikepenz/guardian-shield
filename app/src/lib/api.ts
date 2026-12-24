@@ -47,6 +47,10 @@ export interface Settings {
   /** Days a project stays after its folder is gone. */
   keep_deleted: number;
 }
+/** A registry and the server that stands in for it, if any. `registry` is its first host and the key. */
+export interface Mirror { ecosystem: string; registry: string; name: string; url: string | null; login: 'none' | 'token' | 'password'; user: string; error: string | null }
+/** How to sign in to a mirror. `keep` stays with what is saved, which the app never gets to see. */
+export type Login = { kind: 'keep' } | { kind: 'none' } | { kind: 'token'; token: string } | { kind: 'password'; user: string; password: string };
 export interface History { now: number; changed_at: number | null; entries: { id: number; at: number; actor: string; action: string; detail: string }[] }
 export interface Setup {
   /** Runs, and is the one that came with this app. */
@@ -55,6 +59,9 @@ export interface Setup {
   extension_old: boolean; command: boolean; fingerprint: boolean;
   tools: { name: string; file: string; lines: string[]; state: 'ready' | 'change' | 'conflict'; why: string }[];
 }
+
+/** One thing about how well this Mac is set up. `fix` is empty if there is nothing to do. */
+export interface Finding { id: string; title: string; why: string; state: 'good' | 'weak' | 'bad' | 'unknown'; text: string; fix: string }
 
 /** A separate build with sample data, to look at every screen in a browser. */
 const preview = import.meta.env.MODE === 'preview';

@@ -1,18 +1,23 @@
 <script lang="ts">
   import { ask, type Details } from './api';
+  import { counting } from './details/marks';
   import Reports from './details/Reports.svelte';
   import Uses from './details/Uses.svelte';
   import Verdict from './details/Verdict.svelte';
   import Icon from './Icon.svelte';
   import { app, copy, fail, link } from './state.svelte';
+  import { folder } from './text';
 
   let d = $state<Details | null>(null);
   let box: HTMLElement | undefined = $state();
   let scroller: HTMLElement | undefined = $state();
   let scrolled = $state(false);
   const before = document.activeElement as HTMLElement | null;
-  // The panel is made new for every package, so the name is there before the answer.
-  const asked = app.details!.package;
+  let reports = $state<Reports>();
+  // The panel is made new for every package, so what was asked for is there before the answer, and stays while it leaves.
+  const { ecosystem, package: asked, version, project = '', advisory = '' } = app.details!;
+  /** The reports that count in the project the panel was opened from. */
+  const open = $derived(d ? counting(d, project) : []);
   // The group of a Maven name, or the scope of an npm one, is set smaller than the name itself.
   const [, group, name] = asked.match(/^(.*[:/])([^:/]+)$/) ?? ['', '', asked];
   const close = () => (app.details = null);
@@ -20,20 +25,38 @@
     void app.version;
     if (!app.details) return;
     let current = true;
-    void ask<Details>('details', { ...app.details }).then((a) => { if (current) d = a; }).catch((e) => { fail(e); close(); });
+    void ask<Details>('details', { ecosystem, package: asked, version }).then((a) => { if (current) d = a; }).catch((e) => { fail(e); close(); });
     return () => { current = false; };
   });
   // The part that scrolls has the focus, so arrow keys move it.
-  $effect(() => { scroller?.focus(); return () => before?.focus(); });
+  $effect(() => {
+    scroller?.focus();
+    return () => {
+      if (before?.isConnected) before.focus();
+      // What opened the panel is gone, and nothing else took the focus.
+      else if (document.activeElement === document.body) document.querySelector<HTMLElement>('.main button.row, .main input')?.focus();
+    };
+  });
+  /** A group of radio buttons is one stop, as it is everywhere else. */
+  const stop = (e: HTMLElement) => !(e instanceof HTMLInputElement && e.type === 'radio') || e === (box!.querySelector(`input[name="${e.name}"]:checked`) ?? box!.querySelector(`input[name="${e.name}"]`));
   function key(e: KeyboardEvent) {
     if (app.sheet) return;
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape' && !reports?.dismiss()) close();
     if (e.key !== 'Tab' || !box) return;
-    const all = [...box.querySelectorAll<HTMLElement>('button')], at = all.indexOf(document.activeElement as HTMLElement);
+    const all = [...box.querySelectorAll<HTMLElement>('button:not(:disabled), input')].filter(stop), active = document.activeElement!;
+    let to = all.indexOf(active as HTMLElement) + (e.shiftKey ? -1 : 1);
+    // From a place that is no stop, such as the report that was chosen, go on from there.
+    if (!all.includes(active as HTMLElement)) {
+      const after = all.findIndex((a) => active.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING);
+      to = (after < 0 ? all.length : after) - (e.shiftKey ? 1 : 0);
+    }
     e.preventDefault();
-    all[(at + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus();
+    all[(to + all.length) % all.length]?.focus();
   }
-  const prompt = (d: Details) => `Fix the known problems of ${d.package} ${d.version} (${d.ecosystem}). ${d.uses.length ? `It is used in:\n${d.uses.filter((u) => u.project).map((u) => `- ${u.project}`).join('\n')}\n` : ''}Guardian Shield found:\n${d.reports.map((r) => `- ${r.id} (${r.severity}): ${r.summary || 'malware'}`).join('\n')}\n${d.update_to ? `${d.update_to} is the lowest version without them.` : 'No version without them is known, so look for a replacement.'} Find out what requires it, update that, and run the tests. If a version is refused because it is too new, do not try to get around that.`;
+  const prompt = (d: Details) => {
+    const where = project ? [project] : d.uses.map((u) => u.project).filter(Boolean);
+    return `Fix the known problems of ${d.package} ${d.version} (${d.ecosystem}). ${where.length ? `It is used in:\n${where.map((p) => `- ${p}`).join('\n')}\n` : ''}Guardian Shield found:\n${open.map((r) => `- ${r.id} (${r.severity}): ${r.summary || 'malware'}`).join('\n')}\n${d.update_to ? `${d.update_to} is the lowest version without them.` : open.every((r) => r.fixed_in) && open.length < d.reports.length ? `They are fixed in: ${[...new Set(open.map((r) => r.fixed_in))].join(', ')}.` : 'No version without them is known, so look for a replacement.'} Find out what requires it, update that, and run the tests. If a version is refused because it is too new, do not try to get around that.`;
+  };
 </script>
 
 <svelte:window onkeydown={key} />
@@ -49,15 +72,15 @@
     </header>
     <div class="scroll" tabindex="-1" bind:this={scroller} onscroll={() => (scrolled = scroller!.scrollTop > 0)}>
       {#if d}
-        <Verdict {d} />
+        <Verdict {d} {open} where={folder(project)} />
         <div class="actions">
-          {#if d.version && d.reports.length}
+          {#if d.version && open.length}
             <button class="btn primary main-act" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
           {/if}
           <button class="btn" onclick={() => link(d!.page)}><Icon name="open" size={14} />Package page</button>
         </div>
         <Uses uses={d.uses} versions={!d.version} now={app.data?.now ?? Math.floor(Date.now() / 1000)} />
-        {#if d.reports.length}<Reports {d} />{/if}
+        {#if d.reports.length}<Reports bind:this={reports} {d} {project} {advisory} />{/if}
       {/if}
     </div>
   </div>

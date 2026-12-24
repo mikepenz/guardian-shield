@@ -3,6 +3,7 @@
   import Icon from '../lib/Icon.svelte';
   import Import from '../lib/Import.svelte';
   import Seg from '../lib/Seg.svelte';
+  import Mirrors from '../lib/settings/Mirrors.svelte';
   import { accent, ACCENTS, setAccent } from '../lib/accent.svelte';
   import { glide } from '../lib/motion';
   import { act, app, fail, go, inspect, isOff, outdated, refresh, toast, trust, turnOn, update } from '../lib/state.svelte';
@@ -114,6 +115,7 @@
       </div>
     </section>
   {/if}
+  <Mirrors />
   <section class="sec">
     <header><h3>Your approval</h3></header>
     <div class="card"><div class="row">

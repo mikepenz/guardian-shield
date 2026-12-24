@@ -1,8 +1,9 @@
 <script lang="ts">
   import { call } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
+  import { connect } from '../lib/start/connect';
+  import ToolList from '../lib/start/ToolList.svelte';
   import { app, fail, go, inspect, openSettings, outdated, toast, turnOn } from '../lib/state.svelte';
-  import { home } from '../lib/text';
 
   const s = $derived(app.setup);
   let busy = $state(false);
@@ -20,10 +21,6 @@
     title: 'Disconnect your tools?', bad: true, button: 'Disconnect',
     text: 'Only the lines that Guardian Shield added are removed from the files. As long as protection is on, Gradle, Maven, Node and uv can’t download packages without them.',
     done: () => run('setup_undo', 'Your tools are disconnected'),
-  });
-  const connect = () => (app.sheet = {
-    title: 'Change these files?', text: 'Only these lines are added, between two marks. Everything else in the files stays as it is, and the lines can be removed again.',
-    lines: change.map((t) => ({ file: home(t.file), add: t.lines })), button: 'Change files', done: () => run('setup_apply', 'Your tools are connected. Open a new terminal for them.'),
   });
 </script>
 
@@ -47,14 +44,10 @@
   {#if s.installed}
     <section class="sec">
       <header><h3>Your tools</h3><span>Cargo needs no change</span></header>
-      <div class="card">
-        {#each s.tools as t (t.name)}
-          <div class="row">{@render step(t.state === 'ready', t.name, t.state === 'conflict' ? t.why : home(t.file))}<span class="st {t.state === 'ready' ? 'ok' : 'held'}">{{ ready: 'Connected', change: 'Not connected', conflict: 'Needs you' }[t.state]}</span></div>
-        {:else}<p class="empty">No tool on this Mac needs a change.</p>{/each}
-      </div>
+      <ToolList tools={s.tools} />
     </section>
     <div class="acts sec" style="margin-top:-14px">
-      {#if change.length}<button class="btn primary" disabled={busy} onclick={connect}>Show changes</button>{/if}
+      {#if change.length}<button class="btn primary" disabled={busy} onclick={() => connect(s.tools, () => run('setup_apply', 'Your tools are connected. Open a new terminal for them.'))}>Show changes</button>{/if}
       {#if s.tools.some((t) => t.state === 'ready')}<button class="btn sm ghost" disabled={busy} onclick={disconnect}>Disconnect your tools…</button>{/if}
     </div>
   {/if}

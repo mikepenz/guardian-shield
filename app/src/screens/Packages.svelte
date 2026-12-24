@@ -37,7 +37,7 @@
 {#if data}
   <div class="card">
     {#each data.packages as p}
-      <button class="row" onclick={() => (app.details = { ecosystem: p.ecosystem, package: p.package, version: p.version })}>
+      <button class="row" onclick={() => (app.details = { ecosystem: p.ecosystem, package: p.package, version: p.version, project: app.project === 'all' ? undefined : app.project })}>
         <span class="eco">{p.name}</span>
         <span class="m"><b>{p.package} <span class="tag">{p.version}</span></b><small>{names(p.projects)}{(p.problems ?? 0) > 1 ? `, ${p.problems} known problems` : ''}</small></span>
         {#if p.state === 'problem'}

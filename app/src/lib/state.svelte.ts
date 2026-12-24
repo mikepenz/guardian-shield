@@ -1,6 +1,6 @@
 import { ask, call, explain, on, type Overview, type Setup, type Waiting } from './api';
 
-export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'agents' | 'settings' | 'setup' | 'history';
+export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'agents' | 'settings' | 'setup' | 'history';
 export interface Sheet { title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; add: string[] }[]; done: (days: number) => unknown }
 
 export const app = $state({
@@ -10,8 +10,8 @@ export const app = $state({
   filter: 'all',
   ecosystem: 'all',
   project: 'all',
-  /** The version whose details are open. */
-  details: null as { ecosystem: string; package: string; version: string } | null,
+  /** The version whose details are open. From a project's problems, also that project and the report that was chosen. */
+  details: null as { ecosystem: string; package: string; version: string; project?: string; advisory?: string } | null,
   running: true,
   data: null as Overview | null,
   setup: null as Setup | null,
@@ -47,10 +47,11 @@ export async function refresh() {
 }
 
 /** Does something and says so. The service tells when to show the result. */
-export async function act(done: string, command: string, args: Record<string, unknown> = {}) {
+export async function act<T = unknown>(done: string, command: string, args: Record<string, unknown> = {}, answered?: (answer: T) => void) {
   try {
-    await ask(command, args);
+    const answer = await ask<T>(command, args);
     toast(done);
+    answered?.(answer);
     await refresh();
     return true;
   } catch (e) {

@@ -1,16 +1,21 @@
 <script lang="ts">
-  import type { Details } from '../api';
+  import type { Details, Report } from '../api';
   import Icon from '../Icon.svelte';
   import { level, split, WORD, worst } from '../text';
 
-  let { d }: { d: Details } = $props();
-  const n = $derived(d.reports.length);
-  const malware = $derived(d.reports.some((r) => r.malware));
-  const top = $derived(worst(d.reports));
+  /** `open` are the reports that count. Fewer than all only in a project, `where`, that some were marked for. */
+  let { d, open, where }: { d: Details; open: Report[]; where: string } = $props();
+  const n = $derived(open.length);
+  const marked = $derived(d.reports.length - n);
+  const settled = $derived(!n && !!marked);
+  const malware = $derived(open.some((r) => r.malware));
+  const top = $derived(worst(open));
   const serious = $derived(top === 'malware' || top === 'critical');
-  const look = $derived(!n ? 'ok' : serious || top === 'high' ? 'bad' : top === 'medium' ? 'held' : top === 'low' ? 'low' : 'plain');
-  const title = $derived(malware ? 'Known malware' : !n ? 'No known problems' : `${n === 1 ? 'One known problem' : `${n} known problems`}${d.version ? '' : ' in this package'}`);
-  const counts = $derived(n !== 1 ? split(d.reports) : top === 'unrated' ? 'Not rated yet' : `Rated ${WORD[level(d.reports[0])].toLowerCase()}`);
+  const look = $derived(settled ? 'plain' : !n ? 'ok' : serious || top === 'high' ? 'bad' : top === 'medium' ? 'held' : top === 'low' ? 'low' : 'plain');
+  const title = $derived(malware ? 'Known malware' : settled ? `Nothing left to fix in ${where}` : !n ? 'No known problems' : `${n === 1 ? 'One known problem' : `${n} known problems`}${d.version ? '' : ' in this package'}`);
+  const counts = $derived(n !== 1 ? split(open) : top === 'unrated' ? 'Not rated yet' : `Rated ${WORD[level(open[0])].toLowerCase()}`);
+  /** No one version is free of every report, but what is left here has its fixes. */
+  const apart = $derived(!d.update_to && !!marked && open.every((r) => r.fixed_in));
   /** Long versions, such as ones made from a commit, do not fit side by side. */
   const stacked = $derived(Math.max(d.version.length, d.update_to?.length ?? 0) > 12);
   const these = $derived(n === 1 ? 'this problem' : 'these problems');
@@ -22,12 +27,13 @@
     <div>
       <h3>{title}</h3>
       {#if malware}<p>This was published to harm whoever installs it.</p>
-      {:else if n}<p>{counts}</p>
+      {:else if settled}<p>{marked === 1 ? 'Its one known problem is' : `All ${marked} known problems are`} marked as not relevant.</p>
+      {:else if n}<p>{counts}{marked ? `. ${marked} more ${marked === 1 ? 'is' : 'are'} not relevant in ${where}.` : ''}</p>
       {:else if d.version}<p>Nothing is known against version {d.version}.</p>{/if}
     </div>
   </div>
 
-  {#if d.version && n}
+  {#if d.version && n && (malware || !apart)}
     <div class="step" class:stacked>
       <div class="ver from"><small>You have</small><b class="num">{d.version}</b></div>
       <span class="join" aria-hidden="true"><Icon name={stacked ? 'down' : 'chev'} size={16} /></span>
@@ -38,7 +44,7 @@
   {/if}
 
   {#if malware}<p class="next">{d.version ? 'Then replace' : 'Do not install it. If you did, remove it and replace'} every password and key it could read.</p>
-  {:else if d.version && n}<p class="next">{d.update_to ? `That fixes ${n === 1 ? 'this problem' : `all ${n} problems`}.` : `No version without ${these} is known. Look for a replacement.`}</p>{/if}
+  {:else if d.version && n}<p class="next">{apart ? 'Each problem below names the version that fixes it.' : d.update_to ? `That fixes ${n === 1 ? 'this problem' : `all ${n} problems`}.` : `No version without ${these} is known. Look for a replacement.`}</p>{/if}
 </section>
 
 <style>

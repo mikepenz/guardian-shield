@@ -15,7 +15,7 @@ pub fn longest(sudo: &Sudoers) -> io::Result<f64> {
 
 impl Check for SudoTime {
     fn id(&self) -> &'static str { "sudo-time" }
-    fn title(&self) -> &'static str { "Administrator rights end soon" }
+    fn title(&self) -> &'static str { "How long administrator rights last" }
     fn why(&self) -> &'static str { "After you confirm once, sudo asks nobody for a while. An agent in the same terminal can use that time." }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
