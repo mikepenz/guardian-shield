@@ -1,8 +1,9 @@
 //! PyPI, used by pip and uv.
 
 mod import;
+mod repositories;
 
-use crate::{Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, json::{self, Entries, Writer, items}, text};
+use crate::{Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, json::{self, Entries, Writer, items}, text};
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Ordering, collections::HashSet, fmt::Write, str::FromStr};
 
@@ -93,6 +94,24 @@ fn files<'a>(doc: &Entries<'a>) -> Option<Vec<&'a str>> {
     items(doc.get("files")?)
 }
 
+impl PyPi {
+    /// The JSON form of an HTML listing. `url` says where a file is, given its name and link, or leaves it out.
+    fn html(&self, body: &[u8], url: impl Fn(&str, &str) -> Option<String>) -> Option<Vec<u8>> {
+        let html = std::str::from_utf8(body).ok().filter(|h| h.contains('<'))?;
+        let files: Vec<_> = links(html).filter_map(|l| {
+            let hashes = l.sha256.map_or(serde_json::json!({}), |h| serde_json::json!({ "sha256": h }));
+            let yanked = l.yanked.map_or(false.into(), |why| if why.is_empty() { true.into() } else { serde_json::Value::from(why) });
+            let mut f = serde_json::json!({"filename": l.name, "url": url(&l.name, &l.href)?, "hashes": hashes, "yanked": yanked});
+            if let Some(p) = l.python {
+                f["requires-python"] = p.into();
+            }
+            Some(f)
+        }).collect();
+        let name = files.first().and_then(|f| split(f["filename"].as_str()?)).map(|(n, _)| self.normalize(n)).unwrap_or_default();
+        Some(serde_json::json!({"meta": {"api-version": "1.0"}, "name": name, "files": files}).to_string().into_bytes())
+    }
+}
+
 impl Ecosystem for PyPi {
     fn id(&self) -> &'static str { "pypi" }
     fn name(&self) -> &'static str { "Python" }
@@ -145,6 +164,13 @@ impl Ecosystem for PyPi {
         }
     }
 
+    fn root(&self) -> (&'static str, &'static str) { ("pypi.org", "/simple/") }
+    fn file_anywhere(&self, path: &str) -> Option<Request> {
+        let file = path.rsplit('/').next()?;
+        let found = self.classify("files.pythonhosted.org", &format!("/packages/{file}"));
+        matches!(found, Request::Artifact { .. }).then_some(found)
+    }
+
     fn is_package(&self, file: &str) -> bool { !file.ends_with(".metadata") && !file.ends_with(".asc") }
     fn listing_url(&self, package: &str) -> Option<(&'static str, String)> { Some(("pypi.org", format!("/simple/{package}/"))) }
     fn listing_accept(&self, _client: &str) -> &'static str { JSON }
@@ -153,6 +179,11 @@ impl Ecosystem for PyPi {
     fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> { import::locked(file, body) }
     fn caches(&self) -> &'static [Cache] { import::CACHES }
     fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> { import::cached(path) }
+    fn is_settings(&self, file: &str) -> bool { repositories::is_settings(file) }
+    fn home_settings(&self) -> &'static [&'static str] { repositories::HOME }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
+    // The old name of the index.
+    fn forwarders(&self) -> &'static [&'static str] { &["pypi.python.org"] }
 
     fn registries(&self) -> &'static [Registry] { &[Registry { name: "PyPI", hosts: &["pypi.org", "files.pythonhosted.org"] }] }
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
@@ -172,21 +203,13 @@ impl Ecosystem for PyPi {
         Some(href + extra)
     }
 
+    fn uniform<'a>(&self, body: &'a [u8]) -> Option<Cow<'a, [u8]>> {
+        if Entries::parse(body).is_some() { Some(body.into()) } else { self.html(body, |_, href| Some(href.to_owned())).map(Into::into) }
+    }
     fn localize<'a>(&self, body: &'a [u8]) -> Option<Cow<'a, [u8]>> {
         let mut out = Vec::with_capacity(body.len() + 1024);
         let Some(doc) = Entries::parse(body) else {
-            let html = std::str::from_utf8(body).ok().filter(|h| h.contains('<'))?;
-            let files: Vec<_> = links(html).filter_map(|l| {
-                let hashes = l.sha256.map_or(serde_json::json!({}), |h| serde_json::json!({ "sha256": h }));
-                let yanked = l.yanked.map_or(false.into(), |why| if why.is_empty() { true.into() } else { serde_json::Value::from(why) });
-                let mut f = serde_json::json!({"filename": l.name, "url": public_url(&l.name, &l.href)?, "hashes": hashes, "yanked": yanked});
-                if let Some(p) = l.python {
-                    f["requires-python"] = p.into();
-                }
-                Some(f)
-            }).collect();
-            let name = files.first().and_then(|f| split(f["filename"].as_str()?)).map(|(n, _)| self.normalize(n)).unwrap_or_default();
-            return Some(serde_json::json!({"meta": {"api-version": "1.0"}, "name": name, "files": files}).to_string().into_bytes().into());
+            return self.html(body, public_url).map(Into::into);
         };
         let mut w = Writer::open(&mut out);
         for (key, value) in &doc.0 {
@@ -279,7 +302,7 @@ impl Ecosystem for PyPi {
         Some((html.into_bytes(), "text/html; charset=utf-8"))
     }
 
-    fn proof(&self, listing: &[u8], _version: &str, file: &str) -> Option<Proof> {
+    fn proof(&self, listing: &[u8], _package: &str, _version: &str, file: &str) -> Option<Proof> {
         let sha256 = files(&Entries::parse(listing)?)?.into_iter().find_map(|raw| {
             let f: File = serde_json::from_str(raw).ok()?;
             (f.filename == file).then_some(f.hashes.sha256?.into_owned())

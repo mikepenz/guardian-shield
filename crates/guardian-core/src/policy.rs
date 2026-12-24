@@ -10,13 +10,23 @@ pub struct Policy {
     pub block_critical: bool,
     /// Everything passes, malware included. Only a person can switch this on.
     pub off: bool,
+    /// Packages may not travel without encryption, where anyone on the way could change them.
+    pub require_https: bool,
+    /// The ecosystems whose packages have to be signed.
+    pub signed: Vec<String>,
+    /// The ecosystems whose new versions do not wait.
+    pub hasty: Vec<String>,
     pub trusted: Vec<Trust>,
+    /// Never allowed, whatever else says so.
+    pub denied: Vec<Trust>,
+    /// Fine without a signature. Everything else about them is checked as usual.
+    pub unsigned: Vec<Trust>,
     pub approvals: Vec<Approval>,
 }
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { min_age: 7 * DAY, block_critical: false, off: false, trusted: Vec::new(), approvals: Vec::new() }
+        Self { min_age: 7 * DAY, block_critical: false, off: false, require_https: true, signed: Vec::new(), hasty: Vec::new(), trusted: Vec::new(), denied: Vec::new(), unsigned: Vec::new(), approvals: Vec::new() }
     }
 }
 
@@ -61,6 +71,14 @@ pub enum Reason {
     Vulnerable { advisory: String },
     BadSignature,
     Unrecognized,
+    /// It was asked for over HTTP.
+    Insecure,
+    /// Nobody signed it, and the person wants only signed ones.
+    Unsigned,
+    /// Signed, but by someone who never signed for this publisher before. Holds the fingerprint of the key.
+    OtherSigner { key: String },
+    /// The person never wants it.
+    Denied,
 }
 
 impl Verdict {
@@ -78,13 +96,17 @@ impl Policy {
         if let Some(a) = known(true).next() {
             return Verdict::Block(Reason::Malware { advisory: a.id.clone() });
         }
+        if self.denied.iter().any(|d| d.covers(eco.id(), package)) {
+            return Verdict::Block(Reason::Denied);
+        }
         let worst = known(false).max_by_key(|a| a.severity);
         let allowed = worst.map_or(Verdict::Allow, |a| Verdict::Warn { advisory: a.id.clone() });
-        if self.approvals.iter().any(|a| a.covers(eco.id(), package, version, now)) {
+        let approved = |all: bool| self.approvals.iter().any(|a| a.is_pause() == all && a.covers(eco.id(), package, version, now));
+        if approved(false) {
             return allowed;
         }
         // Without a wait there is nothing to compare a date with.
-        if self.min_age > 0 && !self.trusted.iter().any(|t| t.covers(eco.id(), package)) {
+        if self.min_age > 0 && !self.hasty.iter().any(|e| e == eco.id()) && !approved(true) && !self.trusted.iter().any(|t| t.covers(eco.id(), package)) {
             match date {
                 Date::At(t) | Date::Before(t) if t <= now - self.min_age => {}
                 Date::At(t) => return Verdict::Block(Reason::TooNew { published: t, allowed_at: t + self.min_age }),
@@ -95,6 +117,24 @@ impl Policy {
             Some(a) if self.block_critical && a.severity == Severity::Critical => Verdict::Block(Reason::Vulnerable { advisory: a.id.clone() }),
             _ => allowed,
         }
+    }
+
+    /// Whether a version without a signature is refused. Trust and an approval of this package are enough to use one. A
+    /// pause is not, since that only ends the wait. A signature that is wrong is never fine.
+    pub fn needs_signature(&self, eco: &str, package: &str, version: &str, now: i64) -> bool {
+        self.looks_at_signatures(eco)
+            && !self.unsigned.iter().any(|t| t.covers(eco, package))
+            && !self.trusted.iter().any(|t| t.covers(eco, package))
+            && !self.is_approved(eco, package, version, now)
+    }
+
+    /// Whether a person allowed exactly this version.
+    pub fn is_approved(&self, eco: &str, package: &str, version: &str, now: i64) -> bool {
+        self.approvals.iter().any(|a| !a.is_pause() && a.covers(eco, package, version, now))
+    }
+
+    pub fn looks_at_signatures(&self, eco: &str) -> bool {
+        !self.off && self.signed.iter().any(|e| e == eco)
     }
 
     /// The next moment an approval runs out, so results that used it are not kept longer.
@@ -117,7 +157,20 @@ impl Trust {
     }
 }
 
+impl Trust {
+    /// Whether this can stand for something: a whole name, or all names below a part that ends with `.`, `/` or `:`.
+    pub fn is_pattern(pattern: &str) -> bool {
+        let name = pattern.strip_suffix('*').unwrap_or(pattern);
+        let cut = name.len() == pattern.len() || name.ends_with(['.', '/', ':']);
+        cut && !name.trim_matches(['.', '/', ':', '@']).is_empty() && !name.contains(|c: char| c == '*' || c.is_whitespace() || c.is_control())
+    }
+}
+
 impl Approval {
+    /// For everything. That only ends the wait, since nobody looked at a single package.
+    fn is_pause(&self) -> bool {
+        self.eco.is_none() && self.package.is_none() && self.version.is_none()
+    }
     fn covers(&self, eco: &str, package: &str, version: &str, now: i64) -> bool {
         let is = |want: &Option<String>, have: &str| want.as_deref().is_none_or(|w| w == have);
         self.expires.is_none_or(|e| e > now) && is(&self.eco, eco) && is(&self.package, package) && is(&self.version, version)
@@ -128,6 +181,7 @@ impl Reason {
     /// One line for the terminal of whoever ran the install.
     pub fn explain(&self, name: &str, package: &str, version: &str, now: i64) -> String {
         let what = format!("{package} {version}");
+        let what = what.trim();
         match self {
             Self::Malware { advisory } => format!("{what} is known malware ({advisory}). Do not install it."),
             Self::TooNew { published, allowed_at } => {
@@ -138,6 +192,10 @@ impl Reason {
             Self::Vulnerable { advisory } => format!("{what} has a critical known problem ({advisory}). Use a fixed version."),
             Self::BadSignature => format!("{what} does not match the signature or checksum of its registry. Do not install it."),
             Self::Unrecognized => "This download address does not name a package version that can be checked.".into(),
+            Self::Unsigned => format!("{what} has no signature that could be checked, and your settings allow only signed {name} packages. Approve it in Guardian Shield or use another version."),
+            Self::OtherSigner { key } => format!("{what} is signed with another key than before ({key}). That can be a new person in the team, or someone who took over. Look into it, then approve it in Guardian Shield or use another version."),
+            Self::Denied => format!("{what} is on your list of packages that are never allowed. Remove it from that list in Guardian Shield to use it."),
+            Self::Insecure => format!("{what} was requested over http://, where anyone on the way could change it. Use an https:// address for this repository, or allow it in Guardian Shield."),
         }
     }
     pub fn id(&self) -> &'static str {
@@ -148,6 +206,10 @@ impl Reason {
             Self::Vulnerable { .. } => "vulnerable",
             Self::BadSignature => "bad-signature",
             Self::Unrecognized => "unrecognized",
+            Self::Insecure => "insecure",
+            Self::Unsigned => "unsigned",
+            Self::OtherSigner { .. } => "other-signer",
+            Self::Denied => "denied",
         }
     }
 }
@@ -190,9 +252,47 @@ mod tests {
         p.approvals.push(Approval { eco: None, package: None, version: None, expires: Some(NOW + 1) });
         assert!(run(&p, new, &[advisory(true, Severity::Unknown)]).is_block());
         p.block_critical = true;
+        // A pause ends the wait. Only an approval of this package lets a critical problem through.
+        p.trusted.clear();
+        assert_eq!(run(&p, new, &[]), Verdict::Allow);
+        assert!(run(&p, new, &[advisory(false, Severity::Critical)]).is_block());
+        p.approvals.push(Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: None, expires: None });
         assert!(!run(&p, new, &[advisory(false, Severity::Critical)]).is_block());
+        p.approvals.pop();
         p.approvals[0].expires = Some(NOW);
         assert!(run(&p, new, &[advisory(false, Severity::Critical)]).is_block());
+    }
+
+    #[test]
+    fn only_a_look_at_the_package_replaces_a_signature() {
+        let mut p = Policy::default();
+        let needs = |p: &Policy, eco: &str| p.needs_signature(eco, "@a/b", "1.0.0", NOW);
+        assert!(!needs(&p, "npm"));
+        p.signed = vec!["npm".into()];
+        assert!(needs(&p, "npm") && !needs(&p, "pypi"));
+        p.approvals = vec![Approval::default()];
+        assert!(needs(&p, "npm"), "a pause");
+        p.approvals.push(Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: Some("1.0.0".into()), expires: None });
+        assert!(!needs(&p, "npm"));
+        p.approvals.clear();
+        p.trusted = vec![Trust { eco: "npm".into(), pattern: "@a/*".into() }];
+        assert!(!needs(&p, "npm"));
+        p.trusted.clear();
+        p.unsigned = vec![Trust { eco: "npm".into(), pattern: "@a/*".into() }];
+        assert!(!needs(&p, "npm"));
+        p.unsigned.clear();
+        p.off = true;
+        assert!(!needs(&p, "npm"));
+    }
+
+    #[test]
+    fn denied_is_denied() {
+        let npm = guardian_registry::by_id("npm").unwrap();
+        let all = || vec![Trust { eco: "npm".into(), pattern: "@a/*".into() }];
+        let approvals = vec![Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: Some("1.0.0".into()), expires: None }, Approval::default()];
+        let p = Policy { min_age: 0, denied: all(), trusted: all(), approvals, ..Policy::default() };
+        assert_eq!(p.evaluate(npm, "@a/b", "1.0.0", Date::At(0), &[], NOW), Verdict::Block(Reason::Denied));
+        assert_eq!(p.evaluate(npm, "@b/b", "1.0.0", Date::At(0), &[], NOW), Verdict::Allow);
     }
 
     #[test]

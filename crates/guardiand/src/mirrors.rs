@@ -61,7 +61,7 @@ pub trait Secrets: Send + Sync {
 pub struct Keychain(pub PathBuf);
 
 impl Keychain {
-    const NAME: &str = "Guardian Shield mirror";
+    const NAME: &str = guardian_setup::service::MIRROR_LOGIN;
     const NOT_FOUND: i32 = -25300;
 
     pub fn system() -> Self {
@@ -161,13 +161,13 @@ impl Mirrors {
 
     /// Without an address, the public registry is used again.
     pub fn set(&self, registry: &str, url: Option<&str>, login: Login) -> Result<(), Error> {
-        let (_, known) = registries().find(|(_, r)| r.hosts[0] == registry).ok_or("this registry cannot have a mirror")?;
+        let (eco, known) = registries().find(|(_, r)| r.hosts[0] == registry).ok_or("this registry cannot have a mirror")?;
         let mut errors = self.errors.lock().unwrap_or_else(|e| e.into_inner());
         let registry = known.hosts[0];
         let Some(url) = url.map(|u| u.trim().trim_end_matches('/')) else {
-            self.store.audit("mirror", &format!("{}: the public registry again", known.name))?;
-            self.store.set_state(&key(registry), "")?;
+            self.store.set_rule(&key(registry), "", "mirror", &format!("{}: the public registry again", known.name))?;
             self.engine.set_mirror(registry, None)?;
+            self.store.forget_files(eco, known.hosts)?;
             errors.remove(registry);
             return self.secrets.delete(registry);
         };
@@ -190,9 +190,9 @@ impl Mirrors {
             "password" => "with a password",
             _ => "without a login",
         };
-        self.store.audit("mirror", &format!("{}: {url}, {how}", known.name))?;
-        self.store.set_state(&key(registry), &serde_json::to_string(&saved)?)?;
+        self.store.set_rule(&key(registry), &serde_json::to_string(&saved)?, "mirror", &format!("{}: {url}, {how}", known.name))?;
         self.engine.set_mirror(registry, Some(mirror))?;
+        self.store.forget_files(eco, known.hosts)?;
         errors.remove(registry);
         Ok(())
     }

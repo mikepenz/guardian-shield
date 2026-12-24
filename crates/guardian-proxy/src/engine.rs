@@ -8,18 +8,20 @@
 
 use crate::{
     Error, Upstream,
-    body::{Body, Checked as CheckedBody},
+    body::{Body, Checked as CheckedBody, Failure, Seal, Sum},
     digest,
     mirror::{Mirror, Target},
     now,
+    signers::{Found, Reading, Signed, Signers},
+    site::Site,
 };
 use bytes::Bytes;
 use flate2::read::GzDecoder;
 use guardian_core::{
-    Date, Reason, Store, Verdict,
+    Date, Policy, Reason, Store, Verdict,
     store::{Checked, Event, HELD, Listing as Stored},
 };
-use guardian_registry::{Algorithm, Dates, Ecosystem, Listing, Request as Kind, classify};
+use guardian_registry::{Algorithm, Dates, Listing, Request as Kind, Signature};
 use http::{
     HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode,
     header::{self, AUTHORIZATION},
@@ -27,6 +29,7 @@ use http::{
 use http_body_util::{BodyExt, Limited};
 use hyper::{body::Incoming, ext::ReasonPhrase};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io::Read,
     sync::{
@@ -68,10 +71,11 @@ impl Origin for Unknown {
 
 pub struct Engine {
     pub store: Arc<Store>,
-    upstream: Upstream,
+    pub(crate) upstream: Upstream,
     ready: Mutex<Ready>,
     flights: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     unpacking: Semaphore,
+    pub(crate) signers: Signers,
     /// When something was last asked. 0 once memory was given back.
     active: AtomicI64,
     /// By host of the public registry.
@@ -108,7 +112,7 @@ enum Known {
 
 /// What a listing request is about.
 struct Query<'a> {
-    eco: &'static dyn Ecosystem,
+    site: &'a Site,
     host: &'a str,
     path: &'a str,
     package: &'a str,
@@ -129,13 +133,17 @@ impl Query<'_> {
     fn read(&self, l: &Stored) -> Result<Bytes, Error> {
         let body = unpack(l)?;
         if self.mirror.is_none() {
-            return Ok(body);
+            return match self.site.is_own().then(|| self.site.eco.uniform(&body)) {
+                Some(Some(Cow::Owned(b))) => Ok(b.into()),
+                Some(None) => Err("the listing cannot be read".into()),
+                _ => Ok(body),
+            };
         }
-        Ok(self.eco.localize(&body).ok_or("the listing cannot be read")?.into_owned().into())
+        Ok(self.site.eco.localize(&body).ok_or("the listing cannot be read")?.into_owned().into())
     }
     /// Where looked up dates belong to.
     fn source(&self) -> &str {
-        self.mirror.as_ref().map_or(self.host, Target::source)
+        self.mirror.as_ref().map_or(self.site.source(), Target::source)
     }
 }
 
@@ -156,7 +164,7 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Engine {
     pub fn new(store: Arc<Store>, upstream: Upstream) -> Arc<Self> {
-        Arc::new(Self { store, upstream, ready: Mutex::default(), flights: Mutex::default(), unpacking: Semaphore::new(UNPACKED as usize), active: AtomicI64::new(0), mirrors: RwLock::default() })
+        Arc::new(Self { store, upstream, ready: Mutex::default(), flights: Mutex::default(), unpacking: Semaphore::new(UNPACKED as usize), signers: Signers::default(), active: AtomicI64::new(0), mirrors: RwLock::default() })
     }
 
     /// Lets a mirror stand in for a public registry, named by its first host. `None` goes back to the public one.
@@ -182,28 +190,29 @@ impl Engine {
         if status.is_server_error() { Err(format!("the mirror has a problem of its own ({status})").into()) } else { Ok(()) }
     }
 
-    fn mirror(&self, eco: &dyn Ecosystem, host: &str, path: &str) -> Option<Target> {
+    fn mirror(&self, site: &Site, host: &str, path: &str) -> Option<Target> {
         let mirror = self.mirrors.read().unwrap_or_else(|e| e.into_inner()).get(host)?.clone();
-        Some(Target::new(mirror, &eco.mirror_path(host, path)?))
+        Some(Target::new(mirror, &site.eco.mirror_path(host, path)?))
     }
 
     /// Where a mirror has a file. The outer `None` means there is no mirror, the inner one that it does not have it.
-    async fn mirrored_file(&self, eco: &'static dyn Ecosystem, host: &str, path: &str, item: &Item) -> Result<Option<Option<Target>>, Error> {
-        if let Some(t) = self.mirror(eco, host, path) {
+    async fn mirrored_file(&self, site: &Site, path: &str, item: &Item) -> Result<Option<Option<Target>>, Error> {
+        let (eco, host) = (site.eco, &*site.host);
+        if let Some(t) = self.mirror(site, host, path) {
             return Ok(Some(Some(t)));
         }
         let mirror = self.mirrors.read().unwrap_or_else(|e| e.into_inner()).get(host).cloned();
         let (Some(mirror), Some(index)) = (mirror, eco.mirror_index(&item.package)) else { return Ok(None) };
         let index = Target::new(mirror, &index);
-        let query = Query { eco, host, path, package: &item.package, accept: eco.listing_accept(""), auth: None, mirror: Some(index.clone()) };
+        let query = Query { site, host, path, package: &item.package, accept: eco.listing_accept(""), auth: None, mirror: Some(index.clone()) };
         let Fetched::Listing(l) = self.fetch(&query.key(), &query, None).await? else { return Ok(Some(None)) };
         let link = tokio::task::block_in_place(|| Ok::<_, Error>(eco.mirror_file(&unpack(&l)?, &item.version, &item.file)))?;
         Ok(Some(link.map(|l| index.link(&l)).transpose()?))
     }
 
-    fn query<'a>(&self, eco: &'static dyn Ecosystem, host: &'a str, path: &'a str, package: &'a str, accept: &'static str, auth: Option<&'a HeaderValue>) -> Query<'a> {
-        let mirror = self.mirror(eco, host, path);
-        Query { eco, host, path, package, accept, auth: auth.filter(|_| mirror.is_none()), mirror }
+    fn query<'a>(&self, site: &'a Site, host: &'a str, path: &'a str, package: &'a str, accept: &'static str, auth: Option<&'a HeaderValue>) -> Query<'a> {
+        let mirror = self.mirror(site, host, path);
+        Query { site, host, path, package, accept, auth: auth.filter(|_| mirror.is_none()), mirror }
     }
 
     /// Gives memory back once nothing was asked for a while. The database still has every listing.
@@ -213,25 +222,29 @@ impl Engine {
             let last = self.active.load(Ordering::Relaxed);
             if last != 0 && now() - last >= IDLE && self.active.compare_exchange(last, 0, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
                 *guard(&self.ready) = Ready::default();
+                self.signers.clear();
                 crate::allocator::release();
             }
         }
     }
 
     /// Never fails: every problem becomes an answer that says what is wrong.
-    pub async fn handle(self: &Arc<Self>, eco: &'static dyn Ecosystem, host: &'static str, origin: &Arc<dyn Origin>, request: Request<Incoming>) -> Response<Body> {
+    pub async fn handle(self: &Arc<Self>, site: &Site, origin: &Arc<dyn Origin>, request: Request<Incoming>) -> Response<Body> {
         self.active.store(now(), Ordering::Relaxed);
+        let (eco, host) = (site.eco, &*site.host);
         let path = request.uri().path_and_query().map_or("/", |p| p.as_str()).to_owned();
         if path == HEALTH {
             return Response::new(Bytes::from_static(HEALTHY.as_bytes()).into());
         }
+        let path = site.usual_path(&path).unwrap_or(path);
         let read = matches!(*request.method(), Method::GET | Method::HEAD);
-        let kind = if read { classify(eco, host, &path) } else { Kind::Other };
+        let kind = if read { site.classify(&path) } else { Kind::Other };
         let result = match kind {
-            Kind::Listing { package, checksum } => self.listing(eco, host, &path, &package, checksum, request.headers(), origin).await,
-            Kind::Artifact { package, version, file } => self.artifact(eco, host, &path, Item { package, version, file }, origin, request).await,
-            Kind::Other if let Some(text) = eco.constant(host, &path) => Ok(Response::new(Bytes::from_static(text.as_bytes()).into())),
-            Kind::Other => self.forward(self.mirror(eco, host, &path), host, &path, request).await.map(|r| r.map(Body::Stream)),
+            Kind::Listing { package, checksum } => self.listing(site, &path, &package, checksum, request.headers(), origin).await,
+            Kind::Artifact { package, version, file } => self.artifact(site, &path, Item { package, version, file }, origin, request).await,
+            Kind::Contents { package } => self.contents(site, &path, &package, request).await,
+            Kind::Other if let Some(text) = site.constant(&path) => Ok(Response::new(Bytes::from_static(text.as_bytes()).into())),
+            Kind::Other => self.forward(self.mirror(site, host, &path), host, &path, request).await.map(|r| r.map(Body::Stream)),
             Kind::Unrecognized => Ok(refuse(&Reason::Unrecognized.explain(eco.name(), "", "", now()))),
         };
         result.unwrap_or_else(|e| {
@@ -240,6 +253,40 @@ impl Engine {
             let place = mirror.map_or_else(|| host.to_owned(), |m| format!("{}, the mirror for {host}", m.host()));
             message(StatusCode::BAD_GATEWAY, &format!("Guardian Shield could not use {place}: {}", chain(&*e)))
         })
+    }
+
+    /// Hands on a document and notes what it says about files that are asked for later.
+    async fn contents(&self, site: &Site, path: &str, package: &str, mut request: Request<Incoming>) -> Result<Response<Body>, Error> {
+        let whole = request.method() == Method::GET;
+        request.headers_mut().insert(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+        // Otherwise the answer could be a part, or that nothing changed.
+        for h in [header::RANGE, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE] {
+            request.headers_mut().remove(h);
+        }
+        let response = self.forward(self.mirror(site, &site.host, path), &site.host, path, request).await?;
+        if !whole || response.status() != StatusCode::OK {
+            return Ok(response.map(Body::Stream));
+        }
+        let (parts, body) = response.into_parts();
+        let body = Limited::new(body, MAX_LISTING).collect().await?.to_bytes();
+        tokio::task::block_in_place(|| {
+            for c in site.eco.contents(&body) {
+                let digest = site.eco.named_by_checksum(&c.file).map(|p| (p.algorithm, p.digest));
+                self.store.remember_checked(site.files(), package, &c.file, Checked { version: c.version, date: Date::At(c.published), digest, signed: false });
+            }
+            // The files are asked for right after this.
+            self.store.flush();
+        });
+        Ok(Response::from_parts(parts, body.into()))
+    }
+
+    /// Hands on a request that has nothing to do with packages, for servers that have more than those.
+    pub async fn pass(&self, host: &str, request: Request<Incoming>) -> Response<Body> {
+        let path = request.uri().path_and_query().map_or("/", |p| p.as_str()).to_owned();
+        match self.forward(None, host, &path, request).await {
+            Ok(r) => r.map(Body::Stream),
+            Err(e) => message(StatusCode::BAD_GATEWAY, &format!("Guardian Shield could not use {host}: {}", chain(&*e))),
+        }
     }
 
     async fn forward(&self, mirror: Option<Target>, host: &str, path: &str, request: Request<Incoming>) -> Result<Response<Incoming>, Error> {
@@ -263,10 +310,11 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn listing(&self, eco: &'static dyn Ecosystem, host: &str, path: &str, package: &str, checksum: Option<Algorithm>, headers: &HeaderMap, origin: &Arc<dyn Origin>) -> Result<Response<Body>, Error> {
+    async fn listing(&self, site: &Site, path: &str, package: &str, checksum: Option<Algorithm>, headers: &HeaderMap, origin: &Arc<dyn Origin>) -> Result<Response<Body>, Error> {
+        let eco = site.eco;
         let client_accept = headers.get(header::ACCEPT).and_then(|a| a.to_str().ok()).unwrap_or("*/*");
         let path = if checksum.is_some() { path.rsplit_once('.').map_or(path, |p| p.0) } else { path };
-        let query = self.query(eco, host, path, package, eco.listing_accept(client_accept), headers.get(AUTHORIZATION));
+        let query = self.query(site, &site.host, path, package, eco.listing_accept(client_accept), headers.get(AUTHORIZATION));
         let served = match self.served(&query).await? {
             Outcome::Served(s) => s,
             Outcome::Answer(status, headers, body) => {
@@ -305,7 +353,9 @@ impl Engine {
 
     /// The rewritten listing, from memory if possible. Requests for the same listing wait for one fetch.
     async fn served(&self, q: &Query<'_>) -> Result<Outcome, Error> {
-        let key = q.key();
+        // What a login opens is kept only for the same login.
+        let login = q.auth.filter(|_| q.site.is_own()).and_then(|a| digest::hex(Algorithm::Sha256, a.as_bytes()));
+        let key = login.as_ref().map_or_else(|| q.key(), |l| format!("{}|{l}", q.key()));
         if let Some(s) = self.recall(&key) {
             return Ok(Outcome::Served(s));
         }
@@ -326,9 +376,9 @@ impl Engine {
             return Ok(Outcome::Served(s));
         }
         // Without credentials first: public packages can then be shared by all, and a token is sent only when needed.
-        let mut private = false;
-        let mut fetched = self.fetch(&key, q, None).await?;
-        if q.auth.is_some() && matches!(fetched, Fetched::Answer(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND, ..)) {
+        let mut private = login.is_some();
+        let mut fetched = self.fetch(&key, q, q.auth.filter(|_| private)).await?;
+        if !private && q.auth.is_some() && matches!(fetched, Fetched::Answer(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND, ..)) {
             private = true;
             fetched = self.fetch(&key, q, q.auth).await?;
         }
@@ -337,7 +387,7 @@ impl Engine {
             Fetched::Answer(s, h, b) => return Ok(Outcome::Answer(s, h, b)),
         };
         let served = Arc::new(self.decide(q, stored).await?);
-        if !private {
+        if !private || login.is_some() {
             self.keep(key, &served);
         }
         Ok(Outcome::Served(served))
@@ -441,7 +491,7 @@ impl Engine {
         let turn = self.room(&stored).await?;
         let (body, listing) = tokio::task::block_in_place(|| -> Result<_, Error> {
             let body = q.read(&stored)?;
-            let listing = q.eco.parse(&body).ok_or("the listing cannot be read")?;
+            let listing = q.site.eco.parse(&body).ok_or("the listing cannot be read")?;
             Ok((body, listing))
         })?;
         if let Some(dates) = own_dates(&listing, cutoff)
@@ -451,7 +501,7 @@ impl Engine {
         }
         drop((body, turn));
         let mut dates = self.dates(q, &listing).await?;
-        if q.mirror.is_some() && q.eco.dates() != Dates::Probe {
+        if q.mirror.is_some() && q.site.eco.dates() != Dates::Probe {
             self.correct(q, &listing, &mut dates).await;
         }
         let _turn = self.room(&stored).await?;
@@ -465,15 +515,15 @@ impl Engine {
     }
 
     fn apply(&self, q: &Query<'_>, fresh_until: i64, body: Bytes, listing: Listing, dates: Vec<Date>) -> Result<Served, Error> {
-        let (now, epoch, policy) = (now(), self.store.epoch(), self.store.policy());
-        let advisories = self.store.advisories(q.eco, q.package)?;
+        let (now, epoch, policy) = (now(), self.store.epoch(), self.policy(q.site));
+        let advisories = self.store.advisories(q.site.eco, q.package)?;
         let (mut blocked, mut valid_until) = (HashMap::new(), policy.next_expiry(now).unwrap_or(i64::MAX));
         let hidden: Vec<bool> = listing
             .releases
             .iter()
             .zip(&dates)
             .map(|(r, date)| {
-                let Verdict::Block(reason) = policy.evaluate(q.eco, q.package, &r.version, *date, &advisories, now) else { return false };
+                let Verdict::Block(reason) = policy.evaluate(q.site.eco, q.package, &r.version, *date, &advisories, now) else { return false };
                 if let Reason::TooNew { allowed_at, .. } = reason {
                     valid_until = valid_until.min(allowed_at);
                 }
@@ -482,15 +532,15 @@ impl Engine {
             })
             .collect();
         let newest = |hide: bool| {
-            let listed = listing.releases.iter().zip(&hidden).zip(&dates).filter(|((r, h), _)| **h == hide && !q.eco.is_preview(&r.version));
-            listed.map(|((r, _), d)| (&r.version, *d)).max_by(|a, b| q.eco.compare(a.0, b.0))
+            let listed = listing.releases.iter().zip(&hidden).zip(&dates).filter(|((r, h), _)| **h == hide && !q.site.eco.is_preview(&r.version));
+            listed.map(|((r, _), d)| (&r.version, *d)).max_by(|a, b| q.site.eco.compare(a.0, b.0))
         };
         let held = match newest(true).filter(|_| !blocked.is_empty()) {
-            Some((v, Date::At(t))) if t > now - policy.min_age && newest(false).is_none_or(|(old, _)| q.eco.compare(v, old).is_gt()) => Some((v.clone(), t)),
+            Some((v, Date::At(t))) if t > now - policy.min_age && newest(false).is_none_or(|(old, _)| q.site.eco.compare(v, old).is_gt()) => Some((v.clone(), t)),
             _ => None,
         };
-        let body = if blocked.is_empty() { body } else { q.eco.hide(&body, &hidden).ok_or("the listing cannot be read")?.into() };
-        let etag = digest::hex(Algorithm::Sha1, &body).unwrap_or_default();
+        let body = if blocked.is_empty() { body } else { q.site.eco.hide(&body, &hidden).ok_or("the listing cannot be read")?.into() };
+        let etag = q.site.eco.etag(&body).or_else(|| digest::hex(Algorithm::Sha1, &body)).unwrap_or_default();
         let dates = match dates.first() {
             Some(first) if dates.iter().all(|d| d == first) => Known::All(*first),
             _ => Known::Each(listing.releases.into_iter().zip(dates).map(|(r, d)| (r.file.unwrap_or(r.version), d)).collect()),
@@ -498,9 +548,15 @@ impl Engine {
         Ok(Served { body, etag: HeaderValue::from_str(&format!("\"{etag}\""))?, blocked, dates, epoch, fresh_until, valid_until, held })
     }
 
+    /// The rules as they are for one place.
+    fn policy(&self, site: &Site) -> Arc<Policy> {
+        let policy = self.store.policy();
+        if site.waits() { policy } else { Arc::new(Policy { min_age: 0, ..(*policy).clone() }) }
+    }
+
     /// Whether a version is held back only because of its date.
     fn waits(&self, q: &Query<'_>, listing: &Listing, i: usize, date: Date) -> bool {
-        matches!(self.store.policy().evaluate(q.eco, q.package, &listing.releases[i].version, date, &[], now()), Verdict::Block(_))
+        q.site.waits() && matches!(self.store.policy().evaluate(q.site.eco, q.package, &listing.releases[i].version, date, &[], now()), Verdict::Block(_))
     }
 
     /// Mirrors can report when they copied a package, which is later than its release. So the public registry is asked,
@@ -510,11 +566,11 @@ impl Engine {
         if waiting.is_empty() {
             return;
         }
-        let accept = if let Dates::Larger(a) = q.eco.dates() { a } else { q.accept };
+        let accept = if let Dates::Larger(a) = q.site.eco.dates() { a } else { q.accept };
         let public = Query { accept, mirror: None, auth: None, ..*q };
         let Ok(Fetched::Listing(l)) = self.fetch(&public.key(), &public, None).await else { return };
         let Ok(_turn) = self.room(&l).await else { return };
-        let full = tokio::task::block_in_place(|| q.eco.parse(&unpack(&l).ok()?));
+        let full = tokio::task::block_in_place(|| q.site.eco.parse(&unpack(&l).ok()?));
         let releases = full.map(|l| l.releases).unwrap_or_default();
         let known: HashMap<_, i64> = releases.iter().filter_map(|r| Some(((&r.version, &r.file), r.published?))).collect();
         for i in waiting {
@@ -528,7 +584,7 @@ impl Engine {
     /// Dates that the listing does not have itself.
     async fn dates(&self, q: &Query<'_>, listing: &Listing) -> Result<Vec<Date>, Error> {
         let mut dates: Vec<Date> = listing.releases.iter().map(|r| r.published.map_or(Date::Unknown, Date::At)).collect();
-        match q.eco.dates() {
+        match q.site.eco.dates() {
             Dates::Listed => {}
             Dates::Larger(accept) if accept != q.accept => {
                 let larger = Query { accept, mirror: q.mirror.clone(), ..*q };
@@ -540,7 +596,7 @@ impl Engine {
                 if let Fetched::Listing(l) = fetched {
                     let _turn = self.room(&l).await?;
                     tokio::task::block_in_place(|| -> Result<(), Error> {
-                        let full = q.eco.parse(&larger.read(&l)?).ok_or("the listing cannot be read")?;
+                        let full = q.site.eco.parse(&larger.read(&l)?).ok_or("the listing cannot be read")?;
                         let known: HashMap<&str, i64> = full.releases.iter().filter_map(|r| Some((r.version.as_str(), r.published?))).collect();
                         for (d, r) in dates.iter_mut().zip(&listing.releases).filter(|(d, _)| **d == Date::Unknown) {
                             *d = known.get(r.version.as_str()).map_or(Date::Unknown, |t| Date::At(*t));
@@ -551,6 +607,9 @@ impl Engine {
             }
             Dates::Larger(_) => {}
             Dates::Probe => self.probe(q, listing, &mut dates).await?,
+        }
+        if q.site.is_own() {
+            later(&mut dates);
         }
         Ok(dates)
     }
@@ -564,19 +623,20 @@ impl Engine {
             }
         }
         let mut order: Vec<usize> = (0..dates.len()).collect();
-        order.sort_by(|a, b| q.eco.compare(&listing.releases[*b].version, &listing.releases[*a].version));
+        order.sort_by(|a, b| q.site.eco.compare(&listing.releases[*b].version, &listing.releases[*a].version));
         order.truncate(PROBES - 4);
         order.extend(dates.len().saturating_sub(4)..dates.len());
         order.sort_unstable();
         order.dedup();
         let mut tasks = tokio::task::JoinSet::new();
         for i in order.into_iter().filter(|i| dates[*i] == Date::Unknown) {
-            if let Some(path) = q.eco.probe_path(q.path, q.package, &listing.releases[i].version) {
-                let (upstream, host, mirror) = (self.upstream.clone(), q.host.to_owned(), self.mirror(q.eco, q.host, &path));
+            if let Some(path) = q.site.probe_path(q.path, q.package, &listing.releases[i].version) {
+                let (upstream, host, mirror) = (self.upstream.clone(), q.host.to_owned(), self.mirror(q.site, q.host, &path));
+                let auth = q.auth.filter(|_| q.site.is_own()).cloned();
                 tasks.spawn(async move {
                     match mirror {
                         Some(t) => (i, mirrored(&upstream, &t).await, Some((host, path))),
-                        None => (i, last_modified(&upstream, &host, &path).await, None),
+                        None => (i, last_modified(&upstream, &host, &path, auth.as_ref()).await, None),
                     }
                 });
             }
@@ -587,7 +647,7 @@ impl Engine {
             if let Some((host, path)) = public
                 && self.waits(q, listing, i, at.map_or(Date::Unknown, Date::At))
             {
-                at = last_modified(&self.upstream, &host, &path).await.or(at);
+                at = last_modified(&self.upstream, &host, &path, None).await.or(at);
             }
             if let Some(at) = at {
                 dates[i] = Date::At(at);
@@ -597,45 +657,152 @@ impl Engine {
         if !found.is_empty() {
             self.store.remember_published(q.source(), q.package, found);
         }
-        // Not looked up means not seen as new. The download itself is checked with its real date.
-        dates.iter_mut().filter(|d| **d == Date::Unknown).for_each(|d| *d = Date::Before(0));
+        later(dates);
         Ok(())
     }
 
-    async fn artifact(self: &Arc<Self>, eco: &'static dyn Ecosystem, host: &'static str, path: &str, item: Item, origin: &Arc<dyn Origin>, mut request: Request<Incoming>) -> Result<Response<Body>, Error> {
+    async fn artifact(self: &Arc<Self>, site: &Site, path: &str, item: Item, origin: &Arc<dyn Origin>, mut request: Request<Incoming>) -> Result<Response<Body>, Error> {
+        let (eco, host) = (site.eco, &*site.host);
         let headers = request.headers_mut();
         let auth = headers.get(AUTHORIZATION).cloned();
+        // The same as the whole file, which can be checked.
+        if headers.get(header::RANGE).is_some_and(|r| r == "bytes=0-") {
+            headers.remove(header::RANGE);
+        }
+        // "It did not change" would be about a file that may be blocked by now.
+        if request.method() == Method::GET {
+            for name in [header::IF_MODIFIED_SINCE, header::IF_NONE_MATCH] {
+                request.headers_mut().remove(name);
+            }
+        }
+        let headers = request.headers();
         let (partial, whole) = (headers.contains_key(header::RANGE), request.method() == Method::GET);
         // A compressed transfer would not match the checksum.
         request.headers_mut().insert(header::ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+        // Repositories that a person added were chosen for their content, and rarely have signatures.
+        let strict = whole && !site.is_own() && self.store.policy().looks_at_signatures(eco.id());
+        let asc = if strict { eco.signature_path(path) } else { None };
+        if asc.is_some() {
+            // A part of a file cannot be checked.
+            for name in [header::RANGE, header::IF_RANGE] {
+                request.headers_mut().remove(name);
+            }
+        }
+        let partial = partial && asc.is_none();
         // Asking for the file and checking it at the same time costs only the slower of the two.
         let probe = eco.dates() == Dates::Probe;
-        let target = match self.mirrored_file(eco, host, path, &item).await? {
+        let target = match self.mirrored_file(site, path, &item).await? {
             Some(None) => return Ok(message(StatusCode::NOT_FOUND, "The mirror does not have this file.")),
             t => t.flatten(),
         };
+        let mut found = None;
         let (response, checked) = if probe {
             let response = self.forward(target, host, path, request).await?;
             if !response.status().is_success() && !response.status().is_redirection() {
                 return Ok(response.map(Body::Stream));
             }
-            let checked = self.check_by_probe(eco, host, path, &item, response.headers()).await?;
-            (response, Ok(checked))
-        } else {
-            let (response, checked) = tokio::join!(self.forward(target, host, path, request), self.check(eco, &item, auth.as_ref()));
-            let response = response?;
-            if response.status() == StatusCode::NOT_FOUND || response.status() == StatusCode::NOT_MODIFIED {
+            let mut checked = self.check_by_probe(site, path, &item, response.headers(), auth.as_ref()).await?;
+            let Some(asc) = &asc else { return self.hand_over(site, item, origin, response, Ok(checked), (None, None), whole, partial).await };
+            // The place it was sent on to may be one that nobody checks.
+            let response = self.follow(response).await?;
+            if !response.status().is_success() {
                 return Ok(response.map(Body::Stream));
             }
-            (response, checked?)
+            match self.store.checked(site.files(), &item.package, &item.file)?.filter(|c| c.signed) {
+                Some(known) => (checked.signed, checked.digest) = (true, known.digest),
+                None => found = Some(self.signers.find(self, site, asc, &item.package).await),
+            }
+            (response, Ok(checked))
+        } else {
+            let (response, checked) = tokio::join!(self.forward(target, host, path, request), self.check(site, &item, auth.as_ref()));
+            let response = response?;
+            // Also when a login is missing: the tool has to hear that, and not that the date is unknown.
+            if !response.status().is_success() && !response.status().is_redirection() || response.status() == StatusCode::NOT_MODIFIED {
+                return Ok(response.map(Body::Stream));
+            }
+            let mut checked = checked?;
+            // A listing without dates. What the server says about the file itself is the next best.
+            if let Ok(c) = &mut checked
+                && c.date == LATER
+            {
+                c.date = http_date(response.headers()).map_or(Date::Unknown, Date::At);
+                if c.date != Date::Unknown {
+                    self.store.remember_checked(site.files(), &item.package, &item.file, c.clone());
+                }
+            }
+            (response, checked)
         };
+        let found = match found.transpose() {
+            Ok(f) => f,
+            // Without the key servers nobody can tell. Whoever does not insist gets the file anyway.
+            Err(e) if self.store.policy().needs_signature(eco.id(), &item.package, &item.version, now()) => return Err(e),
+            Err(_) => None,
+        };
+        let doubt = match (&found, &checked) {
+            (Some(f), _) => f.doubt(),
+            // Signed by the registry, which the listing tells.
+            (None, Ok(c)) if strict && !c.signed && (asc.is_some() || !eco.signing_keys().is_empty()) => Some(Reason::Unsigned),
+            _ => None,
+        };
+        let signed = if let Some(Found::Signed(s)) = found { Some(s) } else { None };
+        self.hand_over(site, item, origin, response, checked, (signed, doubt), whole, partial).await
+    }
+
+    /// Follows redirects to the file itself.
+    async fn follow(&self, mut response: Response<Incoming>) -> Result<Response<Incoming>, Error> {
+        for _ in 0..4 {
+            if !response.status().is_redirection() {
+                break;
+            }
+            let to = response.headers().get(header::LOCATION).and_then(|l| l.to_str().ok()).filter(|l| l.starts_with("https://")).ok_or("the file was moved to a place that cannot be used")?;
+            response = self.upstream.send(Request::get(to).header(header::USER_AGENT, AGENT).body(Body::Empty)?).await?;
+            strip(response.headers_mut());
+            *response.version_mut() = http::Version::default();
+        }
+        Ok(response)
+    }
+
+    /// A small file from anywhere, with redirects.
+    pub(crate) async fn fetch_small(&self, url: &str) -> Result<(StatusCode, Bytes), Error> {
+        let response = self.follow(self.upstream.send(Request::get(url).header(header::USER_AGENT, AGENT).body(Body::Empty)?).await?).await?;
+        Ok((response.status(), Limited::new(response.into_body(), 4 << 20).collect().await?.to_bytes()))
+    }
+
+    /// A small file next to a package. `None` if there is none.
+    pub(crate) async fn small(&self, site: &Site, path: &str) -> Result<Option<Bytes>, Error> {
+        let (status, body) = match self.mirror(site, &site.host, path) {
+            Some(t) => {
+                let r = t.send(&self.upstream, &Method::GET, &HeaderMap::new()).await?;
+                (r.status(), Limited::new(r.into_body(), 1 << 20).collect().await?.to_bytes())
+            }
+            None => self.fetch_small(&format!("https://{}{path}", site.host)).await?,
+        };
+        match status {
+            StatusCode::OK => Ok(Some(body)),
+            StatusCode::NOT_FOUND | StatusCode::GONE | StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => Ok(None),
+            _ => Err(format!("the signature could not be fetched ({status})").into()),
+        }
+    }
+
+    /// Decides about a file, and streams it while the last checks go on.
+    #[allow(clippy::too_many_arguments)]
+    async fn hand_over(self: &Arc<Self>, site: &Site, mut item: Item, origin: &Arc<dyn Origin>, response: Response<Incoming>, checked: Result<Checked, Reason>, (signed, doubt): (Option<Box<Signed>>, Option<Reason>), whole: bool, partial: bool) -> Result<Response<Body>, Error> {
+        let eco = site.eco;
+        if let Ok(c) = &checked {
+            // An address with only a checksum does not say it.
+            item.version.clone_from(&c.version);
+        }
         let (project, tool) = origin.resolve();
         let mut event = Event { at: now(), eco: eco.id(), package: item.package.clone(), version: item.version.clone(), project, tool, ..Default::default() };
         let verdict = match &checked {
             Err(reason) => Verdict::Block(reason.clone()),
             Ok(c) => {
                 let advisories = self.store.advisories(eco, &item.package)?;
-                self.store.policy().evaluate(eco, &item.package, &item.version, c.date, &advisories, now())
+                let policy = self.policy(site);
+                match (policy.evaluate(eco, &item.package, &item.version, c.date, &advisories, now()), doubt) {
+                    (v, Some(doubt)) if !v.is_block() && policy.needs_signature(eco.id(), &item.package, &item.version, now()) => Verdict::Block(doubt),
+                    (v, _) => v,
+                }
             }
         };
         match verdict {
@@ -645,6 +812,7 @@ impl Engine {
                 event.detail = match &reason {
                     Reason::Malware { advisory } | Reason::Vulnerable { advisory } => advisory.clone(),
                     Reason::TooNew { allowed_at, .. } => allowed_at.to_string(),
+                    Reason::OtherSigner { key } => key.clone(),
                     _ => String::new(),
                 };
                 guardian_log::info!(package = item.package, version = item.version, ecosystem = eco.id(), reason = event.result, detail = event.detail, project = event.project, tool = event.tool, "blocked");
@@ -654,41 +822,67 @@ impl Engine {
             Verdict::Warn { advisory } => (event.result, event.detail) = ("warn", advisory),
             Verdict::Allow => event.result = "ok",
         }
-        let expected = checked.ok().and_then(|c| c.digest);
+        let (date, expected) = checked.map_or((Date::Unknown, None), |c| (c.date, c.digest));
         let counts = whole && eco.is_package(&item.file);
-        if !counts || response.status().is_redirection() {
+        // Nobody else would compare what comes from the other place.
+        let away = response.status().is_redirection() && response.headers().get(header::LOCATION).is_some_and(|l| l.as_bytes().starts_with(b"https://"));
+        let response = if away && whole && !partial && expected.is_some() { self.follow(response).await? } else { response };
+        if (!counts && signed.is_none() && !(whole && expected.is_some())) || response.status().is_redirection() {
             if counts {
                 self.store.record(event);
             }
             return Ok(response.map(Body::Stream));
         }
         // A part of a file has no checksum of its own. Clients that ask for parts check the listing's checksum themselves.
-        let check = expected.filter(|_| !partial && response.status() == StatusCode::OK).and_then(|(a, d)| Some((digest::context(a)?, d)));
+        let all = response.status() == StatusCode::OK;
+        if !all && !(partial && response.status() == StatusCode::PARTIAL_CONTENT) && (signed.is_some() || expected.is_some()) {
+            // Tools take any of these for the file, and it would come through unchecked.
+            return Err(format!("the registry answered {} instead of the file", response.status()).into());
+        }
+        let seal: Option<Box<dyn Seal>> = match (signed, expected) {
+            (Some(signed), _) if all => {
+                let sum = digest::context(Algorithm::Sha256).ok_or("no checksum")?;
+                Some(Box::new(Reading { signed: *signed, sum, engine: self.clone(), source: site.files().to_owned(), eco, package: item.package.clone(), version: item.version.clone(), file: item.file.clone(), date }))
+            }
+            (None, Some((a, d))) if all => digest::context(a).map(|c| Box::new(Sum(c, d)) as Box<dyn Seal>),
+            _ => None,
+        };
         let engine = self.clone();
-        let done = move |ok: bool| {
-            guardian_log::debug!(package = event.package, version = event.version, ecosystem = event.eco, project = event.project, ok, "downloaded");
-            if !ok {
-                guardian_log::warn!(package = event.package, version = event.version, ecosystem = event.eco, "the checksum is wrong");
-                (event.result, event.detail) = (Reason::BadSignature.id(), "checksum".into());
+        let done = move |outcome: Result<(), _>| {
+            guardian_log::debug!(package = event.package, version = event.version, ecosystem = event.eco, project = event.project, ok = outcome.is_ok(), "downloaded");
+            match outcome {
+                Err(Failure { result, detail }) => {
+                    guardian_log::warn!(package = event.package, version = event.version, ecosystem = event.eco, detail, "the file was refused at its end");
+                    (event.result, event.detail) = (result, detail);
+                }
+                // Read for versions that are never used.
+                Ok(()) if !counts => return,
+                Ok(()) => {}
             }
             engine.store.record(event);
         };
-        Ok(response.map(|inner| Body::Checked(Box::new(CheckedBody { inner, digest: check, held: None, done: Some(Box::new(done)) }))))
+        Ok(response.map(|inner| Body::Checked(Box::new(CheckedBody { inner, seal, held: None, done: Some(Box::new(done)) }))))
     }
 
     /// Date and checksum of a file, from the database or the listing.
-    async fn check(&self, eco: &'static dyn Ecosystem, item: &Item, auth: Option<&HeaderValue>) -> Result<Result<Checked, Reason>, Error> {
+    async fn check(&self, site: &Site, item: &Item, auth: Option<&HeaderValue>) -> Result<Result<Checked, Reason>, Error> {
+        let eco = site.eco;
         let policy = self.store.policy();
-        if let Some(c) = self.store.checked(eco.id(), &item.package, &item.file)? {
+        if let Some(c) = self.store.checked(site.files(), &item.package, &item.file)? {
             // An upper limit from back then can be too vague after the wait was made longer.
-            if !matches!(c.date, Date::Before(t) if t > now() - policy.min_age) {
+            // A signature may have been added since, and older notes know nothing about one.
+            let vague = matches!(c.date, Date::Before(t) if t > now() - policy.min_age);
+            if !vague && (c.signed || site.is_own() || !policy.needs_signature(eco.id(), &item.package, &item.version, now())) {
                 return Ok(Ok(c));
             }
         }
-        let Some((host, path)) = eco.listing_url(&item.package) else { return Ok(Err(Reason::UnknownDate)) };
+        if let Some(proof) = eco.named_by_checksum(&item.file) {
+            return Ok(Ok(Checked { version: item.version.clone(), date: Date::Unknown, digest: Some((proof.algorithm, proof.digest)), signed: false }));
+        }
+        let Some((host, path)) = site.listing_url(&item.package) else { return Ok(Err(Reason::UnknownDate)) };
         // The same form that installs ask for, so it is usually there already.
         let accept = eco.listing_accept("application/vnd.npm.install-v1+json");
-        let query = self.query(eco, host, &path, &item.package, accept, auth);
+        let query = self.query(site, &host, &path, &item.package, accept, auth);
         let served = match self.served(&query).await? {
             Outcome::Served(s) => s,
             Outcome::Answer(..) => return Ok(Err(Reason::UnknownDate)),
@@ -697,37 +891,44 @@ impl Engine {
         if let Some(reason) = served.blocked.get(base).or_else(|| served.blocked.get(&item.version)) {
             return Ok(Err(reason.clone()));
         }
-        let proof = tokio::task::block_in_place(|| eco.proof(&served.body, &item.version, &item.file));
+        let proof = tokio::task::block_in_place(|| eco.proof(&served.body, &item.package, &item.version, &item.file));
         let date = match &served.dates {
             // Only a file that the listing knows can have this date.
-            Known::All(d) if proof.is_some() || base != item.file && eco.proof(&served.body, &item.version, base).is_some() => Some(*d),
+            Known::All(d) if proof.is_some() || base != item.file && eco.proof(&served.body, &item.package, &item.version, base).is_some() => Some(*d),
             Known::All(_) => None,
             Known::Each(dates) => dates.get(base).or_else(|| dates.get(&item.version)).copied(),
         };
+        let date = date.or(site.is_own().then_some(LATER));
         let Some(date) = date else { return Ok(Err(Reason::UnknownDate)) };
         let exact = if let Date::At(t) = date { Some(t) } else { None };
-        if proof.as_ref().and_then(|p| p.signature.as_ref()).is_some_and(|s| !digest::signed(eco, s, exact)) {
+        let signature = proof.as_ref().and_then(|p| p.signature.as_ref());
+        // Another repository can sign with a key of its own, which tells us nothing.
+        let known = |s: &Signature| !site.is_own() || eco.signing_keys().iter().any(|k| k.id == s.key_id);
+        if signature.is_some_and(|s| known(s) && !digest::signed(eco, s, exact)) {
             return Ok(Err(Reason::BadSignature));
         }
-        let checked = Checked { version: item.version.clone(), date, digest: proof.map(|p| (p.algorithm, p.digest)) };
-        self.store.remember_checked(eco.id(), &item.package, &item.file, checked.clone());
+        let checked = Checked { version: item.version.clone(), date, signed: signature.is_some_and(known), digest: proof.map(|p| (p.algorithm, p.digest)) };
+        if date != LATER {
+            self.store.remember_checked(site.files(), &item.package, &item.file, checked.clone());
+        }
         Ok(Ok(checked))
     }
 
     /// The date of a version from the file that is published with it.
-    async fn check_by_probe(&self, eco: &'static dyn Ecosystem, host: &str, path: &str, item: &Item, headers: &HeaderMap) -> Result<Checked, Error> {
-        let result = |date| Checked { version: item.version.clone(), date, digest: None };
-        let mirror = self.mirror(eco, host, path);
-        let source = mirror.as_ref().map_or(host, Target::source);
+    async fn check_by_probe(&self, site: &Site, path: &str, item: &Item, headers: &HeaderMap, auth: Option<&HeaderValue>) -> Result<Checked, Error> {
+        let (eco, host, auth) = (site.eco, &*site.host, auth.filter(|_| site.is_own()));
+        let result = |date| Checked { version: item.version.clone(), date, digest: None, signed: false };
+        let mirror = self.mirror(site, host, path);
+        let source = mirror.as_ref().map_or(site.source(), Target::source);
         if let Some(at) = self.store.published_at(source, &item.package, &item.version)? {
             return Ok(result(Date::At(at)));
         }
-        let probe = eco.probe_path(path, &item.package, &item.version);
+        let probe = site.probe_path(path, &item.package, &item.version);
         let own = http_date(headers);
         let at = if mirror.is_some() {
             // The file next to it, in the same place on the mirror.
             let at = match &probe {
-                Some(p) if p != path => match self.mirror(eco, host, p) {
+                Some(p) if p != path => match self.mirror(site, host, p) {
                     Some(t) => mirrored(&self.upstream, &t).await.or(own),
                     None => own,
                 },
@@ -736,14 +937,14 @@ impl Engine {
             let date = at.map_or(Date::Unknown, Date::At);
             let waits = matches!(self.store.policy().evaluate(eco, &item.package, &item.version, date, &[], now()), Verdict::Block(_));
             match &probe {
-                Some(p) if waits => last_modified(&self.upstream, host, p).await.or(at),
+                Some(p) if waits => last_modified(&self.upstream, host, p, None).await.or(at),
                 _ => at,
             }
         } else {
             match probe {
             // The file itself is the one that tells.
             Some(p) if p == path && own.is_some() => own,
-            Some(p) => last_modified(&self.upstream, host, &p).await.or(own),
+            Some(p) => last_modified(&self.upstream, host, &p, auth).await.or(own),
             None => own,
             }
         };
@@ -767,6 +968,12 @@ impl Served {
 }
 
 const AGENT: &str = concat!("guardian-shield/", env!("CARGO_PKG_VERSION"));
+
+/// Not looked up means not seen as new in a listing. The download itself is checked with its real date.
+fn later(dates: &mut [Date]) {
+    dates.iter_mut().filter(|d| **d == Date::Unknown).for_each(|d| *d = LATER);
+}
+const LATER: Date = Date::Before(0);
 
 /// The dates, unless some have to be looked up elsewhere.
 fn own_dates(listing: &Listing, cutoff: i64) -> Option<Vec<Date>> {
@@ -800,10 +1007,15 @@ fn http_date(h: &HeaderMap) -> Option<i64> {
 }
 
 /// The date of a small file. Follows redirects, since some repositories keep files elsewhere.
-async fn last_modified(upstream: &Upstream, host: &str, path: &str) -> Option<i64> {
+/// A login is sent only to the first server.
+async fn last_modified(upstream: &Upstream, host: &str, path: &str, auth: Option<&HeaderValue>) -> Option<i64> {
     let mut url = format!("https://{host}{path}");
-    for _ in 0..4 {
-        let r = upstream.send(Request::head(&url).header(header::USER_AGENT, AGENT).body(Body::Empty).ok()?).await.ok()?;
+    for i in 0..4 {
+        let mut request = Request::head(&url).header(header::USER_AGENT, AGENT).body(Body::Empty).ok()?;
+        if let Some(a) = auth.filter(|_| i == 0) {
+            request.headers_mut().insert(AUTHORIZATION, a.clone());
+        }
+        let r = upstream.send(request).await.ok()?;
         if r.status().is_redirection() {
             if let Some(t) = http_date(r.headers()) {
                 return Some(t);

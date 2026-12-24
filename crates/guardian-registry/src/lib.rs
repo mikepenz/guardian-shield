@@ -5,13 +5,17 @@
 //!
 //! To add an ecosystem: write its module, then add it to [`ALL`]. The tests below check the rest.
 
+mod address;
 mod cargo;
+mod homebrew;
 mod json;
 mod maven;
 mod npm;
 mod pypi;
+mod ruby;
 mod text;
 
+pub use address::{Address, authority};
 use std::{borrow::Cow, cmp::Ordering};
 
 /// What the rest of the app needs to know about an ecosystem.
@@ -20,10 +24,31 @@ pub trait Ecosystem: Sync {
     fn id(&self) -> &'static str;
     /// Name shown to people.
     fn name(&self) -> &'static str;
-    /// Ecosystem name in OSV data.
+    /// Ecosystem name in OSV data. Empty if there is none about it.
     fn osv(&self) -> &'static str;
     /// Public hosts that serve metadata or packages.
     fn hosts(&self) -> &'static [&'static str];
+    /// Other names for some of these hosts, with the same content: the name, and the host it stands for.
+    fn aliases(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+    /// For a host that serves much else: a part of the path of the program whose connections matter. It, or one that it
+    /// started, has to be the one that asks. Everyone else is passed on unread.
+    fn only_for(&self, _host: &str) -> Option<&'static str> {
+        None
+    }
+    /// Host and path below which the public registry has what another repository has below its address.
+    fn root(&self) -> (&'static str, &'static str) {
+        (self.hosts()[0], "/")
+    }
+    /// The version in the name of a package file, for repositories that keep files anywhere. The path is decoded.
+    fn file_anywhere(&self, _path: &str) -> Option<Request> {
+        None
+    }
+    /// The usual path, for a file that the host also serves under another one.
+    fn usual_path(&self, _host: &str, _path: &str) -> Option<String> {
+        None
+    }
     /// Files that mark a project root.
     fn manifests(&self) -> &'static [&'static str];
 
@@ -66,6 +91,10 @@ pub trait Ecosystem: Sync {
     fn parse(&self, body: &[u8]) -> Option<Listing>;
     /// The listing without the hidden releases. `hidden` has one entry per release, in the order of [`Self::parse`].
     fn hide(&self, body: &[u8], hidden: &[bool]) -> Option<Vec<u8>>;
+    /// The `ETag` of a listing that we send, without quotes, for clients that check the content against it.
+    fn etag(&self, _body: &[u8]) -> Option<String> {
+        None
+    }
     /// Converts a listing for clients that cannot read the form we fetch. Returns the content type with it.
     fn present(&self, _body: &[u8], _client_accept: &str) -> Option<(Vec<u8>, &'static str)> {
         None
@@ -89,9 +118,22 @@ pub trait Ecosystem: Sync {
     fn constant(&self, _host: &str, _path: &str) -> Option<&'static str> {
         None
     }
+    /// The listing in the form that [`Self::parse`] reads, for repositories that may use an older one. Links stay.
+    fn uniform<'a>(&self, body: &'a [u8]) -> Option<Cow<'a, [u8]>> {
+        Some(Cow::Borrowed(body))
+    }
     /// A listing from a mirror with links to the public registry, so lockfiles do not depend on the mirror.
     fn localize<'a>(&self, body: &'a [u8]) -> Option<Cow<'a, [u8]>> {
         Some(Cow::Borrowed(body))
+    }
+
+    /// What a document says about files whose address has no version, for [`Request::Contents`].
+    fn contents(&self, _body: &[u8]) -> Vec<Content> {
+        Vec::new()
+    }
+    /// The checksum of a file whose name is just that.
+    fn named_by_checksum(&self, _file: &str) -> Option<Proof> {
+        None
     }
 
     /// Whether a file is the package itself. Descriptions are read for many versions that are never used.
@@ -99,7 +141,7 @@ pub trait Ecosystem: Sync {
         true
     }
     /// What the listing promises about one file.
-    fn proof(&self, _listing: &[u8], _version: &str, _file: &str) -> Option<Proof> {
+    fn proof(&self, _listing: &[u8], _package: &str, _version: &str, _file: &str) -> Option<Proof> {
         None
     }
     /// Names of the files that pin exact versions for a project.
@@ -109,6 +151,26 @@ pub trait Ecosystem: Sync {
     /// The versions a lockfile pins from the public registry. Skips what comes from elsewhere: folders, Git, other servers.
     fn locked(&self, _file: &str, _body: &[u8]) -> Vec<Pin> {
         Vec::new()
+    }
+    /// Whether a file of a project can name the servers its packages come from. Lockfiles count without being named here.
+    fn is_settings(&self, _file: &str) -> bool {
+        false
+    }
+    /// Files that can name servers in places the search does not enter, below each folder with a manifest.
+    fn hidden_settings(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// The settings of the person that can name servers, relative to the home folder. A folder stands for the files in it.
+    fn home_settings(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// Every repository that such a file or a lockfile names, the public ones too. `file` is only the name of the file.
+    fn repositories(&self, _file: &str, _body: &[u8]) -> Vec<Address> {
+        Vec::new()
+    }
+    /// Hosts that serve nothing themselves and only send tools on to one of ours.
+    fn forwarders(&self) -> &'static [&'static str] {
+        &[]
     }
     /// Where the tools of this ecosystem keep what they downloaded.
     fn caches(&self) -> &'static [Cache] {
@@ -120,6 +182,20 @@ pub trait Ecosystem: Sync {
         None
     }
 
+    /// Whether new versions wait unless a person says otherwise. Without a way to get an older version, waiting means
+    /// going without.
+    fn waits(&self) -> bool {
+        true
+    }
+    /// Who signs packages, in a sentence for people who think about allowing only signed ones. `None` if nobody does, or
+    /// if it cannot be checked.
+    fn signed_by(&self) -> Option<&'static str> {
+        None
+    }
+    /// Where the signature of a publisher over a file is. `None` for files that are never signed, such as signatures.
+    fn signature_path(&self, _path: &str) -> Option<String> {
+        None
+    }
     /// Keys the registry signs with. Empty when it does not sign.
     fn signing_keys(&self) -> &'static [SigningKey] {
         &[]
@@ -163,6 +239,14 @@ fn address(base: &str, parts: &[&str]) -> String {
     out
 }
 
+/// The texts that are addresses, sorted and each once.
+fn addresses<S: AsRef<str>>(texts: impl IntoIterator<Item = S>) -> Vec<Address> {
+    let mut all: Vec<_> = texts.into_iter().filter_map(|t| Address::parse(t.as_ref())).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
 /// A registry as people know it. The first host is its key and never changes.
 #[derive(Debug)]
 pub struct Registry {
@@ -176,6 +260,8 @@ pub enum Request {
     Listing { package: String, checksum: Option<Algorithm> },
     /// A file of one version.
     Artifact { package: String, version: String, file: String },
+    /// A document that says which versions some files belong to, whose own address does not. Passed on unchanged.
+    Contents { package: String },
     /// Search, login, publish and so on. Passed on unchanged.
     Other,
     /// Looks like a package but cannot be identified. Blocked, or a crafted lockfile could avoid the checks.
@@ -205,6 +291,15 @@ pub struct Release {
     /// Set where files of one version are published separately and so have their own date.
     pub file: Option<String>,
     pub published: Option<i64>,
+}
+
+/// One file according to [`Ecosystem::contents`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct Content {
+    pub file: String,
+    pub version: String,
+    /// Unix seconds.
+    pub published: i64,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -239,10 +334,22 @@ pub struct SigningKey {
 }
 
 /// Every supported ecosystem. This is the only list.
-pub static ALL: &[&dyn Ecosystem] = &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi];
+pub static ALL: &[&dyn Ecosystem] = &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &homebrew::Homebrew, &ruby::Ruby];
 
-pub fn for_host(host: &str) -> Option<&'static dyn Ecosystem> {
-    ALL.iter().copied().find(|e| e.hosts().iter().any(|h| h.eq_ignore_ascii_case(host)))
+/// Whose registry a host name belongs to, and the usual name of that host.
+pub fn for_host(host: &str) -> Option<(&'static dyn Ecosystem, &'static str)> {
+    // The full form of the same name.
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let is = |h: &str| h.eq_ignore_ascii_case(host);
+    ALL.iter().find_map(|e| {
+        let usual = e.hosts().iter().copied().find(|h| is(h)).or_else(|| e.aliases().iter().find(|(a, _)| is(a)).map(|(_, h)| *h))?;
+        Some((*e, usual))
+    })
+}
+
+/// Every name of every registry, in a stable order.
+pub fn names() -> Vec<&'static str> {
+    ALL.iter().flat_map(|e| e.hosts().iter().copied().chain(e.aliases().iter().map(|(a, _)| *a))).collect()
 }
 
 pub fn by_id(id: &str) -> Option<&'static dyn Ecosystem> {
@@ -256,11 +363,37 @@ pub fn is_manifest(file: &str) -> bool {
 /// Identifies a request by its raw path. Servers may read odd paths differently than we do, so those are refused.
 pub fn classify(ecosystem: &dyn Ecosystem, host: &str, raw_path: &str) -> Request {
     let path = raw_path.split(['?', '#']).next().unwrap_or_default();
-    match text::percent_decode(path) {
-        Some(p) if p.starts_with('/') && !p.contains(['%', '\\', '\0']) && !p[1..].split('/').any(|s| matches!(s, "." | "..")) && !p.contains("//") => {
-            ecosystem.classify(host, &p)
-        }
-        _ => Request::Unrecognized,
+    plain(path).map_or(Request::Unrecognized, |p| ecosystem.classify(host, &p))
+}
+
+/// The decoded path, if it can be read in only one way.
+pub fn plain(path: &str) -> Option<String> {
+    text::percent_decode(path)
+        .filter(|p| p.starts_with('/') && !p.contains(['%', '\\', '\0']) && !p[1..].split('/').any(|s| matches!(s, "." | "..")) && !p.contains("//"))
+}
+
+/// The path that the public registry would have for a raw path of another repository. `base` is the path of its address.
+pub fn to_root(ecosystem: &dyn Ecosystem, base: &str, raw_path: &str) -> Option<String> {
+    Some(format!("{}{}", ecosystem.root().1, raw_path.strip_prefix(base)?))
+}
+/// The other way round.
+pub fn from_root(ecosystem: &dyn Ecosystem, base: &str, path: &str) -> Option<String> {
+    Some(format!("{base}{}", path.strip_prefix(ecosystem.root().1)?))
+}
+
+/// Like [`classify`], for a repository with an address of its own. Such servers also have pages and interfaces that we do
+/// not know, so only a path that can be read in two ways is refused.
+pub fn classify_below(ecosystem: &dyn Ecosystem, base: &str, raw_path: &str) -> Request {
+    let path = raw_path.split(['?', '#']).next().unwrap_or_default();
+    let Some(plain) = plain(path) else { return Request::Unrecognized };
+    // Written in another way than we know it.
+    if plain.starts_with(base) && !path.starts_with(base) {
+        return Request::Unrecognized;
+    }
+    let known = to_root(ecosystem, base, path).map(|p| classify(ecosystem, ecosystem.root().0, &p));
+    match known {
+        Some(r @ (Request::Listing { .. } | Request::Artifact { .. })) => r,
+        _ => ecosystem.file_anywhere(&plain).unwrap_or(Request::Other),
     }
 }
 
@@ -279,6 +412,7 @@ mod tests {
         assert_eq!(page("maven", "org.x:y", "1"), "https://central.sonatype.com/artifact/org.x/y/1");
         assert_eq!(page("maven", "androidx.core:core", "1.9"), "https://maven.google.com/web/index.html#androidx.core%3Acore%3A1.9");
         assert_eq!(page("maven", "com.x:com.x.gradle.plugin", "1"), "https://plugins.gradle.org/plugin/com.x/1");
+        assert_eq!(page("rubygems", "rails", "8.0.0"), "https://rubygems.org/gems/rails/versions/8.0.0");
         for e in ALL {
             assert!(page(e.id(), "a?b#c\"<", "1").starts_with("https://"));
             assert!(!page(e.id(), "a?b\"<", "1").contains(['?', '"', '<']));
@@ -290,13 +424,15 @@ mod tests {
         let (mut ids, mut hosts) = (HashSet::new(), HashSet::new());
         for e in ALL {
             assert!(ids.insert(e.id()), "duplicate id {}", e.id());
-            assert!(!e.name().is_empty() && !e.osv().is_empty() && !e.manifests().is_empty(), "{} is incomplete", e.id());
+            assert!(!e.name().is_empty() && !e.manifests().is_empty(), "{} is incomplete", e.id());
             assert!(!e.hosts().is_empty(), "{} has no hosts", e.id());
             for h in e.hosts() {
                 assert_eq!(*h, h.to_ascii_lowercase());
                 assert!(hosts.insert(*h), "{h} belongs to two ecosystems");
             }
-            assert!(!e.registries().is_empty(), "{} has no mirrors", e.id());
+            for (a, h) in e.aliases() {
+                assert!(hosts.insert(*a) && e.hosts().contains(h), "{a}");
+            }
             assert!(e.registries().iter().flat_map(|r| r.hosts).all(|h| e.hosts().contains(h)));
         }
     }
@@ -309,8 +445,9 @@ mod tests {
                     let _ = e.hide(body, &vec![true; l.releases.len()]);
                 }
                 let _ = e.localize(body);
+                let _ = e.contents(body);
                 let _ = e.mirror_file(body, "1.0.0", "x-1.0.0.crate");
-                let _ = e.proof(body, "1.0.0", "x");
+                let _ = e.proof(body, "x", "1.0.0", "x");
                 let _ = e.present(body, "text/html");
                 for file in e.lockfiles() {
                     let _ = e.locked(file, body);
@@ -318,6 +455,16 @@ mod tests {
                 for cache in e.caches() {
                     let _ = e.cached(cache, "a/b/c", body);
                 }
+            }
+            // Every file name that any ecosystem reads, cut in the middle of what it looks for.
+            let settings = ALL.iter().flat_map(|e| e.home_settings().iter().chain(e.hidden_settings())).map(|f| f.rsplit('/').next().unwrap());
+            let files = [".npmrc", "bunfig.toml", "pnpm-workspace.yaml", "pip.ini", "pyproject.toml", "Pipfile", "requirements.txt", "pom.xml", "a.gradle.kts"];
+            for file in settings.chain(files).chain(ALL.iter().flat_map(|e| e.lockfiles().iter().copied())) {
+                for body in [&b""[..], b"\xff\xfe", b"{\"_meta\":3", b"<repositories><repository><url>", b"maven { url '", b"maven(\"\xc3\xa9\\", b"}}})))'\"/*", b"[[\na = [\"", b"  '\xc3\xa9: x\n\"", b"-i", b"https:///-/", b"https://\xc3\xa9/-/.tgz __archiveUrl=%", b"registry \"", b"=\n[\n#"] {
+                    let found = e.repositories(file, body);
+                    assert!(found.windows(2).all(|w| w[0] < w[1]), "{} {file}", e.id());
+                }
+                let _ = e.is_settings(file);
             }
             assert_eq!(e.compare("1.10.0", "1.9.0"), Ordering::Greater, "{}", e.id());
             assert_eq!(e.compare("1.0.0", "1.0.0"), Ordering::Equal, "{}", e.id());
@@ -333,8 +480,8 @@ mod tests {
 
     #[test]
     fn finds_ecosystem_by_exact_host() {
-        assert_eq!(for_host("Registry.npmjs.org").unwrap().id(), "npm");
-        assert_eq!(for_host("dl.google.com").unwrap().id(), "maven");
+        assert_eq!(for_host("Registry.npmjs.org").map(|(e, h)| (e.id(), h)), Some(("npm", "registry.npmjs.org")));
+        assert_eq!(for_host("registry.Yarnpkg.com").map(|(e, h)| (e.id(), h)), Some(("npm", "registry.npmjs.org")), "the same registry under another name");
         assert!(for_host("evil-registry.npmjs.org").is_none());
         assert!(for_host("example.com").is_none());
     }

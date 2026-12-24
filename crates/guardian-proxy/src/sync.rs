@@ -46,6 +46,8 @@ impl Sync {
             // What is kept of a record changed, so do not wait for the next round.
             let old = ALL.iter().any(|e| !self.complete(*e));
             let last = if old { 0 } else { self.store.state("osv_checked").ok().flatten().and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) };
+            // The clock was wrong then.
+            let last = if last > now() { 0 } else { last };
             // Short steps, so that a changed setting, or time spent asleep, counts soon.
             let wait = (last + self.interval() - now()).clamp(0, 60);
             if wait > 0 {
@@ -68,7 +70,7 @@ impl Sync {
 
     pub async fn update_all(&self) -> Result<Vec<Alert>, Error> {
         let mut failed = None;
-        for eco in ALL {
+        for eco in ALL.iter().filter(|e| !e.osv().is_empty()) {
             if let Err(e) = self.update(*eco).await {
                 failed = Some(format!("{}: {e}", eco.name()));
             }
@@ -85,7 +87,7 @@ impl Sync {
 
     /// Whether the stored records have everything that this version reads.
     fn complete(&self, eco: &dyn Ecosystem) -> bool {
-        self.store.state(&format!("osv_form:{}", eco.id())).ok().flatten().as_deref() == Some(advisory::FORM)
+        eco.osv().is_empty() || self.store.state(&format!("osv_form:{}", eco.id())).ok().flatten().as_deref() == Some(advisory::FORM)
     }
 
     pub async fn update(&self, eco: &dyn Ecosystem) -> Result<Update, Error> {

@@ -6,7 +6,7 @@
 use guardian_proxy::{Error, Origin};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     fs,
     io::Write,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -15,11 +15,13 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{net::TcpListener, sync::Notify, task::JoinSet};
+use tokio::{net::TcpListener, sync::{Notify, watch}, task::JoinSet};
 
 /// The rule set of macOS itself includes everything below this name.
 const RULES: &str = "com.apple/guardian-shield";
 const PORT: u16 = 18443;
+/// The same for connections without encryption.
+const PLAIN: u16 = 18480;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Network {
@@ -32,9 +34,11 @@ impl Network {
         let part = |ip: Ipv4Addr| ip.to_bits() >> (32 - self.bits.clamp(1, 32));
         matches!(ip, IpAddr::V4(ip) if part(ip) == part(self.gateway))
     }
-    fn rule(&self) -> String {
+    /// `plain` are the ports where packages could be asked for without encryption.
+    fn rules(&self, plain: &BTreeSet<u16>) -> String {
         let (g, net) = (self.gateway, format!("{}/{}", Ipv4Addr::from_bits(self.gateway.to_bits() & (u32::MAX << (32 - self.bits.clamp(1, 32)))), self.bits));
-        format!("rdr pass inet proto tcp from {net} to ! {net} port 443 -> {g} port {PORT}\n")
+        let one = |port: u16, to: u16| format!("rdr pass inet proto tcp from {net} to ! {net} port {port} -> {g} port {to}\n");
+        std::iter::once(one(443, PORT)).chain(plain.iter().filter(|p| **p != 443).map(|p| one(*p, PLAIN))).collect()
     }
 }
 
@@ -79,11 +83,30 @@ fn pfctl(args: &[&str], input: &str) -> Result<String, Error> {
     if out.status.success() { Ok(text) } else { Err(format!("pfctl: {}", text.trim()).into()) }
 }
 
-fn load(networks: &[Network]) -> Result<(), Error> {
-    pfctl(&["-q", "-a", RULES, "-f", "-"], &networks.iter().map(Network::rule).collect::<String>()).map(drop)
+fn load(networks: &[Network], plain: &BTreeSet<u16>) -> Result<(), Error> {
+    pfctl(&["-q", "-a", RULES, "-f", "-"], &networks.iter().map(|n| n.rules(plain)).collect::<String>()).map(drop)
 }
 
-/// Where a redirected connection was meant to go. Slow, so only for the few that do not name their server.
+/// The addresses of a server, if it is on the internet. Everything else goes where the container meant it to go, so a name
+/// never gets it further than it would have come by itself.
+pub async fn public(name: &str, port: u16) -> Option<Vec<SocketAddr>> {
+    let all: Vec<_> = tokio::net::lookup_host((name, port)).await.ok()?.collect();
+    (!all.is_empty() && all.iter().all(|a| is_public(a.ip()))).then_some(all)
+}
+
+fn is_public(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            // 100.64 is shared by providers and used by private networks.
+            !(ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_multicast() || a == 0 || a >= 240 || (a == 100 && b & 0xc0 == 64))
+        }
+        // Only this range is given out for the internet.
+        IpAddr::V6(ip) => ip.segments()[0] & 0xe000 == 0x2000,
+    }
+}
+
+/// Where a redirected connection was meant to go. Slow, so only for the few that do not name a server on the internet.
 pub fn destination(peer: SocketAddr) -> Option<SocketAddr> {
     find_destination(&pfctl(&["-s", "state"], "").ok()?, peer)
 }
@@ -92,29 +115,37 @@ pub fn destination(peer: SocketAddr) -> Option<SocketAddr> {
 fn find_destination(states: &str, peer: SocketAddr) -> Option<SocketAddr> {
     let peer = peer.to_string();
     states.lines().filter(|l| l.split_whitespace().any(|w| w == peer)).find_map(|l| {
-        l.split_whitespace().filter(|w| *w != peer).filter_map(|w| w.trim_matches(['(', ')']).parse::<SocketAddr>().ok()).find(|a| a.port() == 443)
+        l.split_whitespace().filter(|w| *w != peer).filter_map(|w| w.trim_matches(['(', ')']).parse::<SocketAddr>().ok()).find(|a| ![PORT, PLAIN].contains(&a.port()))
     })
 }
 
 /// Holds the packet filter on while it is needed. macOS counts who needs it.
 pub struct Filter {
     token: PathBuf,
+    /// Whether the token is from this run. After a restart of the Mac an old one means nothing.
+    ours: std::sync::atomic::AtomicBool,
 }
 
 impl Filter {
     pub fn new(dir: &Path) -> Self {
-        let filter = Self { token: dir.join("pf-token") };
-        // Left behind by a crash.
-        filter.off();
-        filter
+        // Rules left behind by a crash stay until new ones take their place. Until then connections fail, instead of going
+        // past us.
+        Self { token: dir.join("pf-token"), ours: false.into() }
     }
     fn on(&self) -> Result<(), Error> {
-        if self.token.exists() {
+        let old = fs::read_to_string(&self.token).ok();
+        if old.is_some() && self.ours.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(());
         }
         let answer = pfctl(&["-E"], "")?;
         let token = answer.lines().find_map(|l| l.split_once("Token :")).ok_or("the packet filter gave no token")?.1.trim();
-        Ok(fs::write(&self.token, token)?)
+        fs::write(&self.token, token)?;
+        self.ours.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Only now, so the filter never goes off in between.
+        if let Some(old) = old {
+            let _ = pfctl(&["-X", old.trim()], "");
+        }
+        Ok(())
     }
     pub fn off(&self) {
         let _ = pfctl(&["-q", "-a", RULES, "-F", "all"], "");
@@ -126,7 +157,8 @@ impl Filter {
 }
 
 /// Follows the container networks as they come and go. `serve` takes connections until its task is stopped.
-pub async fn run<F>(filter: Arc<Filter>, serve: impl Fn(TcpListener, Network) -> F)
+/// `plain` are the ports of connections without encryption that matter.
+pub async fn run<F>(filter: Arc<Filter>, mut plain: watch::Receiver<BTreeSet<u16>>, serve: impl Fn(TcpListener, Network, bool) -> F)
 where
     F: Future<Output = ()> + Send + 'static,
 {
@@ -135,11 +167,14 @@ where
         guardian_log::error!("the container redirect does not work: {e}");
         return;
     }
-    let (mut active, mut tasks) = (Vec::new(), JoinSet::new());
+    if tokio::task::block_in_place(current).is_empty() {
+        tokio::task::block_in_place(|| filter.off());
+    }
+    let (mut active, mut tasks) = ((Vec::new(), BTreeSet::new()), JoinSet::new());
     loop {
-        let now = tokio::task::block_in_place(current);
-        if now != active {
-            match apply(&filter, &now, &serve, &mut tasks).await {
+        let now = (tokio::task::block_in_place(current), plain.borrow_and_update().clone());
+        if now.0 != active.0 || (now != active && !now.0.is_empty()) {
+            match apply(&filter, &now.0, &now.1, &serve, &mut tasks).await {
                 Ok(()) => active = now,
                 Err(e) => {
                     guardian_log::error!("the container redirect does not work: {e}");
@@ -148,13 +183,17 @@ where
                 }
             }
         }
-        changed.notified().await;
+        tokio::select! {
+            _ = changed.notified() => {}
+            // Ends with the service only.
+            Ok(()) = plain.changed() => {}
+        }
         // One new network causes several messages.
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
-async fn apply<F>(filter: &Filter, networks: &[Network], serve: &impl Fn(TcpListener, Network) -> F, tasks: &mut JoinSet<()>) -> Result<(), Error>
+async fn apply<F>(filter: &Filter, networks: &[Network], plain: &BTreeSet<u16>, serve: &impl Fn(TcpListener, Network, bool) -> F, tasks: &mut JoinSet<()>) -> Result<(), Error>
 where
     F: Future<Output = ()> + Send + 'static,
 {
@@ -165,9 +204,12 @@ where
     }
     // Someone has to listen before connections are sent here.
     for n in networks {
-        tasks.spawn(serve(TcpListener::bind((n.gateway, PORT)).await?, n.clone()));
+        tasks.spawn(serve(TcpListener::bind((n.gateway, PORT)).await?, n.clone(), false));
+        if !plain.is_empty() {
+            tasks.spawn(serve(TcpListener::bind((n.gateway, PLAIN)).await?, n.clone(), true));
+        }
     }
-    tokio::task::block_in_place(|| filter.on().and_then(|()| load(networks)))
+    tokio::task::block_in_place(|| filter.on().and_then(|()| load(networks, plain)))
 }
 
 /// macOS tells about every change of a network address, so nothing has to be polled.
@@ -260,7 +302,9 @@ mod tests {
     fn finds_container_networks_and_leaves_internet_sharing_alone() {
         let n = networks(IFCONFIG);
         assert_eq!(n, [Network { gateway: Ipv4Addr::new(192, 168, 64, 1), bits: 24 }]);
-        assert_eq!(n[0].rule(), "rdr pass inet proto tcp from 192.168.64.0/24 to ! 192.168.64.0/24 port 443 -> 192.168.64.1 port 18443\n");
+        let tls = "rdr pass inet proto tcp from 192.168.64.0/24 to ! 192.168.64.0/24 port 443 -> 192.168.64.1 port 18443\n";
+        assert_eq!(n[0].rules(&BTreeSet::new()), tls);
+        assert_eq!(n[0].rules(&[80].into()), format!("{tls}{}", tls.replace("port 443", "port 80").replace("18443", "18480")));
         assert!(n[0].contains("192.168.64.77".parse().unwrap()) && !n[0].contains("192.168.65.77".parse().unwrap()));
     }
 
@@ -269,6 +313,8 @@ mod tests {
         let states = "ALL tcp 192.168.64.1:18443 <- 1.1.1.1:443 <- 192.168.64.5:53422       ESTABLISHED:ESTABLISHED\nALL tcp 192.168.64.1:18443 <- 9.9.9.9:443 <- 192.168.64.5:5342       ESTABLISHED:ESTABLISHED\n";
         assert_eq!(find_destination(states, "192.168.64.5:5342".parse().unwrap()), Some("9.9.9.9:443".parse().unwrap()));
         assert_eq!(find_destination(states, "192.168.64.6:5342".parse().unwrap()), None);
+        let plain = "ALL tcp 192.168.64.1:18480 <- 9.9.9.9:8081 <- 192.168.64.5:5342       ESTABLISHED:ESTABLISHED\n";
+        assert_eq!(find_destination(plain, "192.168.64.5:5342".parse().unwrap()), Some("9.9.9.9:8081".parse().unwrap()));
     }
 
     #[test]
@@ -277,5 +323,16 @@ mod tests {
             {"source": "/Library/GuardianShield/trust", "type": {"virtiofs": {}}}, {"source": "/nowhere/app", "type": {"virtiofs": {}}}
         ]}, "status": {"networks": [{"ipv4Address": "192.168.64.5/24"}]}}]);
         assert_eq!(mounts(&list).get(&"192.168.64.5".parse().unwrap()).map(String::as_str), Some("/nowhere/app"));
+    }
+
+    #[tokio::test]
+    async fn a_name_never_leads_back_to_this_mac_or_its_network() {
+        for ip in ["1.1.1.1", "100.128.0.1", "2606:4700::1111", "::ffff:1.1.1.1"] {
+            assert!(is_public(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["127.0.0.1", "0.0.0.0", "10.0.0.1", "192.168.64.1", "172.20.0.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fd00::1", "::ffff:127.0.0.1"] {
+            assert!(!is_public(ip.parse().unwrap()), "{ip}");
+        }
+        assert!(public("localhost", 443).await.is_none());
     }
 }

@@ -1,6 +1,8 @@
 //! Maven repositories, used by Gradle and Maven.
 
-use crate::{Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Release, Request, text};
+mod repositories;
+
+use crate::{Address, Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Release, Request, text};
 use std::{cmp::Ordering, collections::HashSet};
 
 pub struct Maven;
@@ -25,6 +27,9 @@ impl Ecosystem for Maven {
     fn name(&self) -> &'static str { "Gradle" }
     fn osv(&self) -> &'static str { "Maven" }
     fn hosts(&self) -> &'static [&'static str] { &["repo.maven.apache.org", "repo1.maven.org", "dl.google.com", "plugins.gradle.org"] }
+    fn root(&self) -> (&'static str, &'static str) { ("repo1.maven.org", "/maven2/") }
+    /// Google serves the same repository twice.
+    fn usual_path(&self, host: &str, path: &str) -> Option<String> { (host == "dl.google.com").then(|| path.strip_prefix("/android/maven2/"))?.map(|p| format!("{}{p}", base(host))) }
     fn page(&self, package: &str, version: &str) -> String {
         let (group, name) = package.split_once(':').unwrap_or((package, ""));
         if name.ends_with(".gradle.plugin") {
@@ -49,7 +54,10 @@ impl Ecosystem for Maven {
 
     fn classify(&self, host: &str, path: &str) -> Request {
         // dl.google.com also serves Chrome, Android Studio and more.
-        let Some(path) = path.strip_prefix(base(host)) else { return Request::Other };
+        let Some(path) = path.strip_prefix(base(host)) else {
+            // Google's second address was turned into the first before. If it still shows up, it was written in an odd way.
+            return if self.usual_path(host, path).is_some() { Request::Unrecognized } else { Request::Other };
+        };
         let parts: Vec<&str> = path.split('/').collect();
         let file = parts[parts.len() - 1];
         if let Some(checksum) = file.strip_prefix("maven-metadata.xml") {
@@ -84,6 +92,13 @@ impl Ecosystem for Maven {
         ]
     }
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> { path.strip_prefix(base(host)).map(str::to_owned) }
+
+    fn signed_by(&self) -> Option<&'static str> { Some("Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.") }
+    fn signature_path(&self, path: &str) -> Option<String> {
+        let path = path.split(['?', '#']).next().unwrap_or(path);
+        let side = [".asc", ".md5", ".sha1", ".sha256", ".sha512", ".sigstore", ".sigstore.json"].iter().any(|s| path.ends_with(s));
+        (!side).then(|| format!("{path}.asc"))
+    }
 
     fn is_package(&self, file: &str) -> bool { PACKAGES.iter().any(|p| file.ends_with(p)) && !file.ends_with(".pom") && !file.ends_with(".module") }
     fn listing_url(&self, _package: &str) -> Option<(&'static str, String)> { None }
@@ -122,6 +137,12 @@ impl Ecosystem for Maven {
         }
         Some(out.into_bytes())
     }
+
+    fn is_settings(&self, file: &str) -> bool { repositories::is_settings(file) }
+    fn hidden_settings(&self) -> &'static [&'static str] { repositories::HIDDEN }
+    fn home_settings(&self) -> &'static [&'static str] { repositories::HOME }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
+    fn forwarders(&self) -> &'static [&'static str] { &["maven.google.com"] }
 
     fn lockfiles(&self) -> &'static [&'static str] { &["gradle.lockfile", "buildscript-gradle.lockfile", "verification-metadata.xml"] }
     fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> {
@@ -308,6 +329,8 @@ mod tests {
         let core = "/dl/android/maven2/androidx/core/core/1.13.0/core-1.13.0.aar";
         assert_eq!(c("dl.google.com", core), Request::Artifact { package: "androidx.core:core".into(), version: "1.13.0".into(), file: "core-1.13.0.aar".into() });
         assert_eq!(c("dl.google.com", "/chrome/mac/googlechrome.dmg"), Request::Other);
+        assert_eq!(Maven.usual_path("dl.google.com", &core[3..]).as_deref(), Some(core), "Google has a second address for the same files");
+        assert_eq!((Maven.usual_path("dl.google.com", core), Maven.usual_path("repo1.maven.org", &core[3..])), (None, None));
         assert_eq!(c("repo1.maven.org", "/maven2/org/slf4j/slf4j-api/maven-metadata.xml.sha1"), Request::Listing { package: "org.slf4j:slf4j-api".into(), checksum: Some(Algorithm::Sha1) });
         assert_eq!(c("repo1.maven.org", "/maven2/a/b/1-SNAPSHOT/maven-metadata.xml"), Request::Other);
         assert_eq!(c("repo1.maven.org", "/maven2/evil.jar"), Request::Unrecognized);

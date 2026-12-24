@@ -36,6 +36,9 @@ impl Health {
     pub async fn run(self: Arc<Self>) {
         loop {
             self.check().await;
+            if let Err(e) = tokio::task::block_in_place(|| self.store.check_rules()) {
+                guardian_log::warn!("the rules could not be checked: {e}");
+            }
             tokio::time::sleep(EVERY).await;
         }
     }

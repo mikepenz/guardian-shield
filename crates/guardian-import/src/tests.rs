@@ -56,6 +56,22 @@ impl Ecosystem for Fake {
     fn locked(&self, _: &str, body: &[u8]) -> Vec<Pin> {
         String::from_utf8_lossy(body).lines().filter_map(|l| l.split_once(' ')).map(|(p, v)| pin(p, v)).collect()
     }
+    fn is_settings(&self, file: &str) -> bool {
+        file.ends_with(".conf")
+    }
+    fn hidden_settings(&self) -> &'static [&'static str] {
+        &[".fake/own.toml"]
+    }
+    fn home_settings(&self) -> &'static [&'static str] {
+        &[".fakerc", ".fake/own.toml", "Library/fake/conf.d"]
+    }
+    /// One address per line, after the name of a pin if there is one.
+    fn repositories(&self, _: &str, body: &[u8]) -> Vec<Address> {
+        String::from_utf8_lossy(body).lines().filter_map(|l| Address::parse(l.rsplit(' ').next()?)).collect()
+    }
+    fn forwarders(&self) -> &'static [&'static str] {
+        &["old.fake.test"]
+    }
     fn caches(&self) -> &'static [Cache] {
         &[BY_PATH, BY_CONTENT]
     }
@@ -87,7 +103,7 @@ fn folder() -> (tempfile::TempDir, PathBuf) {
 
 fn scan(folders: &[PathBuf]) -> (Vec<Item>, Progress) {
     let last = Mutex::new(Progress::default());
-    let items = projects_in(FAKE, folders, &AtomicBool::new(false), &|p| *last.lock().unwrap() = p);
+    let items = projects_in(FAKE, folders, &AtomicBool::new(false), &|p| *last.lock().unwrap() = p).items;
     (items, last.into_inner().unwrap())
 }
 
@@ -199,13 +215,14 @@ fn stops() {
         write(&root, &format!("{n}/fake.lock"), "x 1");
     }
     let stop = AtomicBool::new(true);
-    assert!(projects_in(FAKE, std::slice::from_ref(&root), &stop, &|_| {}).is_empty());
+    assert!(projects_in(FAKE, std::slice::from_ref(&root), &stop, &|_| {}).items.is_empty());
     // Stopped while the first folder is told about.
     let (stop, last) = (AtomicBool::new(false), Mutex::new(Progress::default()));
     let items = projects_in(FAKE, std::slice::from_ref(&root), &stop, &|p| {
         stop.store(true, Relaxed);
         *last.lock().unwrap() = p;
-    });
+    })
+    .items;
     assert!(items.is_empty());
     assert_eq!(last.into_inner().unwrap().folders, 1);
 }
@@ -256,4 +273,128 @@ fn finds_the_usual_folders_that_exist() {
     write(&home, "src", "a file");
     symlink(home.join("Documents"), home.join("Projects")).unwrap();
     assert_eq!(usual_folders(&home), [home.join("Development"), home.join("code")]);
+}
+
+/// Address and places of each repository, the latter relative to `root`.
+fn named(found: &[Repository], root: &Path) -> Vec<(String, Vec<String>)> {
+    let below = |p: &String| Path::new(p).strip_prefix(root).unwrap().to_string_lossy().into_owned();
+    found.iter().map(|r| (r.address.to_string(), r.places.iter().map(below).collect())).collect()
+}
+
+fn listed(expected: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
+    expected.iter().map(|(a, places)| (a.to_string(), places.iter().map(|p| p.to_string()).collect())).collect()
+}
+
+fn walk(folders: &[PathBuf]) -> Found {
+    projects_in(FAKE, folders, &AtomicBool::new(false), &|_| {})
+}
+
+#[test]
+fn projects_name_their_repositories() {
+    let (_dir, root) = folder();
+    write(&root, "shop/.git/HEAD", "");
+    write(&root, "shop/web/a.conf", "https://b.test\nhttps://a.test");
+    write(&root, "shop/api/a.conf", "https://a.test/");
+    write(&root, "tool/fake.lock", "x https://a.test");
+    // Hidden files are looked up where there is a manifest, and only there.
+    write(&root, "crate/Cargo.toml", "");
+    write(&root, "crate/.fake/own.toml", "https://hidden.test");
+    write(&root, "plain/.fake/own.toml", "https://no.test");
+    // No links, neither as the file nor on the way to it, and nothing large.
+    write(&root, "linked/Cargo.toml", "");
+    symlink(root.join("crate/.fake"), root.join("linked/.fake")).unwrap();
+    write(&root, "linked2/Cargo.toml", "");
+    fs::create_dir_all(root.join("linked2/.fake")).unwrap();
+    symlink(root.join("plain/.fake/own.toml"), root.join("linked2/.fake/own.toml")).unwrap();
+    symlink(root.join("plain/.fake/own.toml"), root.join("linked/a.conf")).unwrap();
+    write(&root, "large/a.conf", "https://no.test");
+    File::options().write(true).open(root.join("large/a.conf")).unwrap().set_len(MAX_SETTINGS + 1).unwrap();
+    write(&root, "other/notes.txt", "https://no.test");
+    let found = walk(std::slice::from_ref(&root));
+    let expected = listed(&[("https://a.test/", &["shop", "tool"]), ("https://b.test/", &["shop"]), ("https://hidden.test/", &["crate"])]);
+    assert_eq!(named(&found.repositories, &root), expected);
+    assert_eq!(found.items.iter().map(|i| i.package.as_str()).collect::<Vec<_>>(), ["x"]);
+}
+
+#[test]
+fn leaves_out_the_public_repositories_and_those_on_this_mac() {
+    let (_dir, root) = folder();
+    let body = "https://registry.npmjs.org/\nhttps://registry.yarnpkg.com\nhttps://old.fake.test/x\nhttp://localhost:8081\nhttp://127.0.0.1\n\
+        http://registry.npmjs.org\nhttps://registry.npmjs.org:8443\nhttp://old.fake.test\nhttps://registry.npmjs.org.evil.test";
+    write(&root, "a/a.conf", body);
+    let found = walk(std::slice::from_ref(&root)).repositories;
+    let addresses: Vec<_> = found.iter().map(|r| r.address.to_string()).collect();
+    let expected = [
+        "http://old.fake.test/",
+        "http://registry.npmjs.org/",
+        "https://registry.npmjs.org:8443/",
+        "https://registry.npmjs.org.evil.test/",
+    ];
+    assert_eq!(addresses, expected);
+}
+
+#[test]
+fn the_settings_of_the_person_name_repositories() {
+    let (_dir, home) = folder();
+    write(&home, ".fakerc", "https://a.test");
+    write(&home, ".fake/own.toml", "https://a.test");
+    write(&home, "Library/fake/conf.d/b.conf", "https://b.test");
+    write(&home, "Library/fake/conf.d/off.txt", "https://no.test");
+    write(&home, "Library/fake/conf.d/deeper/c.conf", "https://no.test");
+    let expected = listed(&[("https://a.test/", &[".fake/own.toml", ".fakerc"]), ("https://b.test/", &["Library/fake/conf.d/b.conf"])]);
+    assert_eq!(named(&settings_in(FAKE, &home), &home), expected);
+
+    // Settings that are kept elsewhere, with links to them.
+    let (_dir, other) = folder();
+    symlink(home.join(".fakerc"), other.join(".fakerc")).unwrap();
+    symlink(home.join(".fake"), other.join(".fake")).unwrap();
+    symlink(home.join("Library"), other.join("Library")).unwrap();
+    assert_eq!(named(&settings_in(FAKE, &other), &other), expected);
+}
+
+#[test]
+fn joins_two_lists() {
+    let repository = |ecosystem, address: &str, places: &[&str]| Repository {
+        ecosystem,
+        address: Address::parse(address).unwrap(),
+        places: places.iter().map(|p| p.to_string()).collect(),
+    };
+    let first = vec![repository("npm", "https://a.test", &["/b", "/c"]), repository("pypi", "https://a.test", &["/p"])];
+    let second = vec![repository("npm", "https://a.test/", &["/a", "/b"])];
+    let expected = [repository("npm", "https://a.test", &["/a", "/b", "/c"]), repository("pypi", "https://a.test", &["/p"])];
+    assert_eq!(merge(first, second), expected);
+}
+
+#[test]
+fn no_login_of_any_tool_is_kept() {
+    let (_dir, root) = folder();
+    let url = "https://SECRET:SECRET@repo.corp.test/team";
+    let files = [
+        (".npmrc", format!("registry={url}\n//repo.corp.test/:_authToken=SECRET\n")),
+        (".yarnrc", format!("registry \"{url}\"\n")),
+        (".yarnrc.yml", format!("npmRegistryServer: {url}\nnpmAuthToken: SECRET\n")),
+        (".bunfig.toml", format!("[install]\nregistry = {{ url = \"{url}\", token = \"SECRET\" }}\n")),
+        ("pnpm-workspace.yaml", format!("registry: {url}\n")),
+        ("yarn.lock", format!("  resolved \"{url}/a/-/a-1.0.0.tgz\"\n")),
+        (".config/pip/pip.conf", format!("[global]\nindex-url = {url}\n")),
+        (".config/uv/uv.toml", format!("index-url = \"{url}\"\n")),
+        ("requirements.txt", format!("-i {url}\n")),
+        (".cargo/config.toml", format!("[registries.a]\nindex = \"sparse+{url}\"\ntoken = \"SECRET\"\n")),
+        ("Cargo.lock", format!("source = \"sparse+{url}\"\n")),
+        (".m2/settings.xml", format!("<settings><mirrors><mirror><url>{url}</url></mirror></mirrors></settings>")),
+        (".gradle/init.gradle", format!("maven {{ url '{url}'; credentials {{ password 'SECRET' }} }}")),
+    ];
+    for (file, body) in &files {
+        write(&root, file, body);
+    }
+    write(&root, "Cargo.toml", "");
+    let home = settings_in(guardian_registry::ALL, &root);
+    let walked = projects_in(guardian_registry::ALL, std::slice::from_ref(&root), &AtomicBool::new(false), &|_| {});
+    let all = merge(home, walked.repositories);
+    let seen: BTreeSet<&str> = all.iter().map(|r| r.ecosystem).collect();
+    assert_eq!(seen.into_iter().collect::<Vec<_>>(), ["cargo", "maven", "npm", "pypi"]);
+    for r in &all {
+        assert_eq!(r.address.shown(), "https://repo.corp.test/team", "{r:?}");
+        assert!(!format!("{r:?}{}", r.address).contains("SECRET"), "{r:?}");
+    }
 }

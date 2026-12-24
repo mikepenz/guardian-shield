@@ -5,7 +5,10 @@
 
 mod android_emulator;
 
-use crate::{peer, process};
+use crate::{
+    peer::{self, Who},
+    process,
+};
 
 const ALL: &[&Exception] = &[&android_emulator::EXCEPTION];
 
@@ -44,11 +47,11 @@ impl Exception {
 }
 
 /// The exception for a running program, whatever it connects to.
-pub fn of(pid: i32) -> Option<&'static Exception> {
+pub fn of(pid: i32, who: &Who) -> Option<&'static Exception> {
     let path = process::path(pid)?;
     let file = path.rsplit('/').next()?;
     // The name is quick to look up and rules out nearly everything. The signature decides.
-    ALL.iter().copied().find(|e| e.programs.contains(&file) && peer::is_signed(pid, &e.rule()))
+    ALL.iter().copied().find(|e| e.programs.contains(&file) && peer::is_signed(who, &e.rule()))
 }
 
 /// Whether an exception takes care of a problem that was noted before. `tool` is the chain of programs, the last one asked.
@@ -85,13 +88,13 @@ mod tests {
             assert!(std::process::Command::new("codesign").args(["-f", "-s", "-", "-i", name]).arg(&fake).output().unwrap().status.success());
             let mut child = std::process::Command::new(&fake).arg("20").spawn().unwrap();
             let pid = child.id() as i32;
-            let looks = process::path(pid).is_some_and(|p| p.ends_with(name)) && peer::is_signed(pid, &format!("identifier \"{name}\""));
-            let accepted = of(pid);
+            let looks = process::path(pid).is_some_and(|p| p.ends_with(name)) && peer::is_signed(&Who::by_pid(pid), &format!("identifier \"{name}\""));
+            let accepted = of(pid, &Who::by_pid(pid));
             child.kill().unwrap();
             child.wait().unwrap();
             assert!(looks, "it does look like {name}");
             assert_eq!(accepted, None, "but {} did not sign it", e.team);
         }
-        assert_eq!(of(std::process::id() as i32), None);
+        assert_eq!(of(std::process::id() as i32, &Who::by_pid(std::process::id() as i32)), None);
     }
 }

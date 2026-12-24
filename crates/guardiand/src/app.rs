@@ -3,14 +3,17 @@
 
 use crate::{
     control,
-    health::Health,
+    health::{Health, STATE},
     mirrors::{Login, Mirrors},
-    process,
+    peer::App,
+    pin, process,
+    repositories::{Found, Repositories},
 };
 use guardian_core::{
     DAY, Reason, Store,
     advisory::{Advisory, update_to},
-    policy::Approval,
+    policy::{Approval, Trust},
+    store::RULES_FOR,
     store::{Finding, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
@@ -56,16 +59,32 @@ enum Command {
     Revoke { id: i64 },
     Trust { ecosystem: String, pattern: String },
     Untrust { ecosystem: String, pattern: String },
+    /// Never allows packages (`deny`), or allows them without a signature (`unsigned`).
+    Rule { kind: String, ecosystem: String, pattern: String, on: bool },
     Set { key: String, value: i64 },
     Protection { on: bool },
     /// The fingerprints known to macOS, if only those may confirm. Without them, the password of the Mac counts as well.
-    ConfirmWith { fingerprints: Option<String> },
+    /// With a PIN, only that one counts.
+    ConfirmWith { fingerprints: Option<String>, pin: Option<String> },
+    /// Whether a person knows the PIN.
+    CheckPin { pin: String },
     /// How well this Mac is set up. Not for agents, since it tells where the Mac is weak.
     Posture,
     /// Every registry and the mirror that stands in for it.
     Mirrors,
     /// Without an address, the public registry is used again.
     SetMirror { registry: String, url: Option<String>, login: Login },
+    /// Repositories besides the public ones, and what is done about each.
+    Repositories,
+    FoundRepositories { found: Vec<Found> },
+    /// Makes the certificate for checking exactly these. It changes nothing until a person trusts it.
+    PrepareRepositories { ids: Vec<i64> },
+    /// Checks exactly these from now on.
+    CoverRepositories { ids: Vec<i64> },
+    /// Whether one may be used without encryption.
+    AllowRepository { id: i64, on: bool },
+    /// Whether new versions of one have to wait.
+    RepositoryWaits { id: i64, on: bool },
 }
 
 /// State: empty when the password may confirm too.
@@ -76,30 +95,36 @@ const RESET: &str = "confirmation_reset";
 
 /// The way out when the sensor fails. The caller made sure that an administrator asks.
 pub fn reset_confirmation(store: &Store) -> Result<Value, Error> {
-    store.set_state(FINGERPRINTS, "")?;
+    store.set_rule(FINGERPRINTS, "", "confirm-with", "the password again, reset by an administrator")?;
+    pin::set(store, None, "no PIN, reset by an administrator")?;
     store.set_state(RESET, &now().to_string())?;
-    store.audit("confirm-with", "the password again, reset by an administrator")?;
     Ok(json!({ "ok": true }))
 }
 
-pub async fn serve(listener: UnixListener, health: Arc<Health>, mirrors: Arc<Mirrors>, changes: watch::Receiver<()>) {
-    while let Ok((stream, _)) = listener.accept().await {
-        if !crate::peer::is_app(&stream) {
+pub async fn serve(listener: UnixListener, health: Arc<Health>, mirrors: Arc<Mirrors>, repositories: Arc<Repositories>, changes: watch::Receiver<()>) {
+    loop {
+        let stream = crate::accept(&listener).await;
+        let Some(app) = App::new(&stream) else {
             let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| process::chain(p).join(" > ")).unwrap_or_default();
             guardian_log::warn!(who, "refused a program that pretends to be the app");
             continue;
-        }
-        let (health, mirrors, changes) = (health.clone(), mirrors.clone(), changes.clone());
-        tokio::spawn(async move { talk(stream, health, mirrors, changes).await });
+        };
+        let (health, mirrors, repositories, changes) = (health.clone(), mirrors.clone(), repositories.clone(), changes.clone());
+        tokio::spawn(async move { talk(stream, app, health, mirrors, repositories, changes).await });
     }
 }
 
-async fn talk(stream: UnixStream, health: Arc<Health>, mirrors: Arc<Mirrors>, mut changes: watch::Receiver<()>) -> std::io::Result<()> {
+async fn talk(stream: UnixStream, app: App, health: Arc<Health>, mirrors: Arc<Mirrors>, repositories: Arc<Repositories>, mut changes: watch::Receiver<()>) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
+    stream.write_all(format!("{}\n", json!({ "word": app.word })).as_bytes()).await?;
     let mut line = String::new();
     // A lockfile can name thousands of packages.
     while (&mut stream).take(1 << 24).read_line(&mut line).await? > 0 {
         let message: Value = serde_json::from_str(&line).unwrap_or_default();
+        if !app.sent(stream.get_ref(), message["word"].as_str()) {
+            guardian_log::warn!("refused a command that the app did not send itself");
+            return stream.write_all(b"{\"error\":\"this did not come from the app\"}\n").await;
+        }
         // How the person agreed, for the history. Only our app gets here, so it can be believed.
         let who = message["confirmed"].as_str().map_or("the app".to_owned(), |how| format!("a person, with {how}"));
         let command = serde_json::from_value(message);
@@ -122,7 +147,24 @@ async fn talk(stream: UnixStream, health: Arc<Health>, mirrors: Arc<Mirrors>, mu
                     Err(e) => Err(e),
                 }
             }
-            command => command.map_err(Error::from).and_then(|c| tokio::task::block_in_place(|| acting(&who, || answer(&health.store, c)))),
+            command => command.map_err(Error::from).and_then(|c| {
+                tokio::task::block_in_place(|| {
+                    acting(&who, || {
+                        let ok = |()| json!({ "ok": true });
+                        match c {
+                            Command::Repositories => repositories.all(),
+                            Command::FoundRepositories { found } => repositories.found(found).map(ok),
+                            Command::PrepareRepositories { ids } => repositories.prepare(&ids),
+                            Command::CoverRepositories { ids } => repositories.cover(&ids).map(ok),
+                            Command::AllowRepository { id, on } => repositories.allow(id, on).map(ok),
+                            Command::RepositoryWaits { id, on } => repositories.waits(id, on).map(ok),
+                            // A setting can change what the extension has to hand over.
+                            c @ Command::Set { .. } => answer(&health.store, c).and_then(|a| repositories.refresh().map(|()| a)),
+                            c => answer(&health.store, c),
+                        }
+                    })
+                })
+            }),
         };
         if switched {
             health.check().await;
@@ -140,6 +182,8 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
     let done = Ok(json!({ "ok": true }));
     match command {
         Command::Watch | Command::Mirrors | Command::SetMirror { .. } => unreachable!("answered by the caller"),
+        Command::Repositories | Command::FoundRepositories { .. } | Command::PrepareRepositories { .. } | Command::CoverRepositories { .. } => unreachable!("answered by the caller"),
+        Command::AllowRepository { .. } | Command::RepositoryWaits { .. } => unreachable!("answered by the caller"),
         Command::Overview => overview(store, now),
         Command::Notices { since } => notices(store, since, now),
         Command::Packages { search, ecosystem, project, state } => packages(store, &search, ecosystem.as_deref(), project.as_deref(), &state, now),
@@ -212,17 +256,33 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.trust(&eco(&ecosystem)?, &pattern)?;
             done
         }
+        Command::Rule { kind, ecosystem, pattern, on } => {
+            let pattern = pattern.trim();
+            if !RULES_FOR.contains(&kind.as_str()) || !Trust::is_pattern(pattern) {
+                return Err("not-a-pattern".into());
+            }
+            let known = by_id(&ecosystem).ok_or("unknown ecosystem")?;
+            let pattern = if pattern.ends_with('*') { pattern.to_owned() } else { known.normalize(pattern) };
+            store.rule(&kind, &ecosystem, &pattern, on)?;
+            done
+        }
         Command::Untrust { ecosystem, pattern } => {
             store.untrust(&ecosystem, &pattern)?;
+            done
+        }
+        // One answer for every ecosystem.
+        Command::Set { key, value } if key == "signed" => {
+            store.set_for_all(&key, i64::from(value != 0))?;
             done
         }
         Command::Set { key, value } => {
             let value = match key.as_str() {
                 "min_age" if value == 0 => 0,
                 "min_age" => value.clamp(DAY, 90 * DAY),
-                "block_critical" | DETAILED => i64::from(value != 0),
+                "block_critical" | "require_https" | DETAILED => i64::from(value != 0),
                 INTERVAL => value.clamp(3600, DAY),
                 KEEP_DELETED => value.clamp(0, 365),
+                key if known(key) => i64::from(value != 0),
                 _ => return Err("unknown setting".into()),
             };
             store.set(&key, value)?;
@@ -231,9 +291,20 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             }
             done
         }
-        Command::ConfirmWith { fingerprints } => {
-            store.audit("confirm-with", if fingerprints.is_some() { "only a fingerprint" } else { "a fingerprint or the password" })?;
-            store.set_state(FINGERPRINTS, fingerprints.as_deref().unwrap_or_default())?;
+        Command::CheckPin { pin } => {
+            pin::check(store, &pin, now)?;
+            done
+        }
+        Command::ConfirmWith { fingerprints, pin } => {
+            let how = match (&fingerprints, &pin) {
+                (_, Some(_)) => "only the PIN",
+                (Some(_), None) => "only a fingerprint",
+                (None, None) => "a fingerprint or the password",
+            };
+            if pin.is_some() || pin::is_set(store)? {
+                pin::set(store, pin.as_deref(), how)?;
+            }
+            store.set_rule(FINGERPRINTS, fingerprints.as_deref().unwrap_or_default(), "confirm-with", how)?;
             done
         }
         Command::Protection { on } => {
@@ -275,7 +346,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
                 if *passed {
                     bars[hour as usize] += n;
                 } else {
-                    marks.push(json!({ "hour": hour, "bad": !matches!(result.as_str(), "too-new" | "unknown-date") }));
+                    marks.push(json!({ "hour": hour, "bad": !matches!(result.as_str(), "too-new" | "unknown-date" | "unsigned" | "other-signer") }));
                 }
             }
             json!({ "id": e.id(), "name": e.name(), "bars": bars, "marks": marks, "projects": projects.get(e.id()).unwrap_or(&0) })
@@ -283,7 +354,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         .collect();
     let blocked = store.query(
         "SELECT eco, package, version, project, tool, result, detail, MAX(at) FROM event
-         WHERE at > ?1 AND result IN ('malware','bad-signature','vulnerable') GROUP BY 1,2,3,4 ORDER BY 8 DESC LIMIT 50",
+         WHERE at > ?1 AND result IN ('malware','bad-signature','vulnerable','insecure','denied') GROUP BY 1,2,3,4 ORDER BY 8 DESC LIMIT 50",
         [now - 30 * DAY],
         |r| {
             let eco: String = r.get(0)?;
@@ -430,6 +501,9 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     })?;
     Ok(json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
+        "changed_outside": store.changed_outside()?.is_some_and(|t| t > since),
+        // Not if a person turned it off here.
+        "protection_lost": !store.policy().off && store.state(STATE)?.as_deref().and_then(|s| s.strip_prefix("off ")?.parse::<i64>().ok()).is_some_and(|t| t > since),
         "confirmation_reset": store.state(RESET)?.and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t > since) }))
 }
 
@@ -460,12 +534,12 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
     }
     if state == "waiting" {
         for w in store.waiting(now)?.iter().filter(|w| fits(w.ecosystem, &w.package, std::slice::from_ref(&w.project))) {
-            rows.push(json!({ "ecosystem": w.ecosystem, "name": name(w.ecosystem), "package": w.package, "version": w.version, "projects": [w.project], "state": "waiting", "allowed_at": w.allowed_at }));
+            rows.push(json!({ "ecosystem": w.ecosystem, "name": name(w.ecosystem), "package": w.package, "version": w.version, "projects": [w.project], "state": "waiting", "allowed_at": w.allowed_at, "why": w.why }));
         }
     }
     if state == "blocked" {
         let blocked = store.query(
-            "SELECT eco, package, version, json_group_array(DISTINCT project), result, MAX(at) FROM event WHERE result IN ('malware','bad-signature','vulnerable') GROUP BY 1,2,3 ORDER BY 6 DESC LIMIT 500",
+            "SELECT eco, package, version, json_group_array(DISTINCT project), result, MAX(at) FROM event WHERE result IN ('malware','bad-signature','vulnerable','insecure','denied') GROUP BY 1,2,3 ORDER BY 6 DESC LIMIT 500",
             [],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)),
         )?;
@@ -569,7 +643,7 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
     // A year is shown by month.
     let (form, step) = if days > 90 { ("%Y-%m", "month") } else { ("%Y-%m-%d", "day") };
     let series = store.query(
-        "SELECT strftime(?2, at, 'unixepoch', 'localtime'), eco, CASE WHEN result IN ('ok','warn') THEN 'checked' WHEN result IN ('too-new','unknown-date') THEN 'waited' ELSE 'blocked' END, COUNT(*)
+        "SELECT strftime(?2, at, 'unixepoch', 'localtime'), eco, CASE WHEN result IN ('ok','warn') THEN 'checked' WHEN result IN ('too-new','unknown-date','unsigned','other-signer') THEN 'waited' ELSE 'blocked' END, COUNT(*)
          FROM event WHERE at > ?1 AND result != 'untrusted' GROUP BY 1, 2, 3 ORDER BY 1",
         (since, form),
         |r| Ok(json!({ "at": r.get::<_, String>(0)?, "ecosystem": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "n": r.get::<_, i64>(3)? })),
@@ -604,7 +678,14 @@ pub fn history(store: &Store, since: i64) -> Result<Value, Error> {
     Ok(json!({ "now": now(), "entries": entries, "changed_at": broken }))
 }
 
+/// Settings that every ecosystem has one of, such as `signed:npm`.
+fn known(key: &str) -> bool {
+    let Some((what, eco)) = key.split_once(':').and_then(|(w, e)| Some((w, by_id(e)?))) else { return false };
+    (what == "wait" && !eco.waits()) || (what == "signed" && eco.signed_by().is_some())
+}
+
 fn settings(store: &Store, now: i64) -> Result<Value, Error> {
+    let pattern = |t: &Trust| json!({ "ecosystem": t.eco, "name": name(&t.eco), "pattern": t.pattern });
     let policy = store.policy();
     let approvals: Vec<Value> = store
         .approvals(now)?
@@ -615,12 +696,18 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "min_age": policy.min_age / DAY,
         "block_critical": policy.block_critical,
         "off": policy.off,
+        "require_https": policy.require_https,
+        "signed": ALL.iter().filter_map(|e| Some((e, e.signed_by()?))).map(|(e, by)| json!({ "ecosystem": e.id(), "name": e.name(), "text": by, "on": policy.signed.iter().any(|s| s == e.id()) })).collect::<Vec<_>>(),
+        "waits": ALL.iter().map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": !policy.hasty.iter().any(|h| h == e.id()), "usual": e.waits() })).collect::<Vec<_>>(),
         "detailed_log": store.setting(DETAILED)?.is_some_and(|v| v != 0),
+        "pin": pin::is_set(store)?,
         "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
         "interval": store.setting(INTERVAL)?.unwrap_or(3600),
         "keep_deleted": keep_deleted(store)?,
         "advisories_checked": store.state("osv_checked")?.and_then(|t| t.parse::<i64>().ok()),
-        "trusted": policy.trusted.iter().map(|t| json!({ "ecosystem": t.eco, "name": name(&t.eco), "pattern": t.pattern })).collect::<Vec<_>>(),
+        "trusted": policy.trusted.iter().map(pattern).collect::<Vec<_>>(),
+        "denied": policy.denied.iter().map(pattern).collect::<Vec<_>>(),
+        "unsigned": policy.unsigned.iter().map(pattern).collect::<Vec<_>>(),
         "approvals": approvals,
         "registries": ALL.iter().flat_map(|e| e.registries().iter().map(|r| json!({ "ecosystem": e.id(), "name": r.name, "host": r.hosts[0] }))).collect::<Vec<_>>(),
         "version": env!("CARGO_PKG_VERSION"),
@@ -643,6 +730,8 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     let bad = store.advisories(eco, &package)?;
     let safe = older.into_iter().filter(|v| !bad.iter().any(|a| a.affects(eco, v))).max_by(|a, b| eco.compare(a, b));
     let text = match (&waiting, &last) {
+        (Some(w), _) if w.why == "other-signer" => Reason::OtherSigner { key: last.map(|l| l.1).unwrap_or_default() }.explain(eco.name(), &package, version, now),
+        (Some(w), _) if !w.why.is_empty() => Reason::Unsigned.explain(eco.name(), &package, version, now),
         (Some(w), _) => match w.published {
             Some(published) => Reason::TooNew { published, allowed_at: w.allowed_at.unwrap_or(now) }.explain(eco.name(), &package, version, now),
             None => Reason::UnknownDate.explain(eco.name(), &package, version, now),
@@ -652,6 +741,8 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
             "malware" => Reason::Malware { advisory: detail.clone() }.explain(eco.name(), &package, version, now),
             "vulnerable" => Reason::Vulnerable { advisory: detail.clone() }.explain(eco.name(), &package, version, now),
             "bad-signature" => Reason::BadSignature.explain(eco.name(), &package, version, now),
+            "denied" => Reason::Denied.explain(eco.name(), &package, version, now),
+            "insecure" => Reason::Insecure.explain(eco.name(), &package, version, now),
             _ => "This version waited before. It is allowed now, so run the install again.".into(),
         },
         (None, None) => "Nobody asked for this version yet, so there is no decision about it.".into(),
@@ -828,6 +919,22 @@ mod tests {
         assert_eq!(of(&format!("{session}/b/c")), Some("/Users/me/web.shop"), "next to one that a person assigned");
         assert_eq!(of("/private/tmp/agent-1/-Users-me-web-shop/7/y"), Some("/Users/me/web.shop"), "has the project in its name");
         assert_eq!(of("/private/tmp/agent-1/s/43/x"), None, "another session");
+    }
+
+    #[test]
+    fn only_names_that_cover_something_are_denied() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap());
+        for pattern in ["*", "@/*", "acme*", "a b", "", "a*b"] {
+            assert!(run(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": pattern, "on": true })).is_err(), "{pattern}");
+        }
+        run(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": " @acme/* ", "on": true })).unwrap();
+        run(json!({ "command": "rule", "kind": "unsigned", "ecosystem": "npm", "pattern": "left-pad", "on": true })).unwrap();
+        let s = run(json!({ "command": "settings" })).unwrap();
+        assert_eq!((&s["denied"][0]["pattern"], &s["unsigned"][0]["pattern"]), (&json!("@acme/*"), &json!("left-pad")));
+        run(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": "@acme/*", "on": false })).unwrap();
+        assert_eq!(run(json!({ "command": "settings" })).unwrap()["denied"], json!([]));
     }
 
     #[test]

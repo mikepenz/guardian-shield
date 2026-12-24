@@ -94,6 +94,11 @@ pub fn worktree(dir: &Path) -> Option<PathBuf> {
     Some(if git.ends_with(".git") { git.parent()?.to_path_buf() } else { git })
 }
 
+/// Whether the process or one that started it is a program with `part` in its path.
+pub fn is_from(pid: i32, part: &str) -> bool {
+    std::iter::successors(Some(pid), |p| parent(*p)).take_while(|p| *p > 1).take(24).any(|p| path(p).is_some_and(|p| p.contains(part)))
+}
+
 /// Names from the oldest useful parent down to the process itself.
 pub fn chain(pid: i32) -> Vec<String> {
     let (mut names, mut current) = (Vec::new(), pid);

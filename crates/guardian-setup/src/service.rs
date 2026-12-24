@@ -1,6 +1,6 @@
 //! Installs, updates and removes the background service. Needs root.
 
-use crate::{CERTIFICATE, FOLDER};
+use crate::{ADDED, CERTIFICATE, FOLDER, ROOT};
 use std::{
     ffi::{CStr, OsStr},
     fs, io,
@@ -14,15 +14,35 @@ use std::{
 };
 
 const LABEL: &str = "com.mikepenz.guardianshield.daemon";
+/// The name of the entries in the System keychain that hold the logins of mirrors.
+pub const MIRROR_LOGIN: &str = "Guardian Shield mirror";
 const KEYCHAIN: &str = "/Library/Keychains/System.keychain";
 pub const APP: &str = "/Applications/Guardian Shield.app";
-/// The same rule as in the network extension, which lets only this service reach the registries directly.
-const SIGNED: &str = "=anchor apple generic and identifier \"com.mikepenz.guardianshield.daemon\" and certificate leaf[subject.OU] = \"6H5PB3KS9X\"";
+/// Our programs, and the names they are signed with. The network extension has the same rule for the service, and lets
+/// only that one reach the registries directly.
+const PROGRAMS: [(&str, &str); 2] = [("guardiand", LABEL), ("guardian", "com.mikepenz.guardianshield.cli")];
+
+fn signed(identifier: &str) -> String {
+    format!("=anchor apple generic and identifier \"{identifier}\" and certificate leaf[subject.OU] = \"6H5PB3KS9X\" and !(entitlement[\"com.apple.security.get-task-allow\"] exists)")
+}
+
+/// A shell script that runs `guardian` for an administrator. Arguments: a folder only root can use, the folder with our
+/// programs, and what to run. Any program of the person can change the app, so the programs are first copied to where
+/// none can, then checked there, and only then started.
+pub fn run_checked() -> String {
+    let each: String = PROGRAMS
+        .iter()
+        .map(|(name, id)| {
+            format!("/bin/cp \"$from/{name}\" \"$d/{name}\"\n/usr/bin/codesign --verify --strict -R '{}' \"$d/{name}\" 2>/dev/null || {{ echo '{name} is not signed by us. Nothing was changed.' >&2; exit 1; }}\n", signed(id))
+        })
+        .collect();
+    format!("set -e\nd=$(/usr/bin/mktemp -d \"$1/guardian.XXXXXXXX\")\ntrap '/bin/rm -rf \"$d\"' EXIT\nfrom=$2\nshift 2\n{each}\"$d/guardian\" \"$@\"\n")
+}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub const INSTALL: &[&str] = &[
-    "check that guardiand is signed by us",
+    "check that guardiand and guardian are signed by us",
     "copy guardiand and guardian to /Library/GuardianShield/bin",
     "send HTTPS connections of containers to the service, which passes on everything but registries unread",
     "start the service now and with every start of the Mac",
@@ -30,8 +50,8 @@ pub const INSTALL: &[&str] = &[
 ];
 pub const REMOVE: &[&str] = &[
     "stop the network extension, so registries are reached directly again",
-    "remove our settings from Gradle, Maven, Node and uv",
-    "stop the service and delete /Library/GuardianShield, with its history and approvals",
+    "remove our settings from Gradle, Maven, Node and uv, and the skill from coding agents",
+    "stop the service and delete /Library/GuardianShield, with its history, approvals and the logins of mirrors",
     "no longer trust the certificate",
 ];
 
@@ -106,6 +126,10 @@ fn target() -> String {
     format!("system/{LABEL}")
 }
 
+pub fn is_installed() -> bool {
+    plist_path().exists() || Path::new(FOLDER).exists()
+}
+
 pub fn is_running() -> bool {
     run("/bin/launchctl", &["print", &target()]).is_ok_and(|o| o.contains("state = running"))
 }
@@ -137,21 +161,73 @@ fn folder(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The certificate for the public registries. A service from before had it in the file that tools read.
+fn certificate() -> PathBuf {
+    let own = Path::new(FOLDER).join(ROOT);
+    if own.exists() { own } else { Path::new(FOLDER).join(CERTIFICATE) }
+}
+/// The certificate for repositories that a person added, if there are any.
+pub fn added() -> PathBuf {
+    Path::new(FOLDER).join(ADDED).join(ROOT)
+}
+/// The next one of these, which nobody trusts yet.
+pub fn prepared() -> PathBuf {
+    Path::new(FOLDER).join(format!("{ADDED}.next")).join(ROOT)
+}
+/// Every certificate that a person was asked to trust.
+pub fn certificates() -> Vec<PathBuf> {
+    [certificate(), added()].into_iter().filter(|c| c.exists()).collect()
+}
+
 /// Whether macOS trusts the certificate for TLS.
 pub fn is_trusted() -> bool {
-    let Some(hash) = fingerprint(&Path::new(FOLDER).join(CERTIFICATE)) else { return false };
-    let Ok(dir) = run("/usr/bin/mktemp", &["-d", "-t", "guardian"]) else { return false };
+    trusts(&certificate())
+}
+pub fn trusts(certificate: &Path) -> bool {
+    fingerprint(certificate).is_some_and(|hash| knows(&hash).unwrap_or(false))
+}
+
+/// Whether macOS has a trust setting for a certificate.
+fn knows(hash: &str) -> Result<bool> {
+    let dir = run("/usr/bin/mktemp", &["-d", "-t", "guardian"])?;
     let file = Path::new(dir.trim()).join("trust.plist");
     let exported = run("/usr/bin/security", &["trust-settings-export".as_ref(), "-d".as_ref(), file.as_os_str()]);
     let known = fs::read(&file).unwrap_or_default();
     let _ = fs::remove_dir_all(dir.trim());
-    exported.is_ok() && known.windows(hash.len()).any(|w| w == hash.as_bytes())
+    match exported {
+        Ok(_) => Ok(known.windows(hash.len()).any(|w| w == hash.as_bytes())),
+        // That is an error as well.
+        Err(e) if e.to_string().contains("No Trust Settings") => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Takes back the trust in a certificate whose file is gone already, in the name of the person who runs this.
+/// macOS shows its own window for that, if there is still something to take back.
+pub fn forget(certificate: &[u8]) -> Result<()> {
+    let dir = run("/usr/bin/mktemp", &["-d", "-t", "guardian"])?;
+    let file = Path::new(dir.trim()).join(CERTIFICATE);
+    let done = (|| {
+        fs::write(&file, certificate)?;
+        let hash = fingerprint(&file).ok_or("the certificate cannot be read")?;
+        if knows(&hash)? {
+            run("/usr/bin/security", &["remove-trusted-cert".as_ref(), "-d".as_ref(), file.as_os_str()])?;
+        }
+        // Not there is fine too.
+        let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash]);
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(dir.trim());
+    done
 }
 
 /// Trusts it in the name of the person who runs this. macOS shows its own window for that, which root cannot open.
 pub fn trust() -> Result<()> {
+    trust_in(&certificate())
+}
+pub fn trust_in(certificate: &Path) -> Result<()> {
     let args = ["add-trusted-cert", "-d", "-r", "trustRoot", "-p", "ssl"].map(OsStr::new);
-    run("/usr/bin/security", &[&args[..], &[Path::new(FOLDER).join(CERTIFICATE).as_os_str()]].concat()).map(drop)
+    run("/usr/bin/security", &[&args[..], &[certificate.as_os_str()]].concat()).map(drop)
 }
 
 /// Installs the programs next to the running one, or updates to them. What the service knows is kept.
@@ -170,13 +246,15 @@ pub fn install(trust: bool) -> Result<()> {
         fs::set_permissions(new(name), fs::Permissions::from_mode(0o755))?;
     }
     // The copy is checked, which nobody else can change anymore. Until here the old service still runs.
-    let check = Command::new("/usr/bin/codesign").args(["--verify", "--strict", "-R", SIGNED]).arg(new("guardiand")).output()?;
-    if !check.status.success() {
-        ["guardiand", "guardian"].iter().for_each(|n| drop(fs::remove_file(new(n))));
-        return Err("guardiand is not signed by us, so the network extension would not accept it. Nothing was changed.".into());
+    for (name, identifier) in PROGRAMS {
+        let check = Command::new("/usr/bin/codesign").args(["--verify", "--strict", "-R", &signed(identifier)]).arg(new(name)).output()?;
+        if !check.status.success() {
+            PROGRAMS.iter().for_each(|(n, _)| drop(fs::remove_file(new(n))));
+            return Err(format!("{name} is not signed by us. Nothing was changed.").into());
+        }
     }
-    let certificate = Path::new(FOLDER).join(CERTIFICATE);
-    let old = fs::read(&certificate).ok().zip(fingerprint(&certificate));
+    let before = certificate();
+    let old = fs::read(&before).ok().zip(fingerprint(&before));
     stop()?;
     for name in ["guardiand", "guardian"] {
         fs::rename(new(name), bin.join(name))?;
@@ -187,10 +265,14 @@ pub fn install(trust: bool) -> Result<()> {
     fs::rename(&temp, plist_path())?;
     let socket = Path::new(FOLDER).join("control.sock");
     let _ = fs::remove_file(&socket);
+    // It names packages and projects. Made by macOS, everyone could read it.
+    let log = Path::new(FOLDER).join("guardiand.log");
+    fs::OpenOptions::new().create(true).append(true).open(&log)?.set_permissions(fs::Permissions::from_mode(0o600))?;
     run("/bin/launchctl", &["bootstrap".as_ref(), "system".as_ref(), plist_path().as_os_str()])?;
     if !wait(|| socket.exists()) {
         return Err(format!("the service did not start, see {FOLDER}/guardiand.log").into());
     }
+    let certificate = certificate();
     let current = fs::read(&certificate)?;
     if let Some((bytes, hash)) = old
         && bytes != current
@@ -223,19 +305,34 @@ pub fn remove() -> Result<()> {
         if !person(&std::env::current_exe()?, &["setup", "--undo"])?.success() {
             return Err("the settings of your tools could not be restored, so nothing else was removed".into());
         }
+        let _ = person(&std::env::current_exe()?, &["skill", "remove"]);
     } else {
         return Err("run this with sudo from your own account, so the settings of your tools can be restored".into());
     }
+    let hashes: Vec<_> = certificates().iter().chain(&[prepared()]).filter_map(|c| fingerprint(c)).collect();
+    remove_system()?;
+    // The app puts it into the keychain of the person.
+    if let Some((uid, gid, home)) = caller() {
+        for hash in hashes {
+            let _ = Command::new("/usr/bin/security").args(["delete-certificate", "-Z", &hash]).uid(uid).gid(gid).env("HOME", &home).output();
+        }
+    }
+    Ok(())
+}
+
+/// The part that needs root. The caller has stopped the extension and restored the tools before.
+pub fn remove_system() -> Result<()> {
     stop()?;
     link(false)?;
-    let certificate = Path::new(FOLDER).join(CERTIFICATE);
-    if let Some(hash) = fingerprint(&certificate) {
+    // One for each mirror with a login. Without one left, this fails.
+    for _ in 0..100 {
+        if run("/usr/bin/security", &["delete-generic-password", "-s", MIRROR_LOGIN, KEYCHAIN]).is_err() {
+            break;
+        }
+    }
+    for (certificate, hash) in certificates().into_iter().chain([prepared()]).filter_map(|c| fingerprint(&c).map(|h| (c, h))) {
         let _ = run("/usr/bin/security", &["remove-trusted-cert".as_ref(), "-d".as_ref(), certificate.as_os_str()]);
         let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash, KEYCHAIN]);
-        // The app puts it into the keychain of the person.
-        if let Some((uid, gid, home)) = caller() {
-            let _ = Command::new("/usr/bin/security").args(["delete-certificate", "-Z", &hash]).uid(uid).gid(gid).env("HOME", home).output();
-        }
     }
     for gone in [fs::remove_file(plist_path()), fs::remove_dir_all(FOLDER)] {
         if let Err(e) = gone
@@ -264,6 +361,20 @@ fn caller() -> Option<(u32, u32, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_program_never_runs_as_administrator() {
+        let (safe, from) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mark = from.path().join("it ran");
+        for (name, _) in PROGRAMS {
+            fs::write(from.path().join(name), format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
+            fs::set_permissions(from.path().join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let out = Command::new("/bin/sh").args(["-c", &run_checked(), "sh"]).args([safe.path(), from.path()]).arg("service").output().unwrap();
+        assert!(!out.status.success() && !mark.exists());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("not signed by us"));
+        assert_eq!(fs::read_dir(safe.path()).unwrap().count(), 0, "nothing is left behind");
+    }
 
     #[test]
     fn the_service_description_is_valid() {

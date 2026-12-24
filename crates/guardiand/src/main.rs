@@ -8,11 +8,15 @@ mod exceptions;
 mod health;
 mod mirrors;
 mod peer;
+mod pin;
+mod plain;
 mod process;
+mod repositories;
 mod sni;
 
 use guardian_core::{Store, store::Event};
 use guardian_proxy::{Authority, Engine, Error, Origin, Upstream, server, server::Rewind, sync::Sync};
+use repositories::Repositories;
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -23,7 +27,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, BufReader},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream, UnixListener, UnixStream},
 };
 
@@ -55,7 +59,10 @@ fn main() -> Result<(), Error> {
             _ => return Err(USAGE.into()),
         }
     }
-    tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?.block_on(run(options))
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;
+    runtime.block_on(run(options))?;
+    // Everything is saved by now. Work that still waits for a server would panic if it were taken apart.
+    std::process::exit(0)
 }
 
 async fn run(options: HashMap<String, String>) -> Result<(), Error> {
@@ -64,25 +71,29 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     // Tools read the certificates in here. The database is private: it knows every project.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
     guardian_log::start(&dir.join(LOG))?;
+    // Made by macOS, which lets everyone read it.
+    let _ = fs::set_permissions(dir.join("guardiand.log"), fs::Permissions::from_mode(0o600));
     let database = dir.join("guardian.db");
     fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&database)?;
     let store = Arc::new(Store::open(&database)?);
-    let authority = Authority::open(&dir, &server::hosts())?;
-    write_trust(&dir, &authority.root_pem)?;
+    let authority = Authority::open(&dir, "Guardian Shield", &server::hosts())?;
     let upstream = Upstream::new()?;
     guardian_log::detailed(store.setting(app::DETAILED)?.is_some_and(|v| v != 0));
     let engine = Engine::new(store.clone(), upstream.clone());
     tokio::spawn(engine.clone().trim());
     let mirrors = Arc::new(mirrors::Mirrors::open(store.clone(), engine.clone(), Box::new(mirrors::Keychain::system()))?);
     let server = server::Server::new(engine, &authority);
+    let repositories = Arc::new(repositories::Repositories::open(store.clone(), server.clone(), &dir, &authority.root_pem)?);
 
     if let Some(path) = options.get("extension") {
-        tokio::spawn(accept_extension(bind(Path::new(path), false)?, server.clone()));
+        tokio::spawn(accept_extension(bind(Path::new(path), false)?, server.clone(), repositories.clone()));
     }
     let filter = options.contains_key("containers").then(|| Arc::new(containers::Filter::new(&dir)));
     if let Some(filter) = filter.clone() {
-        let (server, projects) = (server.clone(), Arc::<containers::Projects>::default());
-        tokio::spawn(containers::run(filter, move |listener, network| accept_containers(listener, network, server.clone(), projects.clone())));
+        let (server, projects, repositories) = (server.clone(), Arc::<containers::Projects>::default(), repositories.clone());
+        tokio::spawn(containers::run(filter, repositories.plain(), move |listener, network, plain| {
+            accept_containers(listener, network, server.clone(), projects.clone(), plain.then(|| repositories.clone()))
+        }));
     }
     if let Some(address) = options.get("proxy") {
         tokio::spawn(server.proxy(TcpListener::bind(address).await?));
@@ -95,7 +106,7 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     store.on_change(move || {
         let _ = tell.send(());
     });
-    tokio::spawn(app::serve(bind(&dir.join("app.sock"), true)?, health.clone(), mirrors, changes));
+    tokio::spawn(app::serve(bind(&dir.join("app.sock"), true)?, health.clone(), mirrors, repositories, changes));
     tokio::spawn(control::serve(bind(&dir.join("control.sock"), true)?, health));
     if !options.contains_key("offline") {
         let sync = Sync { store: store.clone(), upstream, import: Box::new(import_elsewhere(dir.join("guardian.db"))) };
@@ -124,16 +135,17 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
 
 /// The certificates for tools: ours, and lists with the ones that macOS ships as well. Containers get only the folder,
 /// so nothing else may be in there.
-fn write_trust(dir: &Path, own: &str) -> Result<(), Error> {
+fn write_trust(dir: &Path, own: &[&str]) -> Result<(), Error> {
     use rustls::pki_types::{CertificateDer, pem::PemObject};
     let mut bundle = fs::read("/etc/ssl/cert.pem")?;
+    let own = own.join("\n");
     bundle.extend(format!("\n{own}").bytes());
     let all = CertificateDer::pem_slice_iter(&bundle).collect::<Result<Vec<_>, _>>()?;
     let java = guardian_proxy::java::trust_store(&all);
     let folder = dir.join(guardian_setup::TRUST);
     fs::create_dir_all(&folder)?;
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
-    let files = [(dir.join(guardian_setup::JAVA), &java[..]), (folder.join(guardian_setup::JAVA), &java), (folder.join(guardian_setup::CERTIFICATE), own.as_bytes()), (folder.join(guardian_setup::BUNDLE), &bundle)];
+    let files = [(dir.join(guardian_setup::CERTIFICATE), own.as_bytes()), (dir.join(guardian_setup::JAVA), &java[..]), (folder.join(guardian_setup::JAVA), &java), (folder.join(guardian_setup::CERTIFICATE), own.as_bytes()), (folder.join(guardian_setup::BUNDLE), &bundle)];
     for (path, content) in files {
         if fs::read(&path).is_ok_and(|old| old == content) {
             continue;
@@ -171,38 +183,68 @@ fn bind(path: &Path, people: bool) -> std::io::Result<UnixListener> {
 
 /// The first line on a connection from the extension.
 #[derive(Deserialize)]
+#[serde(default)]
 struct Preface {
     address: String,
+    /// Absent from an extension that knows only one.
+    port: u16,
     pid: i32,
+    /// Names the program for good, for exceptions.
+    token: String,
+    /// Not a connection of a tool: the extension wants to know what to hand over, now and whenever it changes.
+    watch: bool,
+}
+impl Default for Preface {
+    fn default() -> Self {
+        Self { address: String::new(), port: 443, pid: -1, token: String::new(), watch: false }
+    }
 }
 
-async fn accept_extension(listener: UnixListener, server: server::Server) {
+/// The next connection. An error, such as too many open files, passes. Trying again at once would only burn CPU.
+async fn accept(listener: &UnixListener) -> UnixStream {
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => return stream,
+            Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    }
+}
+
+async fn accept_extension(listener: UnixListener, server: server::Server, repositories: Arc<Repositories>) {
     let projects = Arc::default();
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            continue;
-        };
-        let (server, projects) = (server.clone(), Arc::clone(&projects));
+        let stream = accept(&listener).await;
+        let (server, projects, repositories) = (server.clone(), Arc::clone(&projects), repositories.clone());
         tokio::spawn(async move {
-            if let Err(e) = from_extension(stream, server, projects).await {
+            if let Err(e) = from_extension(stream, server, projects, &repositories).await {
                 guardian_log::warn!("a connection failed: {e}");
             }
         });
     }
 }
 
-async fn from_extension(stream: UnixStream, server: server::Server, projects: Projects) -> Result<(), Error> {
+async fn from_extension(stream: UnixStream, server: server::Server, projects: Projects, repositories: &Repositories) -> Result<(), Error> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
     tokio::time::timeout(Duration::from_secs(5), (&mut stream).take(4096).read_line(&mut line)).await??;
     let preface: Preface = serde_json::from_str(&line)?;
+    if preface.watch {
+        let mut places = repositories.places();
+        loop {
+            let line = format!("{}\n", *places.borrow_and_update());
+            stream.write_all(line.as_bytes()).await?;
+            places.changed().await?;
+        }
+    }
     let origin = Process::new(preface.pid, projects, server.clone());
-    let exception = tokio::task::block_in_place(|| exceptions::of(preface.pid));
-    route(stream, Target::Address(preface.address, exception), server, Arc::new(origin)).await
+    let exception = tokio::task::block_in_place(|| exceptions::of(preface.pid, &peer::Who::read(&preface.token)?));
+    if preface.port != 443 && !server.checks(&guardian_registry::authority(&preface.address, preface.port, 443)) {
+        return plain::route(stream, plain::Target::Address(preface.address, preface.port), server.store(), repositories, Arc::new(origin)).await;
+    }
+    route(stream, Target::Address(preface.address, preface.port, exception, preface.pid), server, Arc::new(origin)).await
 }
 
-async fn accept_containers(listener: TcpListener, network: containers::Network, server: server::Server, projects: Arc<containers::Projects>) {
+async fn accept_containers(listener: TcpListener, network: containers::Network, server: server::Server, projects: Arc<containers::Projects>, plain: Option<Arc<Repositories>>) {
     loop {
         let Ok((stream, peer)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -213,12 +255,16 @@ async fn accept_containers(listener: TcpListener, network: containers::Network, 
             continue;
         }
         let _ = stream.set_nodelay(true);
-        let (server, projects) = (server.clone(), projects.clone());
+        let (server, projects, plain) = (server.clone(), projects.clone(), plain.clone());
         tokio::spawn(async move {
             let project = projects.of(peer.ip()).await;
             tokio::task::block_in_place(|| link(server.store(), None, Path::new(&project), Path::new(&project)));
             let origin = Arc::new(containers::Container(project));
-            if let Err(e) = route(stream, Target::Redirected(peer), server, origin).await {
+            let done = match plain {
+                Some(known) => plain::route(stream, plain::Target::Container(peer), server.store(), &known, origin).await,
+                None => route(stream, Target::Redirected(peer), server, origin).await,
+            };
+            if let Err(e) = done {
                 guardian_log::warn!("a connection of a container failed: {e}");
             }
         });
@@ -227,10 +273,13 @@ async fn accept_containers(listener: TcpListener, network: containers::Network, 
 
 /// Where a connection was going.
 enum Target {
-    /// And whether the program that asks is an exception.
-    Address(String, Option<&'static exceptions::Exception>),
+    /// And whether the program that asks is an exception, and its process.
+    Address(String, u16, Option<&'static exceptions::Exception>, i32),
     Redirected(std::net::SocketAddr),
 }
+
+/// How long a connection may take to say where it goes.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Reads the TLS server name. Registries are checked, everything else is passed on unread and without a trace.
 async fn route<S>(mut stream: S, target: Target, server: server::Server, origin: Arc<dyn Origin>) -> Result<(), Error>
@@ -238,45 +287,81 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let mut first = Vec::with_capacity(2048);
-    let name = loop {
-        match tokio::time::timeout(Duration::from_secs(5), stream.read_buf(&mut first)).await {
-            Ok(Ok(0)) => return Ok(()),
-            Ok(n) => drop(n?),
-            // Not TLS: there the client speaks first.
-            Err(_) => break None,
+    // Whoever takes too long, or says too much, is not passed on. It could name a registry in the end.
+    let name = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if stream.read_buf(&mut first).await? == 0 {
+                return Ok::<_, Error>(Err(()));
+            }
+            match sni::parse(&first) {
+                sni::Hello::Name(name) => return Ok(Ok(Some(name.trim_end_matches('.').to_ascii_lowercase()))),
+                sni::Hello::Incomplete if first.len() < 65_536 => {}
+                sni::Hello::Incomplete => return Err("its greeting is too long".into()),
+                sni::Hello::None => return Ok(Ok(None)),
+            }
         }
-        match sni::parse(&first) {
-            sni::Hello::Name(name) => break Some(name),
-            sni::Hello::Incomplete if first.len() < 65_536 => {}
-            _ => break None,
-        }
-    };
+    });
+    let Ok(name) = name.await.map_err(|_| "its greeting took too long")?? else { return Ok(()) };
     let mut stream = Rewind { first: first.into(), inner: stream };
     let excepted = match (&target, name.as_deref()) {
-        (Target::Address(_, Some(e)), Some(name)) => e.host(name).inspect(|host| guardian_log::debug!(host, "passed on unchecked for the {}", e.name())),
+        (Target::Address(_, _, Some(e), _), Some(name)) => e.host(name).inspect(|host| guardian_log::debug!(host, "passed on unchecked for the {}", e.name())),
         _ => None,
     };
-    if let Some(name) = name.as_deref().filter(|n| excepted.is_none() && !server.store().policy().off && server::registry(n).is_some()) {
+    // Whoever uses a server without a name says no name either. Then it counts where the connection was going.
+    let destination = match (&target, &name) {
+        (Target::Redirected(peer), None) => {
+            let peer = *peer;
+            tokio::task::spawn_blocking(move || containers::destination(peer)).await?
+        }
+        _ => None,
+    };
+    let (address, port) = match &target {
+        Target::Address(address, port, ..) => (Some(address.clone()), *port),
+        Target::Redirected(_) => (destination.map(|d| d.ip().to_canonical().to_string()), 443),
+    };
+    let full = name.clone().or(address).map(|host| guardian_registry::authority(&host, port, 443));
+    // Some hosts serve much else, such as container images. Only the package manager itself matters there.
+    let concerns = |host: &str| match server::registry(host).and_then(|(e, h)| e.only_for(h)) {
+        Some(part) => matches!(target, Target::Address(_, _, _, pid) if tokio::task::block_in_place(|| process::is_from(pid, part))),
+        None => true,
+    };
+    if let Some(name) = full.as_deref().filter(|n| excepted.is_none() && !server.store().policy().off && server.checks(n) && concerns(n)) {
         let result = server.registry(stream, name, origin.clone()).await;
         if let Err(e) = &result
             && server::rejected(&**e)
-            && let Some((eco, host)) = server::registry(name)
+            && let Some(eco) = server.ecosystem(name)
         {
             // Without this, people see only a certificate error in their tool, and nobody knows which tool it was.
             let (project, tool) = origin.resolve();
-            guardian_log::warn!(host, tool, project, "a tool hung up on our certificate");
-            let event = Event { at: guardian_proxy::now(), eco: eco.id(), result: "untrusted", detail: host.into(), project, tool, ..Default::default() };
+            guardian_log::warn!(host = name, tool, project, "a tool hung up on our certificate");
+            let event = Event { at: guardian_proxy::now(), eco, result: "untrusted", detail: name.into(), project, tool, ..Default::default() };
             server.store().record(event);
             return Ok(());
         }
         return result;
     }
+    // macOS hands over connections to a registry only. One that names another server, or none, would go there unchecked.
+    // Other servers can share an address with a registry, so a mere address says nothing.
+    if let Target::Address(address, port, ..) = &target
+        && excepted.is_none()
+        && !server.store().policy().off
+        && match &name {
+            Some(name) => !server.checks(&guardian_registry::authority(name, *port, 443)) && server.checks(&guardian_registry::authority(address.trim_end_matches('.'), *port, 443)),
+            None => true,
+        }
+    {
+        return Err(format!("a connection to {address} did not say who it is for").into());
+    }
     let mut upstream = match (target, name) {
         (Target::Address(..), _) if let Some(host) = excepted => TcpStream::connect((host, 443)).await?,
-        (Target::Address(a, _), _) => TcpStream::connect((a.as_str(), 443)).await?,
-        (Target::Redirected(_), Some(name)) => TcpStream::connect((name.as_str(), 443)).await?,
-        (Target::Redirected(peer), None) => {
-            let to = tokio::task::spawn_blocking(move || containers::destination(peer)).await?;
+        (Target::Address(a, port, ..), _) => TcpStream::connect((a.as_str(), port)).await?,
+        // The container chose the name. It must not lead to what only this Mac can reach, such as its own services.
+        (Target::Redirected(_), Some(name)) if let Some(public) = containers::public(&name, 443).await => TcpStream::connect(&public[..]).await?,
+        (Target::Redirected(peer), _) => {
+            let to = match destination {
+                Some(to) => Some(to),
+                None => tokio::task::spawn_blocking(move || containers::destination(peer)).await?,
+            };
             TcpStream::connect(to.ok_or("the original address is not known")?).await?
         }
     };

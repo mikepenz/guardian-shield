@@ -68,6 +68,20 @@ impl Upstream {
     }
 }
 
+/// Whether a request failed since this Mac does not trust the certificate of the server.
+pub fn untrusted(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut next = Some(e);
+    while let Some(e) = next {
+        if matches!(e.downcast_ref(), Some(rustls::Error::InvalidCertificate(_))) {
+            return true;
+        }
+        // An I/O error leaves out the one inside of it when it is asked for its source.
+        let inner = e.downcast_ref::<io::Error>().and_then(|e| e.get_ref());
+        next = inner.map(|e| e as &(dyn std::error::Error + 'static)).or_else(|| e.source());
+    }
+    false
+}
+
 #[derive(Clone)]
 struct Connector {
     http: HttpConnector,
@@ -95,7 +109,8 @@ impl tower_service::Service<Uri> for Connector {
                 Some(address) => TcpStream::connect(address).await?,
                 None => this.http.call(uri).await?.into_inner(),
             };
-            let name = ServerName::try_from(host)?;
+            // An IPv6 address stands in brackets there.
+            let name = ServerName::try_from(host.trim_matches(['[', ']']).to_owned())?;
             Ok(Io(TokioIo::new(tokio::time::timeout(Duration::from_secs(10), this.tls.connect(name, tcp)).await??)))
         })
     }

@@ -3,22 +3,66 @@
 use core_foundation::{base::TCFType, data::CFData};
 use security_framework::os::macos::code_signing::{Flags, GuestAttributes, SecCode, SecRequirement};
 use std::{os::fd::AsRawFd, sync::OnceLock};
+use tokio::net::UnixStream;
 
 /// Our app, signed by us. A build that a debugger may enter could be steered by any program.
 const APP: &str = "anchor apple generic and identifier \"com.mikepenz.guardianshield\" and certificate leaf[subject.OU] = \"6H5PB3KS9X\" \
                    and !(entitlement[\"com.apple.security.get-task-allow\"] exists)";
 
-pub fn is_app(stream: &tokio::net::UnixStream) -> bool {
-    static RULE: OnceLock<Option<SecRequirementBox>> = OnceLock::new();
-    let rule = RULE.get_or_init(|| APP.parse().ok().map(SecRequirementBox));
-    rule.as_ref().is_some_and(|r| matches(stream, &r.0))
+/// Our app on the other end, and a word that only it was told.
+///
+/// A signature alone is not enough: a program could write a command and then turn itself into our app, or pass the
+/// connection on. macOS names the process that used a connection last, and gives it a new token when it becomes another
+/// program. So the app is recognized first, then told the word, and a command counts only if it has the word and the same
+/// process used the connection last.
+pub struct App {
+    token: Token,
+    pub word: String,
+}
+
+impl App {
+    /// Nothing if it is another program.
+    pub fn new(stream: &UnixStream) -> Option<Self> {
+        static RULE: OnceLock<Option<SecRequirementBox>> = OnceLock::new();
+        Self::with(stream, &RULE.get_or_init(|| APP.parse().ok().map(SecRequirementBox)).as_ref()?.0)
+    }
+    fn with(stream: &UnixStream, rule: &SecRequirement) -> Option<Self> {
+        let token = token(stream)?;
+        let mut who = GuestAttributes::new();
+        who.set_audit_token(CFData::from_buffer(&token).as_concrete_TypeRef());
+        let mut word = [0; 16];
+        aws_lc_rs::rand::fill(&mut word).ok()?;
+        fits(&who, rule).then(|| Self { token, word: word.iter().map(|b| format!("{b:02x}")).collect() })
+    }
+    /// Whether the app itself sent what was just read.
+    pub fn sent(&self, stream: &UnixStream, word: Option<&str>) -> bool {
+        word == Some(self.word.as_str()) && token(stream) == Some(self.token)
+    }
 }
 
 /// Whether a running program has a signature that fits a rule.
-pub fn is_signed(pid: i32, rule: &str) -> bool {
-    let mut who = GuestAttributes::new();
-    who.set_pid(pid);
-    rule.parse().is_ok_and(|rule| fits(&who, &rule))
+pub fn is_signed(who: &Who, rule: &str) -> bool {
+    rule.parse().is_ok_and(|rule| fits(&who.0, &rule))
+}
+
+/// A running program, by the token that macOS gave it.
+pub struct Who(GuestAttributes);
+
+impl Who {
+    /// As the extension writes it.
+    pub fn read(hex: &str) -> Option<Self> {
+        let token: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<_>>()?;
+        let token = Token::try_from(token).ok()?;
+        let mut who = GuestAttributes::new();
+        who.set_audit_token(CFData::from_buffer(&token).as_concrete_TypeRef());
+        Some(Self(who))
+    }
+    #[cfg(test)]
+    pub fn by_pid(pid: i32) -> Self {
+        let mut who = GuestAttributes::new();
+        who.set_pid(pid);
+        Self(who)
+    }
 }
 
 #[cfg(test)]
@@ -35,32 +79,95 @@ struct SecRequirementBox(SecRequirement);
 unsafe impl Send for SecRequirementBox {}
 unsafe impl Sync for SecRequirementBox {}
 
-fn matches(stream: &tokio::net::UnixStream, rule: &SecRequirement) -> bool {
-    // An audit token names one process for good. A process id could belong to another program a moment later.
+/// Names one process for good, and only as long as it runs the same program. A process id could belong to another one a
+/// moment later.
+type Token = [u8; 32];
+
+/// The process that used the other end last.
+fn token(stream: &UnixStream) -> Option<Token> {
     let mut token = [0u8; 32];
     let mut size = token.len() as libc::socklen_t;
     // SAFETY: the buffer is as long as stated.
     let result = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERTOKEN, token.as_mut_ptr().cast(), &mut size) };
-    if result != 0 || size as usize != token.len() {
-        return false;
-    }
-    let token = CFData::from_buffer(&token);
-    let mut who = GuestAttributes::new();
-    who.set_audit_token(token.as_concrete_TypeRef());
-    fits(&who, rule)
+    (result == 0 && size as usize == token.len()).then_some(token)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::OwnedFd;
+
+    #[tokio::test]
+    async fn a_program_is_known_by_its_token() {
+        let (a, mut child) = script("exec /bin/sleep 5").await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let hex = |t: Token| t.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let sleep = "identifier \"com.apple.sleep\" and anchor apple";
+        // The token of the shell from before it became another program names nobody now.
+        let now = is_signed(&Who::by_pid(child.id() as i32), sleep);
+        let old = Who::read(&hex(token(&a).unwrap())).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(now && !is_signed(&old, sleep));
+        for bad in ["", "00", "zz", &"0".repeat(63), "é"] {
+            assert!(Who::read(bad).is_none(), "{bad}");
+        }
+    }
 
     #[tokio::test]
     async fn only_our_signed_app_is_accepted() {
-        let (a, _b) = tokio::net::UnixStream::pair().unwrap();
+        let (a, _b) = UnixStream::pair().unwrap();
         assert!(APP.parse::<SecRequirement>().is_ok(), "the rule can be read");
-        assert!(!is_app(&a), "this test is not the app");
+        assert!(App::new(&a).is_none(), "this test is not the app");
         // The same check does accept a program that fits its rule, so the refusal above means something.
         let own = "cdhash H\"0000000000000000000000000000000000000000\" or !(anchor apple)".parse().unwrap();
-        assert!(matches(&a, &own));
+        let app = App::with(&a, &own).unwrap();
+        assert!(app.sent(&a, Some(&app.word)) && !app.sent(&a, None) && !app.sent(&a, Some("")));
+    }
+
+    /// Runs a script that has the other end of a connection as its input and output, and returns ours.
+    async fn script(text: &str) -> (UnixStream, std::process::Child) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let other = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let child = std::process::Command::new("/bin/sh").args(["-c", text]).stdin(OwnedFd::from(other.try_clone().unwrap())).stdout(OwnedFd::from(other)).spawn().unwrap();
+        (listener.accept().await.unwrap().0, child)
+    }
+
+    #[tokio::test]
+    async fn a_program_that_turns_into_the_app_can_not_have_sent_the_command() {
+        let sleep: SecRequirement = "identifier \"com.apple.sleep\" and anchor apple".parse().unwrap();
+        let any: SecRequirement = "anchor apple".parse().unwrap();
+        let wait = || tokio::time::sleep(std::time::Duration::from_millis(400));
+
+        // Writes first, and looks like the right program when it is checked. It never learned the word.
+        let (a, mut child) = script("echo command; exec /bin/sleep 5").await;
+        wait().await;
+        let app = App::with(&a, &sleep).expect("the check alone is fooled");
+        assert!(!app.sent(&a, None));
+        child.kill().unwrap();
+
+        // Was the right program when the word was told, and is another one now.
+        let (a, mut child) = script("echo one; sleep 0.8; echo two; exec /bin/sleep 5").await;
+        wait().await;
+        let app = App::with(&a, &any).unwrap();
+        assert!(app.sent(&a, Some(&app.word)));
+        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+        assert!(!app.sent(&a, Some(&app.word)), "the same process, but another program");
+        child.kill().unwrap();
+
+        // Someone else writes over the connection of the right program.
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::UnixListener::bind(dir.path().join("s")).unwrap();
+        let other = std::os::unix::net::UnixStream::connect(dir.path().join("s")).unwrap();
+        let mut child = std::process::Command::new("/bin/sh").args(["-c", "echo one; exec /bin/sleep 5"]).stdout(OwnedFd::from(other.try_clone().unwrap())).spawn().unwrap();
+        let a = listener.accept().await.unwrap().0;
+        wait().await;
+        let app = App::with(&a, &sleep).unwrap();
+        std::io::Write::write_all(&mut &other, app.word.as_bytes()).unwrap();
+        assert!(!app.sent(&a, Some(&app.word)));
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 }

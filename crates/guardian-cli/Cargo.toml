@@ -10,5 +10,6 @@ name = "guardian"
 path = "src/main.rs"
 
 [dependencies]
+guardian-posture.workspace = true
 guardian-setup.workspace = true
 serde_json.workspace = true

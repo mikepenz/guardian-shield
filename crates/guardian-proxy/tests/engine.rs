@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use guardian_core::{DAY, Store, advisory, policy::Approval};
-use guardian_proxy::{Authority, Engine, Mirror, Upstream, body::Body, engine::Unknown, now, server};
+use guardian_proxy::{Authority, Engine, Mirror, Upstream, body::Body, engine::Unknown, now, server, site::Own};
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper_util::{rt::TokioExecutor, rt::TokioIo, server::conn::auto};
@@ -31,6 +31,8 @@ struct Registry {
     files: Files,
     log: Arc<Mutex<Vec<String>>>,
     down: Arc<AtomicBool>,
+    /// Hosts that fail.
+    broken: Arc<Mutex<Vec<String>>>,
     /// Redirects.
     moved: Arc<Mutex<HashMap<String, String>>>,
 }
@@ -49,7 +51,7 @@ impl Registry {
         let mut out = Response::new(Full::default());
         // Long enough for simultaneous requests to overlap.
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        if self.down.load(Ordering::Relaxed) {
+        if self.down.load(Ordering::Relaxed) || self.broken.lock().unwrap().iter().any(|b| b == host) {
             *out.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
             return Ok(out);
         }
@@ -69,6 +71,9 @@ impl Registry {
                 if same {
                     *out.status_mut() = StatusCode::NOT_MODIFIED;
                 } else {
+                    if let Some(s) = out.headers_mut().remove("status") {
+                        *out.status_mut() = StatusCode::from_bytes(s.as_bytes()).unwrap();
+                    }
                     *out.body_mut() = Full::new(body);
                 }
             }
@@ -79,6 +84,8 @@ impl Registry {
 }
 
 struct Setup {
+    /// Where the fake registry listens.
+    address: SocketAddr,
     registry: Registry,
     store: Arc<Store>,
     client: Upstream,
@@ -89,6 +96,7 @@ struct Setup {
 
 const MIRROR: &str = "nexus.example";
 const STORAGE: &str = "storage.example";
+const KEYS: [&str; 2] = ["keys.openpgp.org", "keyserver.ubuntu.com"];
 
 /// Starts `answer` behind TLS on a free port.
 async fn listen(tls: Arc<ServerConfig>, registry: Registry) -> SocketAddr {
@@ -109,7 +117,7 @@ async fn listen(tls: Arc<ServerConfig>, registry: Registry) -> SocketAddr {
 }
 
 fn everywhere(address: SocketAddr) -> HashMap<String, SocketAddr> {
-    server::hosts().into_iter().chain([MIRROR, STORAGE]).map(|h| (h.to_owned(), address)).collect()
+    server::hosts().into_iter().chain([MIRROR, STORAGE]).chain(KEYS).map(|h| (h.to_owned(), address)).collect()
 }
 
 fn trust(pem: &str) -> RootCertStore {
@@ -120,7 +128,7 @@ fn trust(pem: &str) -> RootCertStore {
 
 async fn guard(dir: &Path, upstream: Upstream) -> (Arc<Engine>, Upstream) {
     let store = Arc::new(Store::open(&dir.join("t.db")).unwrap());
-    let authority = Authority::open(dir, &server::hosts()).unwrap();
+    let authority = Authority::open(dir, "Guardian Shield", &server::hosts()).unwrap();
     // One address per host, since a redirected connection carries no name of its own.
     let engine = Engine::new(store, upstream);
     let server = server::Server::new(engine.clone(), &authority);
@@ -142,7 +150,7 @@ async fn guard(dir: &Path, upstream: Upstream) -> (Arc<Engine>, Upstream) {
 
 async fn setup() -> Setup {
     let key = rcgen::KeyPair::generate().unwrap();
-    let cert = rcgen::CertificateParams::new(server::hosts().iter().chain(&[MIRROR, STORAGE]).map(|h| (*h).to_owned()).collect::<Vec<_>>()).unwrap().self_signed(&key).unwrap();
+    let cert = rcgen::CertificateParams::new(server::hosts().iter().chain(&[MIRROR, STORAGE]).chain(&KEYS).map(|h| (*h).to_owned()).collect::<Vec<_>>()).unwrap().self_signed(&key).unwrap();
     let mut tls = ServerConfig::builder_with_provider(provider::default_provider().into())
         .with_safe_default_protocol_versions()
         .unwrap()
@@ -155,7 +163,7 @@ async fn setup() -> Setup {
     let upstream = Upstream::fixed(trust(&cert.pem()), everywhere(address)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let (engine, client) = guard(dir.path(), upstream.clone()).await;
-    Setup { registry, store: engine.store.clone(), client, dir, upstream, engine }
+    Setup { address, registry, store: engine.store.clone(), client, dir, upstream, engine }
 }
 
 /// Status and content, or `None` when the transfer was cut off.
@@ -236,6 +244,22 @@ async fn new_versions_wait_until_approved() {
     assert_eq!(get(&s.client, &format!("{NPM}/old/-/old-9.0.0.tgz"), &[]).await.0, StatusCode::FORBIDDEN);
     let e = |v: &str, r: &str| ("a".to_owned(), v.to_owned(), r.to_owned());
     assert_eq!(events(&s.store), [e("1.1.0", "too-new"), e("1.0.0", "ok"), e("1.1.0", "ok"), e("9.0.0", "unknown-date"), ("old".into(), "9.0.0".into(), "unknown-date".into())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_addresses_of_a_registry_are_checked_too() {
+    let s = setup().await;
+    npm(&s.registry, "a", &[("1.0.0", 30 * DAY), ("1.1.0", DAY)], &[]);
+    for host in ["registry.yarnpkg.com", "registry.npmjs.com"] {
+        assert_eq!(get(&s.client, &format!("{host}/a/-/a-1.1.0.tgz"), &[]).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(get(&s.client, &format!("{host}/a/-/a-1.0.0.tgz"), &[]).await.2.unwrap(), "a@1.0.0");
+    }
+    let usual = "dl.google.com/dl/android/maven2/androidx/x/y";
+    s.registry.put(&format!("{usual}/1.0/y-1.0.pom"), &[("last-modified", http_date(now() - 60))], "pom");
+    s.registry.put("dl.google.com/android/maven2/androidx/x/y/1.0/y-1.0.pom", &[("last-modified", http_date(now() - 60))], "pom");
+    for address in [usual, "dl.google.com/android/maven2/androidx/x/y"] {
+        assert_eq!(get(&s.client, &format!("{address}/1.0/y-1.0.pom"), &[]).await.0, StatusCode::FORBIDDEN, "{address}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -362,11 +386,11 @@ async fn python_files_have_their_own_dates() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stolen_key_cannot_imitate_other_sites() {
     let dir = tempfile::tempdir().unwrap();
-    let authority = Authority::open(dir.path(), &server::hosts()).unwrap();
+    let authority = Authority::open(dir.path(), "Guardian Shield", &server::hosts()).unwrap();
     let read = |f: &str| std::fs::read_to_string(dir.path().join(f)).unwrap();
     let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.path().join("issuer.key")).unwrap().permissions());
     assert_eq!(mode & 0o777, 0o600);
-    assert_eq!(Authority::open(dir.path(), &server::hosts()).unwrap().root_pem, authority.root_pem, "kept for the next start");
+    assert_eq!(Authority::open(dir.path(), "Guardian Shield", &server::hosts()).unwrap().root_pem, authority.root_pem, "kept for the next start");
     for (host, accepted) in [(NPM, true), ("bank.example", false), ("npmjs.org", false)] {
         let issuer = rcgen::Issuer::from_ca_cert_pem(&read("issuer.pem"), rcgen::KeyPair::from_pem(&read("issuer.key")).unwrap()).unwrap();
         let key = rcgen::KeyPair::generate().unwrap();
@@ -559,7 +583,7 @@ async fn the_health_check_is_answered_here() {
 async fn a_tool_that_rejects_the_certificate_is_noticed() {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
-    let authority = Authority::open(dir.path(), &server::hosts()).unwrap();
+    let authority = Authority::open(dir.path(), "Guardian Shield", &server::hosts()).unwrap();
     let stranger = Upstream::fixed(RootCertStore::empty(), HashMap::new()).unwrap();
     let server = server::Server::new(Engine::new(store, stranger), &authority);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -576,7 +600,7 @@ async fn only_hanging_up_on_the_certificate_counts_as_rejected() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
-    let authority = Authority::open(dir.path(), &server::hosts()).unwrap();
+    let authority = Authority::open(dir.path(), "Guardian Shield", &server::hosts()).unwrap();
     let server = server::Server::new(Engine::new(store, Upstream::fixed(RootCertStore::empty(), HashMap::new()).unwrap()), &authority);
     for accepts in [false, true] {
         let config = rustls::ClientConfig::builder_with_provider(provider::default_provider().into()).with_safe_default_protocol_versions().unwrap();
@@ -642,4 +666,429 @@ async fn without_a_wait_new_versions_pass_but_malware_does_not() {
     assert_eq!(get(&s.client, &format!("{NPM}/a/-/a-1.1.0.tgz"), &[]).await.0, StatusCode::OK);
     assert_eq!(get(&s.client, &format!("{NPM}/a/-/a-1.2.0.tgz"), &[]).await.0, StatusCode::FORBIDDEN);
     assert!(s.store.waiting(now()).unwrap().is_empty());
+}
+
+/// A client for a server with repositories that a person added.
+async fn added(s: &Setup, list: &[(&str, &str, bool)]) -> Upstream {
+    let public = Authority::open(s.dir.path(), "Guardian Shield", &server::hosts()).unwrap();
+    let authority = Authority::open(&s.dir.path().join("own"), "Own", &[MIRROR]).unwrap();
+    let all = list.iter().map(|(eco, path, waits)| Own { ecosystem: (*eco).into(), address: guardian_registry::Address::parse(&format!("https://{MIRROR}/{path}")).unwrap(), waits: *waits });
+    let server = server::Server::new(s.engine.clone(), &public);
+    server.add(all.collect(), Some(&authority));
+    assert!(server.checks(MIRROR) && server.checks(NPM) && !server.checks(STORAGE));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let server = server.clone();
+            tokio::spawn(async move { server.registry(tcp, MIRROR, Arc::new(Unknown)).await });
+        }
+    });
+    Upstream::fixed(trust(&authority.root_pem), [(MIRROR.to_owned(), address)].into()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn added_repositories_are_checked_like_the_public_ones() {
+    let s = setup().await;
+    let client = added(&s, &[("npm", "npm", true), ("maven", "maven", true), ("cargo", "cargo", true), ("pypi", "py/simple", true), ("npm", "own", false)]).await;
+    let file = |name: &str, v: &str| format!("{MIRROR}/{name}-{v}.tgz");
+    let doc = |repo: &str, name: &str, versions: &[(&str, i64)], login: bool| {
+        let headers = if login { vec![("login", String::new())] } else { vec![] };
+        let (mut time, mut all) = (serde_json::json!({}), serde_json::json!({}));
+        for (v, age) in versions {
+            let content = format!("{repo} {name}@{v}");
+            time[*v] = iso(now() - age).into();
+            // With a signature of a key that npm does not have.
+            all[*v] = serde_json::json!({"name": name, "dist": {"tarball": format!("https://{}", file(&format!("{repo}/{name}/-/{name}"), v)),
+                "integrity": format!("sha512-{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sha(&aws_lc_rs::digest::SHA512, content.as_bytes()))),
+                "signatures": [{"keyid": "SHA256:theirs", "sig": "AAAA"}]}});
+            s.registry.put(&file(&format!("{repo}/{name}/-/{name}"), v), &headers, content);
+        }
+        s.registry.put(&format!("{MIRROR}/{repo}/{name}"), &headers, serde_json::json!({"name": name, "dist-tags": {"latest": versions.last().unwrap().0}, "versions": all, "time": time}).to_string());
+    };
+
+    // The same name and version as in the public registry, with other content. Neither may be taken for the other.
+    npm(&s.registry, "a", &[("1.0.0", 30 * DAY)], &[]);
+    doc("npm", "a", &[("1.0.0", 30 * DAY), ("1.1.0", DAY)], false);
+    assert_eq!(get(&s.client, &format!("{NPM}/a/-/a-1.0.0.tgz"), &[]).await.2.unwrap(), "a@1.0.0");
+    assert_eq!(get(&client, &file("npm/a/-/a", "1.0.0"), &[]).await.2.unwrap(), "npm a@1.0.0");
+    assert_eq!(get(&client, &file("npm/a/-/a", "1.1.0"), &[]).await.0, StatusCode::FORBIDDEN);
+    let listing = String::from_utf8_lossy(&get(&client, &format!("{MIRROR}/npm/a"), &[SHORT]).await.2.unwrap()).into_owned();
+    assert!(listing.contains(&format!("https://{MIRROR}/npm/a/-/a-1.0.0.tgz")) && !listing.contains("1.1.0"), "{listing}");
+
+    // Without the wait, but malware stays out.
+    doc("own", "b", &[("1.0.0", 60), ("1.0.1", 60)], false);
+    s.store.update_advisories(&[advisory::parse(br#"{"id":"MAL-1","affected":[{"package":{"ecosystem":"npm","name":"b"},"versions":["1.0.1"]}]}"#).unwrap()]).unwrap();
+    assert_eq!(get(&client, &file("own/b/-/b", "1.0.0"), &[]).await.0, StatusCode::OK);
+    assert_eq!(get(&client, &file("own/b/-/b", "1.0.1"), &[]).await.0, StatusCode::FORBIDDEN);
+
+    // The login of the tool goes to this server and opens nothing for others.
+    doc("npm", "c", &[("1.0.0", 30 * DAY)], true);
+    s.registry.asked();
+    let login = [("authorization", "Bearer x")];
+    assert_eq!(get(&client, &format!("{MIRROR}/npm/c"), &login).await.0, StatusCode::OK);
+    assert_eq!(get(&client, &format!("{MIRROR}/npm/c"), &login).await.0, StatusCode::OK);
+    assert_eq!(s.registry.asked(), [format!("GET {MIRROR}/npm/c +token")], "asked once, and kept");
+    assert_eq!(get(&client, &format!("{MIRROR}/npm/c"), &[]).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(get(&client, &file("npm/c/-/c", "1.0.0"), &login).await.2.unwrap(), "npm c@1.0.0");
+    assert_eq!(get(&client, &file("npm/c/-/c", "1.0.0"), &[]).await.0, StatusCode::UNAUTHORIZED);
+
+    // Maven, with the date from the server.
+    for (v, age) in [("1.0", 30 * DAY), ("2.0", 60)] {
+        s.registry.put(&format!("{MIRROR}/maven/com/x/lib/{v}/lib-{v}.pom"), &[("last-modified", http_date(now() - age))], "pom");
+        s.registry.put(&format!("{MIRROR}/maven/com/x/lib/{v}/lib-{v}.jar"), &[], "jar");
+    }
+    assert_eq!(get(&client, &format!("{MIRROR}/maven/com/x/lib/1.0/lib-1.0.jar"), &[]).await.0, StatusCode::OK);
+    assert_eq!(get(&client, &format!("{MIRROR}/maven/com/x/lib/2.0/lib-2.0.jar"), &[]).await.0, StatusCode::FORBIDDEN);
+
+    // Listings without dates: the file itself tells, or nobody does.
+    let hex = |data: &[u8]| sha(&aws_lc_rs::digest::SHA256, data).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let line = |v: &str| format!("{}\n", serde_json::json!({"name": "demo", "vers": v, "cksum": hex(v.as_bytes())}));
+    s.registry.put(&format!("{MIRROR}/cargo/de/mo/demo"), &[], line("1.0.0") + &line("1.1.0") + &line("1.2.0"));
+    for (v, headers) in [("1.0.0", vec![("last-modified", http_date(now() - 30 * DAY))]), ("1.1.0", vec![("last-modified", http_date(now() - 60))]), ("1.2.0", vec![])] {
+        s.registry.put(&format!("{MIRROR}/dl/demo/{v}/download"), &headers, v.to_owned());
+    }
+    for (v, status) in [("1.0.0", StatusCode::OK), ("1.1.0", StatusCode::FORBIDDEN), ("1.2.0", StatusCode::FORBIDDEN)] {
+        assert_eq!(get(&client, &format!("{MIRROR}/dl/demo/{v}/download"), &[]).await.0, status, "{v}");
+    }
+    let wheel = "../../files/d-1.0-py3-none-any.whl";
+    s.registry.put(&format!("{MIRROR}/py/simple/d/"), &[], format!("<a href=\"{wheel}#sha256={}\">d-1.0-py3-none-any.whl</a>", hex(b"wheel")));
+    s.registry.put(&format!("{MIRROR}/py/files/d-1.0-py3-none-any.whl"), &[("last-modified", http_date(now() - 30 * DAY))], "wheel");
+    let (_, headers, body) = get(&client, &format!("{MIRROR}/py/simple/d/"), &[]).await;
+    assert!(headers["content-type"].to_str().unwrap().starts_with("text/html") && String::from_utf8_lossy(&body.unwrap()).contains(wheel));
+    assert_eq!(get(&client, &format!("{MIRROR}/py/files/d-1.0-py3-none-any.whl"), &[]).await.2.unwrap(), "wheel");
+    s.registry.put(&format!("{MIRROR}/py/files/d-1.0-py3-none-any.whl"), &[("last-modified", http_date(now() - 30 * DAY))], "other");
+    assert_eq!(get(&client, &format!("{MIRROR}/py/files/d-1.0-py3-none-any.whl"), &[]).await.2, None, "the checksum counts here too");
+
+    // Other pages of the server are none of our business.
+    s.registry.put(&format!("{MIRROR}/ui/index.html"), &[], "page");
+    assert_eq!(get(&client, &format!("{MIRROR}/ui/index.html"), &[]).await.2.unwrap(), "page");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn strict_mode_wants_a_signature() {
+    let s = setup().await;
+    let url = format!("{NPM}/a/-/a-1.0.0.tgz");
+    npm(&s.registry, "a", &[("1.0.0", 30 * DAY)], &[]);
+    assert_eq!(get(&s.client, &url, &[]).await.0, StatusCode::OK, "nobody asked for signatures");
+    s.store.set_for_all("signed", 1).unwrap();
+    let (status, _, body) = get(&s.client, &url, &[]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "also for a file that was fine before");
+    assert!(String::from_utf8_lossy(&body.unwrap()).contains("no signature"));
+    let waiting = s.store.waiting(now()).unwrap();
+    assert_eq!((waiting.len(), waiting[0].why.as_str(), waiting[0].allowed_at), (1, "unsigned", None));
+    s.store.approve(&Approval { eco: Some("npm".into()), package: Some("a".into()), version: Some("1.0.0".into()), expires: None }).unwrap();
+    assert_eq!(get(&s.client, &url, &[]).await.0, StatusCode::OK);
+    assert!(s.store.waiting(now()).unwrap().is_empty());
+}
+
+fn signed(name: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/../guardian-pgp/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+const CENTRAL: &str = "repo.maven.apache.org/maven2/org/x/lib";
+
+/// A version of a Maven package whose files are all the same, signed with the key of that name.
+fn maven(r: &Registry, v: &str, key: Option<&str>, content: &[u8]) {
+    let base = format!("{CENTRAL}/{v}/lib-{v}");
+    r.put(&format!("{base}.pom"), &[("last-modified", http_date(now() - 30 * DAY))], content.to_vec());
+    r.put(&format!("{base}.jar"), &[], content.to_vec());
+    if let Some(key) = key {
+        r.put(&format!("{base}.jar.asc"), &[], signed(&format!("{key}.sig.asc")));
+    }
+}
+
+/// Puts a key on the second server only.
+fn publish(r: &Registry) {
+    r.put(&format!("{}/pks/lookup", KEYS[1]), &[], ["ed25519", "rsa2048", "nistp256", "revoked"].map(|k| signed(&format!("{k}.key.asc"))).concat());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_publisher_keeps_its_key() {
+    let s = setup().await;
+    let good = signed("data.bin");
+    publish(&s.registry);
+    for (v, key) in [("1.0", Some("ed25519")), ("1.1", Some("ed25519")), ("1.2", Some("rsa2048")), ("1.3", None), ("1.4", Some("revoked"))] {
+        maven(&s.registry, v, key, &good);
+    }
+    maven(&s.registry, "2.0", Some("ed25519"), b"something else");
+    let jar = |v: &str| format!("{CENTRAL}/{v}/lib-{v}.jar");
+    let approve = |v: &str| s.store.approve(&Approval { eco: Some("maven".into()), package: Some("org.x:lib".into()), version: Some(v.into()), expires: None }).unwrap();
+    // Without the setting nobody asks for signatures.
+    assert_eq!(get(&s.client, &jar("1.3"), &[]).await.0, StatusCode::OK);
+    assert!(!s.registry.asked().iter().any(|a| a.contains(".asc") || a.contains(KEYS[1])));
+
+    s.store.set("signed:maven", 1).unwrap();
+    // A part cannot be checked, so the whole file comes.
+    let (status, _, body) = get(&s.client, &jar("1.0"), &[("range", "bytes=3-5")]).await;
+    assert_eq!((status, body.as_deref()), (StatusCode::OK, Some(&good[..])));
+    s.store.flush();
+    s.registry.asked();
+    assert_eq!(get(&s.client, &jar("1.1"), &[]).await.2.as_deref(), Some(&good[..]));
+    assert!(!s.registry.asked().iter().any(|a| KEYS.iter().any(|k| a.contains(k))), "the key is known");
+    s.store.flush();
+    assert_eq!(get(&s.client, &jar("1.1"), &[]).await.0, StatusCode::OK);
+    assert!(!s.registry.asked().iter().any(|a| a.contains(".asc")), "the file is known");
+
+    // Another key, no signature, and a key that was taken back.
+    assert_eq!(get(&s.client, &jar("1.2"), &[]).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(get(&s.client, &jar("1.3"), &[]).await.0, StatusCode::FORBIDDEN);
+    let revoked = get(&s.client, &jar("1.4"), &[]).await;
+    assert!(revoked.0 == StatusCode::FORBIDDEN || revoked.2.is_none());
+    s.store.flush();
+    let mut why: Vec<_> = s.store.waiting(now()).unwrap().into_iter().map(|w| (w.version, w.why)).collect();
+    why.sort();
+    assert_eq!(why[..2], [("1.2".to_owned(), "other-signer".to_owned()), ("1.3".to_owned(), "unsigned".to_owned())]);
+    approve("1.2");
+    assert_eq!(get(&s.client, &jar("1.2"), &[]).await.2.as_deref(), Some(&good[..]));
+    s.store.flush();
+    let signers = |who: &str| s.store.signers("maven", who).unwrap().len();
+    assert_eq!((signers("org.x:lib"), signers("org.x:*")), (2, 1), "the new key is known for this package only");
+    approve("1.4");
+    assert_eq!(get(&s.client, &jar("1.4"), &[]).await.2.as_deref(), Some(&good[..]));
+
+    // A file that was changed after it was signed never arrives, whoever allows it.
+    approve("2.0");
+    assert_eq!(get(&s.client, &jar("2.0"), &[]).await.2, None);
+    assert_eq!(events(&s.store).last().unwrap().2, "bad-signature");
+
+    s.store.rule("unsigned", "maven", "org.x:lib", true).unwrap();
+    assert_eq!(get(&s.client, &jar("1.3"), &[]).await.0, StatusCode::OK);
+    s.store.rule("deny", "maven", "org.x:*", true).unwrap();
+    assert_eq!(get(&s.client, &jar("1.0"), &[]).await.0, StatusCode::FORBIDDEN);
+}
+
+/// A key without the statement that it was revoked, as a server gives it that never heard of that.
+fn unaware(name: &str) -> Vec<u8> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let armored = String::from_utf8(signed(name)).unwrap();
+    let text: String = armored.split_once("\n\n").unwrap().1.lines().take_while(|l| !l.starts_with(['=', '-'])).collect();
+    let all = STANDARD.decode(text).unwrap();
+    let (mut rest, mut kept, mut dropped) = (&all[..], Vec::new(), 0);
+    while !rest.is_empty() {
+        let (tag, head, len) = if rest[0] & 0x40 != 0 {
+            match rest[1] {
+                n @ 0..192 => (rest[0] & 0x3f, 2, n as usize),
+                n => (rest[0] & 0x3f, 3, ((n as usize - 192) << 8) + rest[2] as usize + 192),
+            }
+        } else {
+            let tag = (rest[0] >> 2) & 15;
+            if rest[0] & 3 == 0 { (tag, 2, rest[1] as usize) } else { (tag, 3, usize::from(rest[1]) << 8 | usize::from(rest[2])) }
+        };
+        // Version 4, type 0x20.
+        if tag == 2 && rest[head + 1] == 0x20 {
+            dropped += 1;
+        } else {
+            kept.extend_from_slice(&rest[..head + len]);
+        }
+        rest = &rest[head + len..];
+    }
+    assert_eq!(dropped, 1);
+    kept
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_server_knows_what_the_other_does_not() {
+    let id = guardian_pgp::Signature::parse(&signed("revoked.sig.asc")).unwrap()[0].issuer_fingerprint().unwrap().to_string();
+    for (told, fine) in [(false, true), (true, false)] {
+        let s = setup().await;
+        s.store.set("signed:maven", 1).unwrap();
+        maven(&s.registry, "1.0", Some("revoked"), &signed("data.bin"));
+        s.registry.put(&format!("{}/vks/v1/by-fingerprint/{id}", KEYS[0]), &[], unaware("revoked.key.asc"));
+        if told {
+            s.registry.put(&format!("{}/pks/lookup", KEYS[1]), &[], signed("revoked.key.asc"));
+        }
+        let (status, _, body) = get(&s.client, &format!("{CENTRAL}/1.0/lib-1.0.jar"), &[]).await;
+        assert_eq!(status == StatusCode::OK && body.is_some(), fine, "told: {told}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_package_brings_no_key_for_the_others() {
+    let s = setup().await;
+    let good = signed("data.bin");
+    publish(&s.registry);
+    s.store.set("signed:maven", 1).unwrap();
+    maven(&s.registry, "1.0", Some("ed25519"), &good);
+    maven(&s.registry, "1.1", Some("nistp256"), &good);
+    let helper = "repo.maven.apache.org/maven2/org/x/helper/1.0/helper-1.0";
+    s.registry.put(&format!("{helper}.pom"), &[("last-modified", http_date(now() - 30 * DAY))], good.clone());
+    s.registry.put(&format!("{helper}.jar"), &[], good.clone());
+    s.registry.put(&format!("{helper}.jar.asc"), &[], signed("nistp256.sig.asc"));
+    let fetch = async |url: String| {
+        let r = get(&s.client, &url, &[]).await;
+        s.store.flush();
+        r
+    };
+    let jar = |v: &str| format!("{CENTRAL}/{v}/lib-{v}.jar");
+    assert_eq!(fetch(jar("1.0")).await.0, StatusCode::OK);
+    assert_eq!(fetch(format!("{helper}.jar")).await.0, StatusCode::OK);
+    assert_eq!(fetch(jar("1.1")).await.0, StatusCode::FORBIDDEN);
+    // A rule for all versions lets it through, but nobody looked at the key.
+    s.store.rule("unsigned", "maven", "org.x:lib", true).unwrap();
+    assert_eq!(fetch(jar("1.1")).await.2.as_deref(), Some(&good[..]));
+    s.store.rule("unsigned", "maven", "org.x:lib", false).unwrap();
+    assert_eq!(fetch(jar("1.1")).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_one_key_can_be_the_first() {
+    let s = setup().await;
+    let good = signed("data.bin");
+    publish(&s.registry);
+    s.store.set("signed:maven", 1).unwrap();
+    for (v, key) in [("1.0", "ed25519"), ("1.1", "nistp256"), ("1.2", "rsa2048")] {
+        maven(&s.registry, v, Some(key), &good);
+    }
+    let jar = |v: &str| format!("{CENTRAL}/{v}/lib-{v}.jar");
+    let (a, b, c) = (jar("1.0"), jar("1.1"), jar("1.2"));
+    let (a, b, c) = tokio::join!(get(&s.client, &a, &[]), get(&s.client, &b, &[]), get(&s.client, &c, &[]));
+    assert_eq!([a, b, c].iter().filter(|r| r.0 == StatusCode::OK && r.2.is_some()).count(), 1);
+    assert_eq!(s.store.signers("maven", "org.x:lib").unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn googles_second_address_cannot_be_disguised() {
+    let s = setup().await;
+    s.registry.put("dl.google.com/android/maven%32/androidx/x/y/1.0/y-1.0.jar", &[], "unchecked");
+    assert_eq!(get(&s.client, "dl.google.com/android/maven%32/androidx/x/y/1.0/y-1.0.jar", &[]).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_slips_past_the_check() {
+    let s = setup().await;
+    publish(&s.registry);
+    s.store.set("signed:maven", 1).unwrap();
+    let good = signed("data.bin");
+    // Another status for the same thing.
+    maven(&s.registry, "1.0", Some("ed25519"), &good);
+    s.registry.put(&format!("{CENTRAL}/1.0/lib-1.0.jar"), &[("status", "203".into())], "something else");
+    assert!(get(&s.client, &format!("{CENTRAL}/1.0/lib-1.0.jar"), &[]).await.0.is_server_error());
+    npm(&s.registry, "a", &[("1.0.0", 30 * DAY)], &[]);
+    let tarball = format!("{NPM}/a/-/a-1.0.0.tgz");
+    s.registry.put(&tarball, &[("status", "203".into())], "something else");
+    assert!(get(&s.client, &tarball, &[]).await.0.is_server_error());
+    // A redirect to a changed file. Without a login the fake never redirects.
+    s.registry.moved.lock().unwrap().insert(tarball.clone(), format!("https://{STORAGE}/a.tgz"));
+    s.registry.put(&format!("{STORAGE}/a.tgz"), &[], "something else");
+    assert_eq!(get(&s.client, &tarball, &[("authorization", "x")]).await.2, None);
+    s.registry.put(&tarball, &[], "something else");
+    assert_eq!(get(&s.client, &tarball, &[("range", "bytes=0-")]).await.2, None);
+    // The whole file, although only a part was asked for.
+    s.registry.put(&tarball, &[], "something else");
+    assert_eq!(get(&s.client, &tarball, &[("range", "bytes=1-")]).await.2, None);
+    // An address that looks like the one of a signature.
+    maven(&s.registry, "1.1", None, &good);
+    for end in ["?.asc", "?x=.sha1"] {
+        assert_eq!(get(&s.client, &format!("{CENTRAL}/1.1/lib-1.1.jar{end}"), &[]).await.0, StatusCode::FORBIDDEN, "{end}");
+    }
+    // A question whether it changed gets the file.
+    maven(&s.registry, "1.2", Some("ed25519"), &good);
+    s.registry.put(&format!("{CENTRAL}/1.2/lib-1.2.jar"), &[("etag", "x".into())], good.clone());
+    assert_eq!(get(&s.client, &format!("{CENTRAL}/1.2/lib-1.2.jar"), &[("if-none-match", "x")]).await.2.as_deref(), Some(&good[..]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_knows_without_the_key_servers() {
+    let s = setup().await;
+    maven(&s.registry, "1.0", Some("ed25519"), &signed("data.bin"));
+    s.store.set("signed:maven", 1).unwrap();
+    let url = format!("{CENTRAL}/1.0/lib-1.0.jar");
+    // Both answer that they do not have it.
+    assert_eq!(get(&s.client, &url, &[]).await.0, StatusCode::FORBIDDEN);
+    // An unsigned one is not the same as one that cannot be checked right now.
+    let s = setup().await;
+    maven(&s.registry, "1.0", Some("ed25519"), &signed("data.bin"));
+    s.store.set("signed:maven", 1).unwrap();
+    s.registry.broken.lock().unwrap().extend(KEYS.map(str::to_owned));
+    assert!(get(&s.client, &url, &[]).await.0.is_server_error());
+    assert!(s.store.waiting(now()).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bottle_is_known_by_its_manifest() {
+    const BREW: &str = "ghcr.io/v2/homebrew/core/jq";
+    let s = setup().await;
+    let (content, other) = ("a bottle", "another bottle");
+    let digest = |text: &str| sha(&aws_lc_rs::digest::SHA256, text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let (known, unknown) = (format!("{BREW}/blobs/sha256:{}", digest(content)), format!("{BREW}/blobs/sha256:{}", digest(other)));
+    let manifest = format!(
+        r#"{{"manifests":[{{"annotations":{{"sh.brew.bottle.digest":"{}"}}}}],"annotations":{{"org.opencontainers.image.created":"{}","org.opencontainers.image.version":"1.8.2"}}}}"#,
+        digest(content),
+        iso(now() - DAY)
+    );
+    s.registry.put(&format!("{BREW}/manifests/1.8.2"), &[], manifest.clone());
+    s.registry.put(&known, &[], content);
+    s.registry.put(&unknown, &[], other);
+    let (status, _, body) = get(&s.client, &format!("{BREW}/manifests/1.8.2"), &[]).await;
+    assert_eq!((status, body.unwrap()), (StatusCode::OK, manifest.into()), "unchanged");
+    let versions = || {
+        s.store.flush();
+        s.store.query("SELECT version, result FROM event ORDER BY id", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).unwrap()
+    };
+    assert_eq!(get(&s.client, &known, &[]).await.0, StatusCode::OK, "new versions do not wait, since there is no way to get an older one");
+    assert_eq!(get(&s.client, &unknown, &[]).await.0, StatusCode::OK);
+    assert_eq!(versions(), [("1.8.2".into(), "ok".into()), (digest(other)[..12].into(), "ok".into())]);
+    s.store.set("wait:homebrew", 1).unwrap();
+    let (status, _, body) = get(&s.client, &known, &[]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(String::from_utf8_lossy(&body.unwrap()).contains("1.8.2"));
+    s.store.approve(&Approval { eco: Some("homebrew".into()), package: Some("jq".into()), version: Some("1.8.2".into()), expires: None }).unwrap();
+    assert_eq!(get(&s.client, &known, &[]).await.0, StatusCode::OK);
+    s.registry.put(&known, &[], "changed!");
+    let (_, _, body) = get(&s.client, &known, &[]).await;
+    assert!(body.is_none(), "a changed file never arrives complete");
+}
+
+/// Whether a client that trusts `authority` accepts its certificate for a server.
+async fn accepts(authority: &Authority, name: &str) -> bool {
+    let (a, b) = tokio::io::duplex(1 << 16);
+    let acceptor = tokio_rustls::TlsAcceptor::from(authority.server.clone());
+    tokio::spawn(async move { acceptor.accept(b).await.map(drop) });
+    let config = rustls::ClientConfig::builder_with_provider(provider::default_provider().into()).with_safe_default_protocol_versions().unwrap();
+    let config = config.with_root_certificates(trust(&authority.root_pem)).with_no_client_auth();
+    tokio_rustls::TlsConnector::from(Arc::new(config)).connect(name.to_owned().try_into().unwrap(), a).await.is_ok()
+}
+
+#[tokio::test]
+async fn a_certificate_can_stand_for_one_address() {
+    for (hosts, good, bad) in [
+        (&["10.0.0.12"][..], &["10.0.0.12"][..], &["10.0.0.13", "fd00::12", "a.test"][..]),
+        (&["fd00::12"], &["fd00::12"], &["fd00::13", "10.0.0.12", "a.test"]),
+        (&["10.0.0.12", "a.test", "fd00::12"], &["10.0.0.12", "a.test", "fd00::12"], &["10.0.0.13", "b.test", "fd00::13"]),
+        (&["a.test"], &["a.test"], &["10.0.0.12", "fd00::12"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let authority = Authority::open(dir.path(), "Own", hosts).unwrap();
+        for name in good {
+            assert!(accepts(&authority, name).await, "{name} of {hosts:?}");
+        }
+        for name in bad {
+            assert!(!accepts(&authority, name).await, "{name} of {hosts:?}");
+        }
+        // The limits hold as well, and not only the names on the certificate: a stolen key signs what it wants.
+        let read = |f: &str| std::fs::read_to_string(dir.path().join(f)).unwrap();
+        let issuer = rcgen::Issuer::from_ca_cert_pem(&read("issuer.pem"), rcgen::KeyPair::from_pem(&read("issuer.key")).unwrap()).unwrap();
+        for name in good.iter().chain(bad) {
+            let key = rcgen::KeyPair::generate().unwrap();
+            let leaf = rcgen::CertificateParams::new(vec![(*name).to_owned()]).unwrap().signed_by(&key, &issuer).unwrap();
+            let chain = vec![leaf.der().clone(), CertificateDer::from_pem_slice(read("issuer.pem").as_bytes()).unwrap()];
+            let server = ServerConfig::builder_with_provider(provider::default_provider().into()).with_safe_default_protocol_versions().unwrap().with_no_client_auth();
+            let server = server.with_single_cert(chain, PrivateKeyDer::try_from(key.serialize_der()).unwrap()).unwrap();
+            let forged = Authority { root_pem: authority.root_pem.clone(), server: server.into() };
+            assert_eq!(accepts(&forged, name).await, good.contains(name), "forged {name} of {hosts:?}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_this_mac_does_not_trust_is_noticed() {
+    let s = setup().await;
+    let stranger = Upstream::fixed(RootCertStore::empty(), everywhere(s.address)).unwrap();
+    let authority = Authority::open(s.dir.path(), "Guardian Shield", &server::hosts()).unwrap();
+    let server = |upstream| server::Server::new(Engine::new(s.store.clone(), upstream), &authority);
+    assert!(server(stranger).distrusts(MIRROR).await);
+    assert!(!server(s.upstream.clone()).distrusts(MIRROR).await, "an answer of any kind will do");
+    assert!(!server(Upstream::fixed(RootCertStore::empty(), [(MIRROR.to_owned(), "127.0.0.1:1".parse().unwrap())].into()).unwrap()).distrusts(MIRROR).await, "only not there");
 }

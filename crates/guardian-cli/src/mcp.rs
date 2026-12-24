@@ -11,7 +11,7 @@ use std::{
 fn tools() -> Value {
     let text = |d: &str| json!({ "type": "string", "description": d });
     let package = json!({
-        "ecosystem": { "type": "string", "enum": ["npm", "maven", "cargo", "pypi"], "description": "maven is also used by Gradle" },
+        "ecosystem": { "type": "string", "enum": ["npm", "maven", "cargo", "pypi", "homebrew", "rubygems"], "description": "maven is also used by Gradle" },
         "package": text("Package name. For maven group:artifact"),
         "version": text("Exact version"),
     });
@@ -29,6 +29,7 @@ fn tools() -> Value {
             package, json!(["ecosystem", "package", "version"]), true),
         tool("whats_new", "Alerts, blocked downloads, new packages and tools that are not set up, for the last days.",
             json!({ "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Default 1" } }), json!([]), true),
+        tool("check_mac", "How well macOS and the package managers of this person are set up, with what to change. Explain what you find. Leave settings of macOS to the person, and change a settings file of a tool only if they ask for it.", json!({}), json!([]), true),
         tool("request_approval", "Asks the person to allow a version that waits. This does not allow it. Prefer an older version whenever one works.",
             request, json!(["ecosystem", "package", "version", "reason"]), false),
     ])
@@ -40,6 +41,7 @@ fn question(name: &str, a: &Value) -> Option<Value> {
         "list_vulnerabilities" => json!({ "command": "vulnerabilities", "project": a["project"] }),
         "explain_block" => json!({ "command": "explain", "ecosystem": a["ecosystem"], "package": a["package"], "version": a["version"] }),
         "whats_new" => json!({ "command": "whats-new", "since": crate::now() - a["days"].as_i64().unwrap_or(1).clamp(1, 90) * 86_400 }),
+        "check_mac" => json!({ "command": "check" }),
         "request_approval" => json!({ "command": "request-approval", "ecosystem": a["ecosystem"], "package": a["package"], "version": a["version"], "reason": a["reason"] }),
         _ => return None,
     })
@@ -75,7 +77,7 @@ pub fn serve() -> Result<(), Box<dyn Error>> {
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let answer = match serde_json::from_str(&line?) {
-            Ok(message) => reply(&message, crate::ask),
+            Ok(message) => reply(&message, crate::answer),
             Err(_) => Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "not JSON" } })),
         };
         if let Some(a) = answer {
@@ -96,7 +98,7 @@ mod tests {
         for t in list["result"]["tools"].as_array().unwrap() {
             let name = t["name"].as_str().unwrap();
             let command = question(name, &json!({})).unwrap()["command"].clone();
-            assert!(["status", "vulnerabilities", "explain", "whats-new", "request-approval"].contains(&command.as_str().unwrap()), "{name} sends {command}");
+            assert!(["status", "vulnerabilities", "explain", "whats-new", "check", "request-approval"].contains(&command.as_str().unwrap()), "{name} sends {command}");
         }
         for name in ["allow", "trust", "protection", "set"] {
             let r = reply(&json!({ "id": 1, "method": "tools/call", "params": { "name": name } }), |_| unreachable!()).unwrap();

@@ -1,8 +1,9 @@
 //! npm registry, used by npm, pnpm, Yarn and Bun.
 
 mod import;
+mod repositories;
 
-use crate::{Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, Signature, SigningKey, json::{self, Entries, Writer}, text};
+use crate::{Address, Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, Signature, SigningKey, json::{self, Entries, Writer}, text};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{borrow::Cow, cmp::Ordering, collections::HashSet};
 
@@ -17,6 +18,8 @@ impl Ecosystem for Npm {
     fn name(&self) -> &'static str { "npm" }
     fn osv(&self) -> &'static str { "npm" }
     fn hosts(&self) -> &'static [&'static str] { &["registry.npmjs.org"] }
+    // Yarn asks for the first by default.
+    fn aliases(&self) -> &'static [(&'static str, &'static str)] { &[("registry.yarnpkg.com", "registry.npmjs.org"), ("registry.npmjs.com", "registry.npmjs.org")] }
     fn page(&self, package: &str, version: &str) -> String { crate::address("https://www.npmjs.com/package", &if version.is_empty() { vec![package] } else { vec![package, "v", version] }) }
     fn manifests(&self) -> &'static [&'static str] { &["package.json"] }
     fn compare(&self, a: &str, b: &str) -> Ordering { text::semver(a, b) }
@@ -59,6 +62,9 @@ impl Ecosystem for Npm {
     fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> { import::locked(file, body) }
     fn caches(&self) -> &'static [Cache] { import::CACHES }
     fn cached(&self, _cache: &Cache, _path: &str, body: &[u8]) -> Option<Pin> { import::cached(body) }
+    fn is_settings(&self, file: &str) -> bool { repositories::SETTINGS.contains(&file) }
+    fn home_settings(&self) -> &'static [&'static str] { repositories::HOME }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
 
     fn parse(&self, body: &[u8]) -> Option<Listing> {
         let doc = Entries::parse(body)?;
@@ -154,9 +160,9 @@ impl Ecosystem for Npm {
         Some(out.into())
     }
 
-    fn proof(&self, listing: &[u8], version: &str, _file: &str) -> Option<Proof> {
+    fn proof(&self, listing: &[u8], package: &str, version: &str, _file: &str) -> Option<Proof> {
         #[derive(serde::Deserialize)]
-        struct Manifest { name: String, dist: Dist }
+        struct Manifest { dist: Dist }
         #[derive(serde::Deserialize)]
         struct Dist { integrity: Option<String>, shasum: Option<String>, #[serde(default)] signatures: Vec<Sig> }
         #[derive(serde::Deserialize)]
@@ -173,12 +179,14 @@ impl Ecosystem for Npm {
         let key = |s: &Sig| self.signing_keys().iter().any(|k| k.id == s.keyid);
         let sig = dist.signatures.iter().position(key).unwrap_or(0);
         let signature = dist.signatures.into_iter().nth(sig).and_then(|s| {
-            Some(Signature { message: format!("{}@{version}:{integrity}", manifest.name), value: STANDARD.decode(s.sig).ok()?, key_id: s.keyid })
+            // The name that was asked for. With the one in the listing, a package could be passed off as another.
+            Some(Signature { message: format!("{package}@{version}:{integrity}"), value: STANDARD.decode(s.sig).ok()?, key_id: s.keyid })
         });
         Some(Proof { algorithm: Algorithm::Sha512, digest, signature })
     }
 
     /// From https://registry.npmjs.org/-/npm/v1/keys, read on 2026-12-24.
+    fn signed_by(&self) -> Option<&'static str> { Some("The public registry signs every version. Copies from elsewhere often lack it.") }
     fn signing_keys(&self) -> &'static [SigningKey] {
         &[
             SigningKey { id: "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", spki: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==", expires: None },
@@ -202,6 +210,12 @@ mod tests {
 
     fn artifact(package: &str, version: &str, file: &str) -> Request {
         Request::Artifact { package: package.into(), version: version.into(), file: file.into() }
+    }
+
+    #[test]
+    fn a_signature_counts_only_for_the_package_that_was_asked_for() {
+        let doc = br#"{"name":"b","versions":{"1.0.0":{"name":"b","dist":{"integrity":"sha512-AAAA","signatures":[{"keyid":"k","sig":"AAAA"}]}}}}"#;
+        assert_eq!(Npm.proof(doc, "a", "1.0.0", "").unwrap().signature.unwrap().message, "a@1.0.0:sha512-AAAA");
     }
 
     #[test]

@@ -18,6 +18,7 @@ const USAGE: &str = "guardian <command> [--json]
                               why a version was refused, and what to use instead
   ask <ecosystem> <package> <version> <reason>
                               asks the person to allow a version that waits. This does not allow it
+  check                       how well macOS and your package managers are set up, and what to change
   on, off                     turns all protection on or off, for this Mac and its containers. Off needs Touch ID
   reset-confirmation          lets the password of the Mac confirm again, if Touch ID fails. Needs sudo
   audit [days]                who changed what, by default of 30 days, and whether that history is intact
@@ -44,6 +45,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(std::process::Command::new("container").args(guardian_setup::container_arguments(&folder, rest)).exec().into());
     }
     let (flags, args): (Vec<String>, Vec<String>) = all.into_iter().partition(|a| a.starts_with("--"));
+    // These change files of the person. As root, a link among them could lead to a file of the system.
+    if args.first().is_some_and(|a| a == "setup" || a == "skill") && guardian_setup::service::is_root() {
+        return Err("Run this without sudo.".into());
+    }
     if args == ["setup"] {
         return setup(&flags);
     }
@@ -64,6 +69,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let question = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["status"] => json!({"command": "status"}),
+        ["check"] => json!({"command": "check"}),
         ["vulnerabilities"] => json!({"command": "vulnerabilities"}),
         ["vulnerabilities", folder] => json!({"command": "vulnerabilities", "project": std::fs::canonicalize(folder)?}),
         ["whats-new"] => json!({"command": "whats-new"}),
@@ -82,13 +88,22 @@ fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(2);
         }
     };
-    let answer = ask(&question)?;
+    let answer = answer(&question)?;
     if flags.iter().any(|f| f == "--json") {
         println!("{answer}");
     } else {
         print(&question, &answer);
     }
     Ok(())
+}
+
+/// Most answers come from the service. What every user can read needs none.
+fn answer(question: &Value) -> Result<Value, Box<dyn Error>> {
+    match text(question, "command") {
+        // How administrator rights are given is left out on purpose: agents could use it.
+        "check" => Ok(json!({ "findings": guardian_posture::mine(&std::env::home_dir().ok_or("no home folder")?) })),
+        _ => ask(question),
+    }
 }
 
 /// In UTC, as in the log.
@@ -142,7 +157,9 @@ fn service(args: &[String]) -> Result<(), Box<dyn Error>> {
         }
         ["install"] => (service::INSTALL, || service::install(true), "Installed. Next: guardian setup"),
         ["install", "without-trust"] => (service::INSTALL, || service::install(false), "Installed."),
-        ["remove"] => (service::REMOVE, service::remove, "Removed."),
+        ["remove"] => (service::REMOVE, service::remove, "Removed. The app itself can go to the Trash now."),
+        // The app does the part of the person itself.
+        ["remove", "without-person"] => (service::REMOVE, service::remove_system, "Removed."),
         _ => return Err("guardian service [install|remove]".into()),
     };
     if !service::is_root() {
@@ -231,6 +248,15 @@ fn print(question: &Value, a: &Value) {
             for m in list(a, "mirrors") {
                 println!("{} comes from {}", text(m, "name"), text(m, "url"));
             }
+        }
+        "check" => {
+            for f in list(a, "findings") {
+                println!("{:8} {}: {}", text(f, "state"), text(f, "title"), text(f, "text"));
+                if !text(f, "fix").is_empty() {
+                    println!("         {}", text(f, "fix"));
+                }
+            }
+            println!("How administrator rights are given is shown only in the app.");
         }
         "logs" => println!("{}", text(a, "lines")),
         "audit" => {

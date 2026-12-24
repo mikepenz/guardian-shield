@@ -5,23 +5,45 @@ import Security
 import os
 
 /// Hands connections to registries to the daemon. It holds no policy, and macOS never shows it any other traffic.
+/// The daemon says which servers those are, so a person can add some.
 final class ProxyProvider: NETransparentProxyProvider {
     private let log = Logger(subsystem: "com.mikepenz.guardianshield", category: "flow")
     private let queue = DispatchQueue(label: "guardian.flows", attributes: .concurrent)
     /// The daemon's process, once its signature was checked.
     private let daemon = OSAllocatedUnfairLock<Data?>(initialState: nil)
 
+    private lazy var places = Places(queue: queue) { [weak self] in self?.apply($0) { _ in } }
+
     override func startProxy(options: [String: Any]?, completionHandler: @escaping (Error?) -> Void) {
-        let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
-        settings.includedNetworkRules = Registries.hosts.map {
-            NENetworkRule(destinationHostEndpoint: .hostPort(host: .init($0), port: 443), protocol: .TCP)
-        }
         log.notice("start")
-        setTunnelNetworkSettings(settings) { completionHandler($0) }
+        apply(places.last) { [places] error in
+            completionHandler(error)
+            if error == nil { places.follow() }
+        }
+    }
+
+    private func apply(_ places: Set<Place>, _ done: @escaping (Error?) -> Void) {
+        let settings = NETransparentProxyNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
+        // UDP as well, since HTTP/3 would lead past us. It is only ever refused.
+        settings.includedNetworkRules = places.flatMap { place in
+            [false, true].compactMap { udp -> NENetworkRule? in
+                guard let port = NWEndpoint.Port(rawValue: place.port) else { return nil }
+                let to = NWEndpoint.hostPort(host: .init(place.host), port: port)
+                // A server without a name is a network with one address.
+                if IPv4Address(place.host) != nil { return NENetworkRule(destinationNetworkEndpoint: to, prefix: 32, protocol: udp ? .UDP : .TCP) }
+                if IPv6Address(place.host) != nil { return NENetworkRule(destinationNetworkEndpoint: to, prefix: 128, protocol: udp ? .UDP : .TCP) }
+                return NENetworkRule(destinationHostEndpoint: to, protocol: udp ? .UDP : .TCP)
+            }
+        }
+        setTunnelNetworkSettings(settings) { [log] error in
+            log.notice("places=\(places.count) error=\(error?.localizedDescription ?? "none", privacy: .public)")
+            done(error)
+        }
     }
 
     override func stopProxy(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         log.notice("stop reason=\(reason.rawValue)")
+        places.stop()
         completionHandler()
     }
 
@@ -29,20 +51,30 @@ final class ProxyProvider: NETransparentProxyProvider {
     override func wake() { log.notice("wake") }
 
     override func handleNewFlow(_ flow: NEAppProxyFlow) -> Bool {
+        if flow is NEAppProxyUDPFlow {
+            // Programs that try HTTP/3 go on with TCP then.
+            let refused = NSError(domain: NEAppProxyErrorDomain, code: NEAppProxyFlowError.refused.rawValue)
+            flow.closeReadWithError(refused)
+            flow.closeWriteWithError(refused)
+            return true
+        }
         guard let tcp = flow as? NEAppProxyTCPFlow,
-              case let .hostPort(host, port) = tcp.remoteFlowEndpoint, port == 443 else { return false }
+              case let .hostPort(host, port) = tcp.remoteFlowEndpoint else { return false }
         // Our own upstream connections must not come back to us.
         if isDaemon(flow.metaData) { return false }
-        let pid = flow.metaData.sourceAppAuditToken.map(Self.pid) ?? -1
-        let preface: [String: Any] = ["address": Self.text(host), "pid": Int(pid)]
+        let token = flow.metaData.sourceAppAuditToken
+        // The token names the program itself. The number alone could belong to another one a moment later.
+        let preface: [String: Any] = ["address": Self.text(host), "port": Int(port.rawValue), "pid": Int(token.map(Self.pid) ?? -1),
+                                      "token": token?.map { String(format: "%02x", $0) }.joined() ?? ""]
         relay(tcp, preface: preface)
         return true
     }
 
-    /// Any program can call itself like the daemon, so the name alone does not count. The signature has to be ours.
+    /// Any program can call itself like the daemon, so the name alone does not count. The signature has to be ours. Anyone can also start
+    /// the daemon again, as a way around the checks, so only the one that runs as root counts.
     private func isDaemon(_ source: NEFlowMetaData) -> Bool {
         guard source.sourceAppSigningIdentifier.hasSuffix(Registries.daemonIdentifier),
-              let token = source.sourceAppAuditToken else { return false }
+              let token = source.sourceAppAuditToken, Self.isRoot(token) else { return false }
         if daemon.withLock({ $0 == token }) { return true }
         let rule = "anchor apple generic and identifier \"\(Registries.daemonIdentifier)\" and certificate leaf[subject.OU] = \"\(Registries.team)\""
         var code: SecCode?
@@ -109,6 +141,11 @@ final class ProxyProvider: NETransparentProxyProvider {
         flow.closeWriteWithError(error)
         link.stateUpdateHandler = nil
         link.cancel()
+    }
+
+    private static func isRoot(_ token: Data) -> Bool {
+        guard token.count == MemoryLayout<audit_token_t>.size else { return false }
+        return audit_token_to_euid(token.withUnsafeBytes { $0.loadUnaligned(as: audit_token_t.self) }) == 0
     }
 
     private static func pid(_ token: Data) -> pid_t {

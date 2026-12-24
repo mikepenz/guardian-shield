@@ -176,7 +176,7 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
     let mut entries: Vec<Entry> = Vec::new();
     for a in record.affected {
         let Some(package) = a.package else { continue };
-        let Some(eco) = ALL.iter().copied().find(|e| e.osv() == package.ecosystem) else { continue };
+        let Some(eco) = ALL.iter().copied().find(|e| !e.osv().is_empty() && e.osv() == package.ecosystem) else { continue };
         let name = eco.normalize(&package.name);
         let ranges = a.ranges.into_iter().filter(|r| r.kind != "GIT").flat_map(|r| ranges(r.events)).collect::<Vec<_>>();
         // The version list repeats what the ranges say, so keep it only when there are none.

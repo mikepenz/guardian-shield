@@ -36,7 +36,8 @@ enum Question {
 }
 
 pub async fn serve(listener: UnixListener, health: Arc<Health>) {
-    while let Ok((stream, _)) = listener.accept().await {
+    loop {
+        let stream = crate::accept(&listener).await;
         let health = health.clone();
         tokio::spawn(async move { talk(stream, health).await });
     }
@@ -127,6 +128,11 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
         Question::ResetConfirmation => crate::app::reset_confirmation(store)?,
         Question::Explain { ecosystem, package, version } => crate::app::explain(store, &ecosystem, &package, &version)?,
         Question::RequestApproval { ecosystem, package, version, reason } => {
+            // So that nobody is worn down by questions, or the history filled up.
+            let lately: i64 = store.query("SELECT COUNT(*) FROM audit WHERE action = 'request' AND at > ?1", [now() - 3600], |r| r.get(0))?[0];
+            if lately >= 30 {
+                return Err("Too many questions in the last hour. Tell the person instead.".into());
+            }
             // Shown as the words of an agent. One line, so it cannot look like a part of the app.
             let reason: String = reason.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
             let package = guardian_registry::by_id(&ecosystem).ok_or("unknown ecosystem")?.normalize(&package);

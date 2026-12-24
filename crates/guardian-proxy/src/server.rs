@@ -1,8 +1,12 @@
 //! The ways in: as an explicit proxy, or with a connection that was already redirected to us.
 
-use crate::{Authority, Engine, Error, Origin, body::Body};
+use crate::{
+    Authority, Engine, Error, Origin,
+    body::Body,
+    site::{Own, Site, Sites},
+};
 use bytes::Bytes;
-use guardian_registry::Ecosystem;
+use guardian_registry::{Address, Ecosystem};
 use http::{Method, Request, Response, StatusCode};
 use hyper::{body::Incoming, service::service_fn};
 use hyper_util::{
@@ -12,7 +16,7 @@ use hyper_util::{
 use std::{
     convert::Infallible,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, RwLock},
     task::{Context, Poll},
     time::Duration,
 };
@@ -26,22 +30,54 @@ use tokio_rustls::TlsAcceptor;
 pub struct Server {
     engine: Arc<Engine>,
     tls: TlsAcceptor,
+    own: Arc<RwLock<Arc<Added>>>,
+}
+
+/// The repositories that a person added, with a certificate only for them.
+#[derive(Default)]
+struct Added {
+    sites: Sites,
+    tls: Option<TlsAcceptor>,
 }
 
 /// The registry a host name stands for.
 pub fn registry(host: &str) -> Option<(&'static dyn Ecosystem, &'static str)> {
-    let eco = guardian_registry::for_host(host)?;
-    Some((eco, eco.hosts().iter().copied().find(|h| h.eq_ignore_ascii_case(host))?))
+    guardian_registry::for_host(host)
 }
 
-/// Every registry host, in a stable order.
+/// Every name of a registry, in a stable order.
 pub fn hosts() -> Vec<&'static str> {
-    guardian_registry::ALL.iter().flat_map(|e| e.hosts()).copied().collect()
+    guardian_registry::names()
 }
 
 impl Server {
     pub fn new(engine: Arc<Engine>, authority: &Authority) -> Self {
-        Self { engine, tls: authority.server.clone().into() }
+        Self { engine, tls: authority.server.clone().into(), own: Arc::default() }
+    }
+
+    /// Replaces the repositories that are checked besides the public ones.
+    pub fn add(&self, all: Vec<Own>, authority: Option<&Authority>) {
+        let added = Added { sites: Sites::new(all), tls: authority.map(|a| a.server.clone().into()) };
+        *self.own.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(added);
+    }
+    fn own(&self) -> Arc<Added> {
+        self.own.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    /// The ecosystem of a server whose connections are checked.
+    pub fn ecosystem(&self, host: &str) -> Option<&'static str> {
+        registry(host).map(|(e, _)| e.id()).or_else(|| self.own().sites.ecosystem(host))
+    }
+    /// Whether connections to a server are checked. `host` has a port if it is not the usual one.
+    pub fn checks(&self, host: &str) -> bool {
+        registry(host).is_some() || self.own().sites.has(host)
+    }
+
+    /// Whether this Mac does not trust the certificate of a server. Then nothing could be fetched from it. A server that
+    /// does not answer now may do so later.
+    pub async fn distrusts(&self, host: &str) -> bool {
+        let Ok(request) = Request::get(format!("https://{host}/")).body(Body::Empty) else { return false };
+        let answer = tokio::time::timeout(Duration::from_secs(10), self.engine.upstream.send(request)).await;
+        matches!(answer, Ok(Err(e)) if crate::upstream::untrusted(&*e))
     }
 
     pub fn store(&self) -> &guardian_core::Store {
@@ -53,17 +89,34 @@ impl Server {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let (eco, host) = registry(host).ok_or("not a registry")?;
-        let stream = tokio::time::timeout(Duration::from_secs(15), self.tls.accept(stream)).await??;
+        let added = self.own();
+        let public = registry(host);
+        let tls = match public {
+            Some(_) => &self.tls,
+            None => added.tls.as_ref().filter(|_| added.sites.has(host)).ok_or("not a registry")?,
+        };
+        let stream = tokio::time::timeout(Duration::from_secs(15), tls.accept(stream)).await??;
+        let public = public.map(|(eco, host)| Site::public(eco, host));
+        let host: Arc<str> = host.into();
         let service = service_fn(move |request: Request<Incoming>| {
-            let (engine, origin) = (self.engine.clone(), origin.clone());
+            let (engine, origin, added, public, host) = (self.engine.clone(), origin.clone(), added.clone(), public.clone(), host.clone());
             async move {
                 // Otherwise a request could be checked for one registry and answered by another.
-                let named = request.uri().host().or_else(|| request.headers().get(http::header::HOST)?.to_str().ok()?.split(':').next());
-                if !named.is_some_and(|n| n.eq_ignore_ascii_case(host)) {
+                let named = request.uri().authority().map(|a| a.as_str()).or_else(|| request.headers().get(http::header::HOST)?.to_str().ok());
+                let named = named.map(|n| n.strip_suffix(":443").unwrap_or(n).to_owned()).unwrap_or_default();
+                let same = match &public {
+                    Some(site) => registry(&named).is_some_and(|(_, h)| *h == *site.host),
+                    // One address can be written in several ways.
+                    None => Address::parse(&format!("https://{named}")).is_some_and(|a| a.authority().eq_ignore_ascii_case(&host)),
+                };
+                if !same {
                     return Ok::<_, Infallible>(plain(StatusCode::MISDIRECTED_REQUEST, "wrong host"));
                 }
-                Ok(engine.handle(eco, host, &origin, request).await)
+                let site = public.as_ref().or_else(|| added.sites.find(&host, request.uri().path()));
+                Ok(match site {
+                    Some(site) => engine.handle(site, &origin, request).await,
+                    None => engine.pass(&host, request).await,
+                })
             }
         });
         let mut server = auto::Builder::new(TokioExecutor::new());
@@ -96,10 +149,11 @@ impl Server {
         let target = request.uri().authority().filter(|_| request.method() == Method::CONNECT).cloned();
         let Some(target) = target else { return Ok(plain(StatusCode::BAD_REQUEST, "This proxy supports only CONNECT.")) };
         let port = target.port_u16().unwrap_or(443);
-        if port == 443 && registry(target.host()).is_some() {
+        let host = if port == 443 { target.host().to_owned() } else { target.as_str().to_owned() };
+        if (port == 443 || registry(target.host()).is_none()) && self.checks(&host) {
             tokio::spawn(async move {
                 if let Ok(stream) = hyper::upgrade::on(request).await {
-                    let _ = self.registry(TokioIo::new(stream), target.host(), Arc::new(crate::engine::Unknown)).await;
+                    let _ = self.registry(TokioIo::new(stream), &host, Arc::new(crate::engine::Unknown)).await;
                 }
             });
             return Ok(Response::new(Body::Empty));

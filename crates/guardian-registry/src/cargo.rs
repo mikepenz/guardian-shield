@@ -1,6 +1,8 @@
 //! crates.io: sparse index and crate downloads.
 
-use crate::{Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Read, Registry, Release, Request, text};
+mod repositories;
+
+use crate::{Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Read, Registry, Release, Request, text};
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Ordering};
 
@@ -54,6 +56,18 @@ impl Ecosystem for Cargo {
         }
     }
 
+    /// Either `…/name/version/download`, as most servers have it, or `…/name-version.crate`.
+    fn file_anywhere(&self, path: &str) -> Option<Request> {
+        let parts: Vec<&str> = path.split('/').collect();
+        let path = match parts[..] {
+            [.., name, version, "download"] => format!("/crates/{name}/{version}/download"),
+            [.., name, file] if file.ends_with(".crate") => format!("/crates/{name}/{file}"),
+            _ => return None,
+        };
+        let found = self.classify("static.crates.io", &path);
+        matches!(found, Request::Artifact { .. }).then_some(found)
+    }
+
     fn listing_url(&self, package: &str) -> Option<(&'static str, String)> {
         let p = package;
         let path = match p.len() {
@@ -104,7 +118,7 @@ impl Ecosystem for Cargo {
         Some(lines(body).zip(hidden).filter(|(_, h)| !**h).flat_map(|(l, _)| l).copied().collect())
     }
 
-    fn proof(&self, listing: &[u8], version: &str, _file: &str) -> Option<Proof> {
+    fn proof(&self, listing: &[u8], _package: &str, version: &str, _file: &str) -> Option<Proof> {
         let line = lines(listing).filter_map(|l| serde_json::from_slice::<Line>(l).ok()).find(|l| l.vers == version)?;
         Some(Proof { algorithm: Algorithm::Sha256, digest: text::hex(&line.cksum)?, signature: None })
     }
@@ -134,6 +148,10 @@ impl Ecosystem for Cargo {
         pins.dedup();
         pins
     }
+
+    fn hidden_settings(&self) -> &'static [&'static str] { repositories::FILES }
+    fn home_settings(&self) -> &'static [&'static str] { repositories::FILES }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
 
     fn caches(&self) -> &'static [Cache] { &[Cache { folder: ".cargo/registry/cache", depth: 1, read: Read::Nothing }] }
     fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> {
@@ -173,7 +191,7 @@ mod tests {
         let l = Cargo.parse(body).unwrap();
         assert_eq!((l.releases[0].published, l.releases[1].published), (Some(1_704_067_200), None));
         assert_eq!(Cargo.hide(body, &[false, true]).unwrap(), body[..body.iter().position(|b| *b == b'\n').unwrap() + 1]);
-        assert_eq!(Cargo.proof(body, "1.0.0", "").unwrap().digest, [0, 255]);
+        assert_eq!(Cargo.proof(body, "a", "1.0.0", "").unwrap().digest, [0, 255]);
     }
 
     fn pin(package: &str, version: &str) -> Pin {

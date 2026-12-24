@@ -3,6 +3,7 @@
 use crate::Error;
 use aws_lc_rs::digest::Context;
 use bytes::Bytes;
+use guardian_core::Reason;
 use http_body::{Body as _, Frame, SizeHint};
 use hyper::body::Incoming;
 use std::{
@@ -19,15 +20,42 @@ pub enum Body {
     Checked(Box<Checked>),
 }
 
-/// Streams a package while computing its checksum. The last piece is held back until the checksum is right, so a client
-/// can never receive a complete file that was tampered with.
+/// Something that a whole file has to live up to.
+pub trait Seal: Send + Sync {
+    fn update(&mut self, data: &Bytes);
+    fn finish(self: Box<Self>) -> Result<(), Failure>;
+}
+
+/// Why a file was not handed over whole, as it stands in the database.
+pub struct Failure {
+    pub result: &'static str,
+    pub detail: String,
+}
+
+/// The checksum so far and the expected one.
+pub struct Sum(pub Context, pub Vec<u8>);
+
+impl Seal for Sum {
+    fn update(&mut self, data: &Bytes) {
+        self.0.update(data);
+    }
+    fn finish(self: Box<Self>) -> Result<(), Failure> {
+        if self.0.finish().as_ref() == self.1 { Ok(()) } else { Err(Failure { result: Reason::BadSignature.id(), detail: "checksum".into() }) }
+    }
+}
+
+/// Called once with the outcome.
+type Done = Box<dyn FnOnce(Result<(), Failure>) + Send + Sync>;
+
+/// Streams a package while checking it. The last piece is held back until all is right, so a client can never receive a
+/// complete file that was tampered with.
 pub struct Checked {
     pub inner: Incoming,
-    /// Checksum so far and the expected one. `None` when there is nothing to compare with.
-    pub digest: Option<(Context, Vec<u8>)>,
+    /// `None` when there is nothing to compare with.
+    pub seal: Option<Box<dyn Seal>>,
     pub held: Option<Bytes>,
-    /// Called once with the outcome. Not called when the client gives up early.
-    pub done: Option<Box<dyn FnOnce(bool) + Send + Sync>>,
+    /// Not called when the client gives up early.
+    pub done: Option<Done>,
 }
 
 impl From<Bytes> for Body {
@@ -92,8 +120,8 @@ impl Checked {
                     if data.is_empty() {
                         continue;
                     }
-                    if let Some((context, _)) = &mut self.digest {
-                        context.update(&data);
+                    if let Some(seal) = &mut self.seal {
+                        seal.update(&data);
                     }
                     if let Some(previous) = self.held.replace(data) {
                         return Poll::Ready(Some(Ok(Frame::data(previous))));
@@ -104,11 +132,12 @@ impl Checked {
                     return Poll::Ready(Some(Err(e.into())));
                 }
                 None => {
-                    let ok = self.digest.take().is_none_or(|(context, expected)| context.finish().as_ref() == expected);
+                    let outcome = self.seal.take().map_or(Ok(()), Seal::finish);
+                    let ok = outcome.is_ok();
                     if let Some(done) = self.done.take() {
-                        done(ok);
+                        done(outcome);
                     }
-                    return Poll::Ready(if ok { self.held.take().map(|h| Ok(Frame::data(h))) } else { Some(Err("the checksum does not match".into())) });
+                    return Poll::Ready(if ok { self.held.take().map(|h| Ok(Frame::data(h))) } else { Some(Err("the file is not the one that was published".into())) });
                 }
             }
         }

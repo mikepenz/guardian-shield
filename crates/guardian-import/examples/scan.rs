@@ -2,7 +2,7 @@
 //!
 //! `scripts/cargo run --release -p guardian-import --example scan`
 
-use guardian_import::{Item, Progress, caches, projects, usual_folders};
+use guardian_import::{Item, Progress, Repository, caches, merge, projects, settings, usual_folders};
 use std::{
     collections::{BTreeMap, HashSet},
     path::PathBuf,
@@ -16,9 +16,10 @@ fn main() {
 
     let start = Instant::now();
     let folders = usual_folders(&home);
-    let locked = projects(&folders, &stop, &|p| *last.lock().unwrap() = p);
+    let found = projects(&folders, &stop, &|p| *last.lock().unwrap() = p);
     let took = start.elapsed();
     let Progress { folders: walked, lockfiles, .. } = last.into_inner().unwrap();
+    let locked = found.items;
     let owners: HashSet<&str> = locked.iter().map(|i| i.project.as_str()).collect();
     println!(
         "projects: {took:.2?}, {} usual folders, {walked} folders walked, {lockfiles} lockfiles, {} projects",
@@ -31,6 +32,17 @@ fn main() {
     let cached = caches(&home, &stop);
     println!("caches: {:.2?}", start.elapsed());
     count(&cached);
+
+    let start = Instant::now();
+    let own = settings(&home);
+    println!("settings: {:.2?}", start.elapsed());
+    repositories(&merge(found.repositories, own));
+}
+
+fn repositories(found: &[Repository]) {
+    let mut counts = BTreeMap::new();
+    found.iter().for_each(|r| *counts.entry(r.ecosystem).or_insert(0) += 1);
+    println!("  {} other repositories {counts:?}", found.len());
 }
 
 fn count(items: &[Item]) {

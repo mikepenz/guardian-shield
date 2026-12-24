@@ -1,11 +1,15 @@
 //! The local database. Reads are single indexed lookups; writes that happen on every download are batched by one thread.
 
+mod repositories;
+
+pub use repositories::{Decision, Repository};
+
 use crate::{
     Advisory, DAY, Policy, Reason, Verdict,
     advisory::{self, Parsed, Severity},
     policy::{Approval, Date, Trust},
 };
-use guardian_registry::{Algorithm, Ecosystem, by_id};
+use guardian_registry::{ALL, Algorithm, Ecosystem, by_id};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::{
     path::{Path, PathBuf},
@@ -22,6 +26,8 @@ const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS state(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS trust(eco TEXT, pattern TEXT, PRIMARY KEY(eco, pattern)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rule(kind TEXT, eco TEXT, pattern TEXT, PRIMARY KEY(kind, eco, pattern)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS signer(eco TEXT, who TEXT, key TEXT, since INTEGER, PRIMARY KEY(eco, who, key)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS approval(id INTEGER PRIMARY KEY, eco TEXT, package TEXT, version TEXT, expires INTEGER);
 CREATE TABLE IF NOT EXISTS advisory(eco TEXT, package TEXT, id TEXT, data TEXT, PRIMARY KEY(eco, package, id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS advisory_id ON advisory(id);
@@ -66,6 +72,7 @@ pub struct Store {
 enum Job {
     Event(Event),
     Published { source: String, package: String, dates: Vec<(String, i64)> },
+    Signer([String; 3], i64),
     Checked { source: String, package: String, file: String, checked: Checked },
     Listing(String, Listing, i64),
     Fresh { key: String, until: i64, now: i64 },
@@ -110,6 +117,10 @@ pub struct Event {
 }
 
 /// A newer version was left out of a listing. Nobody has asked for exactly this one.
+/// Kinds of rules that are about packages by their name: what is never allowed, and what is fine without a signature.
+pub const DENY: &str = "deny";
+pub const UNSIGNED: &str = "unsigned";
+pub const RULES_FOR: [&str; 2] = [DENY, UNSIGNED];
 pub const HELD: &str = "held";
 
 /// A version that waits, for one project.
@@ -128,6 +139,8 @@ pub struct Waiting {
     /// The person chose to keep waiting.
     pub quiet: bool,
     /// Why an agent asks for it. Written by the agent.
+    /// Empty if it waits for its age, else `unsigned` or `other-signer`.
+    pub why: String,
     pub note: String,
     /// The version this project used last.
     pub used: Option<String>,
@@ -143,6 +156,8 @@ pub struct Checked {
     pub version: String,
     pub date: Date,
     pub digest: Option<(Algorithm, Vec<u8>)>,
+    /// Whether a signature was there and right. Also `false` if nobody looked.
+    pub signed: bool,
 }
 
 /// A listing as the registry sent it.
@@ -197,9 +212,16 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let write = open(path)?;
         write.execute_batch(SCHEMA)?;
+        write.execute_batch(repositories::SCHEMA)?;
         // A project had the version once and its lockfile has another one now. Newer than the first databases.
         if write.prepare("SELECT gone FROM used").is_err() {
             write.execute_batch("ALTER TABLE used ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")?;
+        }
+        if write.prepare("SELECT signed FROM checked").is_err() {
+            write.execute_batch("ALTER TABLE checked ADD COLUMN signed INTEGER NOT NULL DEFAULT 0")?;
+        }
+        if write.prepare("SELECT why FROM held").is_err() {
+            write.execute_batch("ALTER TABLE held ADD COLUMN why TEXT NOT NULL DEFAULT ''")?;
         }
         let policy = load_policy(&write)?;
         let mut own = open(path)?;
@@ -230,14 +252,48 @@ impl Store {
     /// Changes what is allowed. The change and its line in the audit history are stored together or not at all.
     fn change<T>(&self, action: &str, detail: &str, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let c = lock(&self.write);
-        let tx = c.unchecked_transaction()?;
+        let tx = writing(&c)?;
+        // Before our own change covers it.
+        notice_rules(&tx)?;
         let result = f(&tx)?;
         audit(&tx, action, detail)?;
+        remember_rules(&tx)?;
         tx.commit()?;
         *self.policy.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(load_policy(&c)?);
         self.epoch.fetch_add(1, Ordering::AcqRel);
         self.tell();
         Ok(result)
+    }
+    /// A rule that is kept as text, such as a mirror.
+    pub fn set_rule(&self, key: &str, value: &str, action: &str, detail: &str) -> Result<()> {
+        debug_assert!(is_rule(key));
+        self.change(action, detail, |c| c.execute("INSERT OR REPLACE INTO state VALUES(?,?)", [key, value]).map(drop))
+    }
+    /// Looks whether the rules or the history were changed by something else than this program. Every such change is
+    /// told once. Someone who knows this check and is root can still hide it.
+    pub fn check_rules(&self) -> Result<()> {
+        let broken = self.history(i64::MAX)?.1.map(|id| id.to_string());
+        let c = lock(&self.write);
+        let tx = writing(&c)?;
+        let mut found = notice_rules(&tx)?;
+        if broken.is_some() && broken != state(&tx, BROKEN)? {
+            put(&tx, BROKEN, broken.as_deref().unwrap_or_default())?;
+            changed_outside(&tx, "this history")?;
+            found = true;
+        }
+        remember_rules(&tx)?;
+        tx.commit()?;
+        if found {
+            *self.policy.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(load_policy(&c)?);
+            self.epoch.fetch_add(1, Ordering::AcqRel);
+            drop(c);
+            self.tell();
+        }
+        Ok(())
+    }
+    /// When something else last changed the rules or the history.
+    pub fn changed_outside(&self) -> Result<Option<i64>> {
+        Ok(self.state(OUTSIDE)?.and_then(|t| t.parse().ok()))
     }
     /// Calls `f` after everything that a person could see change. It must return at once.
     pub fn on_change(&self, f: impl Fn() + Send + Sync + 'static) {
@@ -251,6 +307,13 @@ impl Store {
     pub fn set(&self, key: &str, value: i64) -> Result<()> {
         let old = self.setting(key)?.map_or("the default".to_owned(), |v| v.to_string());
         self.change("setting", &format!("{key} from {old} to {value}"), |c| c.execute("INSERT OR REPLACE INTO setting VALUES(?,?)", params![key, value]).map(drop))
+    }
+    /// Sets something for every ecosystem, also those that are added later. What was chosen for a single one is forgotten.
+    pub fn set_for_all(&self, key: &str, value: i64) -> Result<()> {
+        self.change("setting", &format!("{key} to {value} for all"), |c| {
+            c.execute("DELETE FROM setting WHERE substr(key, 1, length(?1) + 1) = ?1 || ':'", [key])?;
+            c.execute("INSERT OR REPLACE INTO setting VALUES(?,?)", params![key, value]).map(drop)
+        })
     }
     pub fn setting(&self, key: &str) -> Result<Option<i64>> {
         lock(&self.read).prepare_cached("SELECT value FROM setting WHERE key=?")?.query_row([key], |r| r.get(0)).optional()
@@ -315,6 +378,21 @@ impl Store {
     pub fn trust(&self, eco: &str, pattern: &str) -> Result<()> {
         self.change("trust", &format!("{eco} {pattern}"), |c| c.execute("INSERT OR IGNORE INTO trust VALUES(?,?)", [eco, pattern]).map(drop))
     }
+    /// Adds or removes a pattern of one of the [`RULES_FOR`].
+    pub fn rule(&self, kind: &str, eco: &str, pattern: &str, on: bool) -> Result<()> {
+        debug_assert!(RULES_FOR.contains(&kind));
+        let sql = if on { "INSERT OR IGNORE INTO rule VALUES(?,?,?)" } else { "DELETE FROM rule WHERE kind=? AND eco=? AND pattern=?" };
+        self.change(&format!("{}{kind}", if on { "" } else { "no-longer-" }), &format!("{eco} {pattern}"), |c| c.execute(sql, [kind, eco, pattern]).map(drop))
+    }
+    /// The keys that signed a package or for a publisher before.
+    pub fn signers(&self, eco: &str, who: &str) -> Result<Vec<String>> {
+        let c = lock(&self.read);
+        let mut q = c.prepare_cached("SELECT key FROM signer WHERE eco=? AND who=?")?;
+        q.query_map([eco, who], |r| r.get(0))?.collect()
+    }
+    pub fn remember_signer(&self, eco: &str, who: &str, key: &str, now: i64) {
+        self.send(Job::Signer([eco.into(), who.into(), key.into()], now));
+    }
     pub fn untrust(&self, eco: &str, pattern: &str) -> Result<bool> {
         self.change("untrust", &format!("{eco} {pattern}"), |c| Ok(c.execute("DELETE FROM trust WHERE eco=? AND pattern=?", [eco, pattern])? > 0))
     }
@@ -358,7 +436,7 @@ impl Store {
         let policy = self.policy();
         let c = lock(&self.read);
         let mut q = c.prepare_cached(
-            "SELECT eco, package, version, project, tool, last, published, asked, quiet, note,
+            "SELECT eco, package, version, project, tool, last, published, asked, quiet, note, why,
              (SELECT u.version FROM used u WHERE u.eco=h.eco AND u.package=h.package AND u.project=h.project ORDER BY u.last DESC LIMIT 1)
              FROM held h WHERE last > ?1 ORDER BY asked DESC, last DESC",
         )?;
@@ -377,7 +455,8 @@ impl Store {
                     asked: r.get(7)?,
                     quiet: r.get(8)?,
                     note: r.get(9)?,
-                    used: r.get(10)?,
+                    why: r.get(10)?,
+                    used: r.get(11)?,
                     fixes: Vec::new(),
                     publisher: String::new(),
                 },
@@ -389,12 +468,17 @@ impl Store {
             let Some(eco) = by_id(&id) else { continue };
             let known = advisories(&c, &id, &w.package)?;
             let date = w.published.map_or(Date::Unknown, Date::At);
-            let Verdict::Block(Reason::TooNew { .. } | Reason::UnknownDate) = policy.evaluate(eco, &w.package, &w.version, date, &known, now) else { continue };
+            let verdict = policy.evaluate(eco, &w.package, &w.version, date, &known, now);
+            if w.why.is_empty() {
+                let Verdict::Block(Reason::TooNew { .. } | Reason::UnknownDate) = verdict else { continue };
+            } else if matches!(verdict, Verdict::Block(Reason::Malware { .. } | Reason::Denied)) || !policy.needs_signature(eco.id(), &w.package, &w.version, now) {
+                continue;
+            }
             if let Some(used) = &w.used {
                 w.fixes = known.iter().filter(|a| a.affects(eco, used) && !a.affects(eco, &w.version)).map(|a| a.id.clone()).collect();
             }
             w.ecosystem = eco.id();
-            w.allowed_at = w.published.map(|p| p + policy.min_age);
+            w.allowed_at = w.published.filter(|_| w.why.is_empty()).map(|p| p + policy.min_age);
             w.publisher = eco.publisher(&w.package);
             found.push(w);
         }
@@ -415,13 +499,23 @@ impl Store {
         let c = lock(&self.read);
         c.prepare_cached("SELECT at FROM published WHERE source=? AND package=? AND version=?")?.query_row([source, package, version], |r| r.get(0)).optional()
     }
+    /// Dates and checksums can come from a mirror. They count only as long as it is used.
+    pub fn forget_files(&self, eco: &str, hosts: &[&str]) -> Result<()> {
+        self.flush();
+        let c = lock(&self.write);
+        c.execute("DELETE FROM checked WHERE source=?", [eco])?;
+        for h in hosts {
+            c.execute("DELETE FROM published WHERE source=?", [h])?;
+        }
+        Ok(())
+    }
     pub fn remember_published(&self, source: &str, package: &str, dates: Vec<(String, i64)>) {
         self.send(Job::Published { source: source.into(), package: package.into(), dates });
     }
 
     pub fn checked(&self, source: &str, package: &str, file: &str) -> Result<Option<Checked>> {
         let c = lock(&self.read);
-        c.prepare_cached("SELECT version, at, exact, algorithm, digest FROM checked WHERE source=? AND package=? AND file=?")?
+        c.prepare_cached("SELECT version, at, exact, algorithm, digest, signed FROM checked WHERE source=? AND package=? AND file=?")?
             .query_row([source, package, file], |r| {
                 let at = r.get(1)?;
                 let algorithm = match r.get::<_, Option<i64>>(3)? {
@@ -434,6 +528,7 @@ impl Store {
                     version: r.get(0)?,
                     date: if r.get(2)? { Date::At(at) } else { Date::Before(at) },
                     digest: algorithm.map(|a| r.get(4).map(|d| (a, d))).transpose()?,
+                    signed: r.get(5)?,
                 })
             })
             .optional()
@@ -526,8 +621,8 @@ impl Store {
     /// Compares everything ever downloaded with the advisories. Returns only alerts that are new.
     pub fn find_alerts(&self, now: i64) -> Result<Vec<Alert>> {
         self.flush();
-        let mut c = lock(&self.write);
-        let tx = c.transaction()?;
+        let c = lock(&self.write);
+        let tx = writing(&c)?;
         let mut alerts = Vec::new();
         {
             let marked = tx
@@ -772,10 +867,71 @@ pub fn acting<T>(who: &str, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// State: a checksum over all rules, the first broken line of the history that was told, and when something was last changed from outside.
+const RULES: &str = "rules";
+const BROKEN: &str = "history_broken";
+const OUTSIDE: &str = "changed_outside";
+
+/// Whether a state decides what is allowed.
+fn is_rule(key: &str) -> bool {
+    key.starts_with("mirror ") || matches!(key, "fingerprints" | "pin")
+}
+
+fn rules(c: &Connection) -> Result<String> {
+    let all: String = c.query_row(
+        "SELECT json_array(
+            (SELECT json_group_array(json_array(key, value)) FROM (SELECT * FROM setting ORDER BY key)),
+            (SELECT json_group_array(json_array(eco, pattern)) FROM (SELECT * FROM trust ORDER BY eco, pattern)),
+            (SELECT json_group_array(json_array(kind, eco, pattern)) FROM (SELECT * FROM rule ORDER BY kind, eco, pattern)),
+            (SELECT json_group_array(json_array(id, eco, package, version, expires)) FROM (SELECT * FROM approval ORDER BY id)),
+            (SELECT json_group_array(json_array(key, value)) FROM (SELECT * FROM state WHERE key LIKE 'mirror %' OR key IN ('fingerprints', 'pin') ORDER BY key)),
+            (SELECT json_group_array(json_array(eco, address, state, wait)) FROM (SELECT * FROM repository WHERE state != '' OR wait != 1 ORDER BY eco, address)))",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(digest(&all))
+}
+
+fn state(c: &Connection, key: &str) -> Result<Option<String>> {
+    c.query_row("SELECT value FROM state WHERE key=?", [key], |r| r.get(0)).optional()
+}
+fn put(c: &Connection, key: &str, value: &str) -> Result<()> {
+    c.execute("INSERT OR REPLACE INTO state VALUES(?,?)", [key, value]).map(drop)
+}
+
+/// A transaction that reads before it writes. It has to claim the write at once: if the log wrote in between, SQLite
+/// would refuse the write without waiting.
+fn writing(c: &Connection) -> Result<rusqlite::Transaction<'_>> {
+    rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)
+}
+
+fn remember_rules(c: &Connection) -> Result<()> {
+    put(c, RULES, &rules(c)?)
+}
+/// Whether the rules are not the ones this program left.
+fn notice_rules(c: &Connection) -> Result<bool> {
+    let differ = match state(c, RULES)? {
+        Some(before) => before != rules(c)?,
+        None => false,
+    };
+    if differ {
+        changed_outside(c, "the rules")?;
+    }
+    Ok(differ)
+}
+fn changed_outside(c: &Connection, what: &str) -> Result<()> {
+    audit(c, "changed-outside", &format!("something else changed {what}"))?;
+    let now: i64 = c.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
+    put(c, OUTSIDE, &now.to_string())
+}
+
+fn digest(text: &str) -> String {
+    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, text.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Covers the line before as well, so changing or removing one breaks every later one.
 fn seal(before: &str, at: i64, actor: &str, action: &str, detail: &str) -> String {
-    let line = serde_json::json!([before, at, actor, action, detail]).to_string();
-    aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, line.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    digest(&serde_json::json!([before, at, actor, action, detail]).to_string())
 }
 
 fn audit(c: &Connection, action: &str, detail: &str) -> Result<()> {
@@ -795,11 +951,24 @@ fn load_policy(c: &Connection) -> Result<Policy> {
         .prepare("SELECT eco, package, version, expires FROM approval")?
         .query_map([], |r| Ok(Approval { eco: r.get(0)?, package: r.get(1)?, version: r.get(2)?, expires: r.get(3)? }))?
         .collect::<Result<_>>()?;
+    let rule = |kind: &str| -> Result<Vec<Trust>> { c.prepare("SELECT eco, pattern FROM rule WHERE kind=?")?.query_map([kind], |r| Ok(Trust { eco: r.get(0)?, pattern: r.get(1)? }))?.collect() };
+    let chosen = |what: &str, usual: fn(&dyn Ecosystem) -> bool| -> Result<Vec<String>> {
+        let all = setting(what)?;
+        let on = |e: &&dyn Ecosystem| Ok(setting(&format!("{what}:{}", e.id()))?.or(all).map_or(usual(*e), |v| v != 0));
+        ALL.iter().filter_map(|e| on(e).map(|on| on.then(|| e.id().to_owned())).transpose()).collect()
+    };
+    let patient = chosen("wait", |e| e.waits())?;
     Ok(Policy {
+        // Asking for what nobody can have would block the whole ecosystem.
+        signed: chosen("signed", |_| false)?.into_iter().filter(|id| by_id(id).is_some_and(|e| e.signed_by().is_some())).collect(),
+        hasty: ALL.iter().map(|e| e.id()).filter(|e| !patient.iter().any(|p| p == e)).map(str::to_owned).collect(),
         min_age: setting("min_age")?.unwrap_or(default.min_age),
         block_critical: setting("block_critical")?.is_some_and(|v| v != 0),
         off: setting("off")?.is_some_and(|v| v != 0),
+        require_https: setting("require_https")?.is_none_or(|v| v != 0),
         trusted,
+        denied: rule(DENY)?,
+        unsigned: rule(UNSIGNED)?,
         approvals,
     })
 }
@@ -832,12 +1001,12 @@ fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
         match job {
             Job::Event(e) => {
                 let held = e.result == HELD;
-                if held || matches!(e.result, "too-new" | "unknown-date") {
+                if held || matches!(e.result, "too-new" | "unknown-date" | "unsigned" | "other-signer") {
                     tx.prepare_cached(
-                        "INSERT INTO held(eco,package,version,project,tool,first,last,published,asked) VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8)
-                         ON CONFLICT DO UPDATE SET last=?6, tool=?5, published=coalesce(?7, published), asked=max(asked, ?8)",
+                        "INSERT INTO held(eco,package,version,project,tool,first,last,published,asked,why) VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8,?9)
+                         ON CONFLICT DO UPDATE SET last=?6, tool=?5, published=coalesce(?7, published), asked=max(asked, ?8), why=?9",
                     )?
-                    .execute(params![e.eco, e.package, e.version, e.project, e.tool, e.at, e.published, !held])?;
+                    .execute(params![e.eco, e.package, e.version, e.project, e.tool, e.at, e.published, !held, if matches!(e.result, "unsigned" | "other-signer") { e.result } else { "" }])?;
                 }
                 if held {
                     continue;
@@ -847,6 +1016,10 @@ fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
                 if matches!(e.result, "ok" | "warn") {
                     tx.prepare_cached("INSERT INTO used(eco,package,version,project,first,last,count) VALUES(?1,?2,?3,?4,?5,?5,1) ON CONFLICT DO UPDATE SET last=?5, count=count+1, gone=0")?
                         .execute(params![e.eco, e.package, e.version, e.project, e.at])?;
+                }
+                if e.result == "ok" || e.result == "warn" {
+                    // A signature turned up, or its key is known by now.
+                    tx.prepare_cached("DELETE FROM held WHERE why != '' AND eco=? AND package=? AND version=?")?.execute(params![e.eco, e.package, e.version])?;
                 }
                 if tx.last_insert_rowid() % 4096 == 0 {
                     tx.execute("DELETE FROM event WHERE at < ?", [e.at - 365 * DAY])?;
@@ -871,8 +1044,11 @@ fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
                     Algorithm::Sha256 => 2,
                     Algorithm::Sha512 => 5,
                 });
-                tx.prepare_cached("INSERT OR REPLACE INTO checked VALUES(?,?,?,?,?,?,?,?)")?
-                    .execute(params![source, package, file, checked.version, at, exact, algorithm, checked.digest.as_ref().map(|d| &d.1)])?;
+                tx.prepare_cached("INSERT OR REPLACE INTO checked(source,package,file,version,at,exact,algorithm,digest,signed) VALUES(?,?,?,?,?,?,?,?,?)")?
+                    .execute(params![source, package, file, checked.version, at, exact, algorithm, checked.digest.as_ref().map(|d| &d.1), checked.signed])?;
+            }
+            Job::Signer([eco, who, key], now) => {
+                tx.prepare_cached("INSERT OR IGNORE INTO signer VALUES(?,?,?,?)")?.execute(params![eco, who, key, now])?;
             }
             Job::Listing(key, l, now) => {
                 tx.prepare_cached("INSERT OR REPLACE INTO listing(key,etag,modified,gzip,fresh_until,used,body) VALUES(?,?,?,?,?,?,?)")?
@@ -1025,5 +1201,71 @@ mod tests {
         assert_eq!((l.fresh_until, l.body), (9, vec![1, 2]));
         assert_eq!(s.published_at("h", "a:b", "1").unwrap(), Some(7));
         assert_eq!(s.published("h", "a:b").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn notices_changes_from_outside_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let s = Store::open(&path).unwrap();
+        let told = || s.history(0).unwrap().0.iter().filter(|e| e.action == "changed-outside").count();
+        s.check_rules().unwrap();
+        s.set("min_age", 0).unwrap();
+        s.trust("npm", "@a/*").unwrap();
+        s.set_rule("mirror x", "{}", "mirror", "x").unwrap();
+        s.set_state("osv_checked", "5").unwrap();
+        s.check_rules().unwrap();
+        assert_eq!((told(), s.changed_outside().unwrap()), (0, None), "our own changes are fine");
+        let outside = Connection::open(&path).unwrap();
+        let changes = ["INSERT INTO trust VALUES('npm','@b/*')", "UPDATE setting SET value=5", "UPDATE state SET value='{1}' WHERE key='mirror x'", "INSERT INTO approval(eco) VALUES('npm')", "UPDATE audit SET detail='npm @c/*' WHERE id=2"];
+        for (n, sql) in changes.iter().enumerate() {
+            outside.execute(sql, []).unwrap();
+            s.check_rules().unwrap();
+            s.check_rules().unwrap();
+            assert_eq!(told(), n + 1, "told once: {sql}");
+        }
+        assert!(s.changed_outside().unwrap().is_some());
+        outside.execute("DELETE FROM trust", []).unwrap();
+        s.set("min_age", 7).unwrap();
+        assert_eq!(told(), 6, "a change of our own does not cover one from outside");
+    }
+
+    #[test]
+    fn rules_can_change_while_downloads_are_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let s = Store::open(&path).unwrap();
+        thread::scope(|t| {
+            let log = t.spawn(|| {
+                let other = Connection::open(&path).unwrap();
+                other.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+                for n in 0..400 {
+                    other.execute("INSERT INTO event(at) VALUES(?)", [n]).unwrap();
+                }
+            });
+            while !log.is_finished() {
+                s.set("min_age", 7).unwrap();
+                s.check_rules().unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn one_answer_for_all_with_exceptions() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("g.db")).unwrap();
+        let signed = || s.policy().signed.clone();
+        assert!(signed().is_empty());
+        s.set_for_all("signed", 1).unwrap();
+        let can: Vec<_> = ALL.iter().filter(|e| e.signed_by().is_some()).map(|e| e.id()).collect();
+        assert_eq!(signed(), can, "never one that has no signatures");
+        assert!(can.contains(&"npm") && !can.contains(&"cargo"));
+        s.set("signed:npm", 0).unwrap();
+        assert!(!signed().iter().any(|e| e == "npm") && signed().len() == can.len() - 1);
+        s.set_for_all("signed", 1).unwrap();
+        assert!(signed().iter().any(|e| e == "npm"), "exceptions are gone");
+        s.set_for_all("signed", 0).unwrap();
+        s.set("signed:npm", 1).unwrap();
+        assert_eq!(signed(), ["npm"]);
     }
 }
