@@ -124,9 +124,11 @@ private final class Request: NSObject, OSSystemExtensionRequestDelegate {
     /// macOS does not keep them alive.
     private static var running: [Request] = []
     private var call: Call?
-    static func submit(_ request: OSSystemExtensionRequest, _ call: Call) {
+    private var goneIsFine = false
+    static func submit(_ request: OSSystemExtensionRequest, _ call: Call, goneIsFine: Bool = false) {
         let me = Request()
         me.call = call
+        me.goneIsFine = goneIsFine
         running.append(me)
         request.delegate = me
         OSSystemExtensionManager.shared.submitRequest(request)
@@ -149,7 +151,10 @@ private final class Request: NSObject, OSSystemExtensionRequestDelegate {
     func request(_ r: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
         finish(result == .completed, result == .completed ? "" : "needs-restart")
     }
-    func request(_ r: OSSystemExtensionRequest, didFailWithError error: Error) { finish(false, error.localizedDescription) }
+    func request(_ r: OSSystemExtensionRequest, didFailWithError error: Error) {
+        // Nothing to remove if it was never allowed.
+        finish(goneIsFine && (error as? OSSystemExtensionError)?.code == .extensionNotFound, error.localizedDescription)
+    }
 }
 
 private func version(_ call: Call) { Request.submit(.propertiesRequest(forExtensionWithIdentifier: extensionID, queue: .main), call) }
@@ -205,7 +210,7 @@ private func stop(_ call: Call) {
 /// Its settings in macOS first. Without them it does not run, even if macOS keeps it until the next restart.
 private func removeExtension(_ call: Call) {
     manager(call) { m in
-        let deactivate = { Request.submit(.deactivationRequest(forExtensionWithIdentifier: extensionID, queue: .main), call) }
+        let deactivate = { Request.submit(.deactivationRequest(forExtensionWithIdentifier: extensionID, queue: .main), call, goneIsFine: true) }
         guard let m else { return deactivate() }
         m.removeFromPreferences { error in
             if let error { return call(false, error.localizedDescription) }
@@ -242,7 +247,8 @@ private func chooseFolder(_ call: Call) {
 private func login(_ argument: String, _ call: Call) {
     do {
         if argument == "on" { try SMAppService.mainApp.register() }
-        if argument == "off" { try SMAppService.mainApp.unregister() }
+        // macOS refuses to take out an app that is not on the list.
+        if argument == "off", [.enabled, .requiresApproval].contains(SMAppService.mainApp.status) { try SMAppService.mainApp.unregister() }
         call(true, SMAppService.mainApp.status == .enabled ? "on" : "off")
     } catch { call(false, error.localizedDescription) }
 }

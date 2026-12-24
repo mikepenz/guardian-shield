@@ -87,7 +87,7 @@ If the extension runs and the service is down, registry connections are refused.
 ### A coding agent running as you, also one that controls the screen
 
 - **Stops it:** the MCP server and CLI offer no way to approve or loosen anything. Loosening in the app asks for confirmation. Touch ID cannot be given by controlling the screen (`crates/guardian-cli/src/mcp.rs`, `app/src-tauri/src/service.rs`).
-- **Remains:** everything in the section above. An agent that knows your password or PIN and controls the screen may be able to enter it, so "fingerprint only" is the strictest choice. Actions that only tighten rules, and some setup actions, do not ask. The agent sees project paths, package names, history, log lines and the results of the Mac and package manager checks. A reason it writes in an approval request is shown to you; treat it as untrusted.
+- **Remains:** everything in the section above. A program that knows your password or PIN and may control the Mac (Accessibility) can enter it. In our test it turned protection off that way, so "fingerprint only" is the strictest choice. Actions that only tighten rules, and some setup actions, do not ask. The agent sees project paths, package names, history, log lines and the results of the Mac and package manager checks. A reason it writes in an approval request is shown to you; treat it as untrusted.
 
 ### Another user of the Mac
 
@@ -172,13 +172,13 @@ The code contains no telemetry, crash reporting or update check. These are the c
 - When the extension ends unexpectedly, macOS starts it again. In our test, connections were refused for about a second meanwhile, and none got past.
 - When the service ends in an orderly way, such as during an update, containers reach registries directly until it runs again. After a crash they reach nothing until then.
 - A configured mirror is trusted completely.
-- **Homebrew:** its ready-made packages (bottles) are compared with their checksum, dated and recorded. New versions do not wait unless you turn that on, since Homebrew cannot install an older one. There is no public list of known problems for Homebrew packages, so malware among them is not recognized. Apps (casks) and packages that are built from source come from other servers and are not checked.
+- **Homebrew:** its ready-made packages (bottles) are compared with their checksum, dated and recorded. New versions do not wait unless you turn that on, since Homebrew cannot install an older one. Homebrew publishes a list of known problems, which is not used yet, so none are shown. Apps (casks) and packages that are built from source come from other servers and are not checked.
 - **Ruby:** gems are compared with the checksum in the index and wait like other packages. The full list of versions is not changed, so `gem install` may fail on a new version instead of taking an older one. Bundler reads the index of each gem, where new versions are left out.
 - **Swift packages** come straight from Git servers and are not checked. **Container images** are not checked either, nor are packages that are downloaded inside Docker Desktop, OrbStack or Colima; only Apple's `container` is covered.
 - `ghcr.io` also serves container images. Only connections of Homebrew's own Ruby, and what it starts, are read there; all others are passed on unread. A program can avoid that check by not being Homebrew (`Ecosystem::only_for`). While the service is not running, all connections of this Mac to `ghcr.io` are refused.
 - The history detects careless changes, not a determined administrator.
 - The service handles untrusted data as root, without a sandbox of its own.
-- How the extension matches connections, and what happens when it or the service is killed, was tried in a virtual machine with macOS 27 and System Integrity Protection off. How macOS enforces name constraints was taken as documented. A test that finds nothing does not prove that there is nothing.
+- How the extension matches connections, and what happens when it or the service is killed, was tried in a virtual machine with macOS 27 and System Integrity Protection off, and so was turning protection off, cancelling the removal halfway, and removing the app. How macOS enforces name constraints was taken as documented. A test that finds nothing does not prove that there is nothing.
 
 ## How to report a vulnerability
 
