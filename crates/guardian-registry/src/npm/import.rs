@@ -1,10 +1,10 @@
 //! What npm, pnpm, Yarn and Bun have on this Mac already: lockfiles and the download cache of npm.
 
 use super::Npm;
-use crate::{Cache, Ecosystem, Pin, Request, json::{self, Entries, items}, text};
+use crate::{Cache, Ecosystem, Pin, Read, Request, json::{self, Entries, items}, text};
 
 pub(super) const LOCKFILES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock"];
-pub(super) const CACHES: &[Cache] = &[Cache { folder: ".npm/_cacache/index-v5", depth: 2, read: true }];
+pub(super) const CACHES: &[Cache] = &[Cache { folder: ".npm/_cacache/index-v5", depth: 2, read: Read::All }];
 
 /// Yarn has its own name for the public registry.
 const PUBLIC: &[&str] = &["registry.npmjs.org", "registry.yarnpkg.com"];

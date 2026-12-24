@@ -2,7 +2,7 @@
 //! The cache of pip has hashed names, so it says nothing.
 
 use super::PyPi;
-use crate::{Cache, Ecosystem, Pin};
+use crate::{Cache, Ecosystem, Pin, Read};
 use pep440_rs::Version;
 use serde_json::Value;
 use std::str::FromStr;
@@ -11,7 +11,7 @@ pub(super) const LOCKFILES: &[&str] = &["uv.lock", "poetry.lock", "pdm.lock", "P
 
 /// Only the folder for packages from PyPI. Those from other indexes are next to it.
 const fn wheels(folder: &'static str) -> Cache {
-    Cache { folder, depth: 1, read: false }
+    Cache { folder, depth: 1, read: Read::Nothing }
 }
 
 /// uv raises the number when the format changes and leaves the old folder. The names inside have stayed the same, so
