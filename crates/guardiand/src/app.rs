@@ -180,7 +180,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.name_folder(&path, &name, part_of.as_deref())?;
             done
         }
-        Command::Posture => Ok(serde_json::to_value(guardian_posture::look(&guardian_posture::Mac::this()))?),
+        Command::Posture => Ok(serde_json::to_value(guardian_posture::look(&guardian_posture::Mac::this(), guardian_posture::SUDO))?),
         Command::Statistics { days } => statistics(store, days.clamp(1, 366), now),
         Command::Settings => settings(store, now),
         Command::History { days } => history(store, now - days * DAY),

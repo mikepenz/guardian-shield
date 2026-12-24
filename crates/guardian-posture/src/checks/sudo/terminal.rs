@@ -1,5 +1,6 @@
-use super::sudo_time::longest;
-use crate::{Check, Mac, Outcome, State, sudoers::Sudoers};
+use super::time::longest;
+use crate::{Check, Mac, Outcome, State};
+use super::sudoers::Sudoers;
 use std::io;
 
 pub struct SudoTerminal;

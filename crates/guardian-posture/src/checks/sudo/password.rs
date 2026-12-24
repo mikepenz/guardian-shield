@@ -1,4 +1,5 @@
-use crate::{Check, Mac, Outcome, State, sudoers::Sudoers};
+use crate::{Check, Mac, Outcome, State};
+use super::sudoers::Sudoers;
 use std::io;
 
 pub struct SudoPassword;
