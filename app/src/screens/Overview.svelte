@@ -61,7 +61,7 @@
         <div class="axis"><span></span><div>{#each [24, 12] as h}<span>{label(h)}</span>{/each}<em>Now</em></div><span></span></div>
       </div>
       <div class="key"><span><i></i>Checked and passed</span><span><i class="h"></i>Had to wait</span><span><i class="b"></i>Blocked</span></div>
-      <p class="key">Swift packages are only checked afterwards, from the lockfiles in your project folders.{d.lanes.some((l) => l.id === 'homebrew') ? ' Homebrew’s apps (casks) are only compared after the download, never blocked.' : ''} Container images aren’t protected yet.</p>
+      <p class="key">Swift packages are only checked afterwards, from the lockfiles in your project folders.{d.lanes.some((l) => l.id === 'homebrew') ? ' Homebrew’s apps (casks) are only compared after the download, never blocked.' : ''} Container images aren’t protected yet.{d.status.other_machines ? ' A virtual machine is running. Downloads inside it aren’t checked.' : ''}</p>
     </section>
   </div>
   <div>

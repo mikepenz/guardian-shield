@@ -7,6 +7,7 @@ mod containers;
 mod control;
 mod exceptions;
 mod health;
+mod machines;
 mod mirrors;
 mod peer;
 mod pin;

@@ -117,6 +117,7 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
                 "advisory_interval": store.setting(INTERVAL)?.unwrap_or(3600),
                 "packages": count("SELECT COUNT(DISTINCT eco || package || version) FROM used WHERE last > ?1", 0)?,
                 "blocked_this_week": count("SELECT COUNT(*) FROM event WHERE at > ?1 AND result NOT IN ('ok','warn','untrusted')", week)?,
+                "other_machines": store.state(crate::machines::STATE)?.and_then(|n| n.parse::<u32>().ok()).unwrap_or(0),
                 "mirrors": crate::mirrors::list(store)?,
                 "open_alerts": count("SELECT COUNT(*) FROM alert WHERE done = ?1", 0)?,
             })

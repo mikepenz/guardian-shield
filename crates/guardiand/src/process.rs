@@ -8,6 +8,7 @@ const VNODE_INFO_SIZE: usize = 152; // sizeof(struct vnode_info), before vip_pat
 const PATH_LEN: usize = 1024; // MAXPATHLEN
 const BSD_INFO_SIZE: usize = 136; // sizeof(struct proc_bsdinfo)
 const BSD_INFO_PPID: usize = 16; // offsetof(pbi_ppid)
+const BSD_INFO_UID: usize = 20; // offsetof(pbi_uid)
 
 unsafe extern "C" {
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
@@ -38,12 +39,21 @@ pub fn path(pid: i32) -> Option<String> {
     Some(unsafe { CStr::from_ptr(b.as_ptr().cast::<c_char>()) }.to_string_lossy().into_owned())
 }
 
-pub fn parent(pid: i32) -> Option<i32> {
+fn number(pid: i32, at: usize) -> Option<u32> {
     let b = info::<BSD_INFO_SIZE>(pid, PROC_PIDTBSDINFO)?;
-    Some(u32::from_ne_bytes(b[BSD_INFO_PPID..BSD_INFO_PPID + 4].try_into().ok()?) as i32)
+    Some(u32::from_ne_bytes(b[at..at + 4].try_into().ok()?))
 }
 
-fn all() -> Vec<i32> {
+pub fn parent(pid: i32) -> Option<i32> {
+    number(pid, BSD_INFO_PPID).map(|p| p as i32)
+}
+
+/// Who runs it.
+pub fn user(pid: i32) -> Option<u32> {
+    number(pid, BSD_INFO_UID)
+}
+
+pub fn all() -> Vec<i32> {
     // More room than macOS allows processes for one person.
     let mut pids = vec![0i32; 16_384];
     // SAFETY: the size is given in bytes and the kernel writes at most that many.
@@ -140,6 +150,8 @@ mod tests {
         assert_eq!(cwd(pid).unwrap(), std::env::current_dir().unwrap());
         assert_eq!(path(pid).unwrap(), std::env::current_exe().unwrap().to_string_lossy());
         assert_eq!(parent(pid).unwrap(), std::os::unix::process::parent_id() as i32);
+        // SAFETY: this call has no conditions.
+        assert_eq!(user(pid).unwrap(), unsafe { libc::geteuid() });
     }
 
     #[test]

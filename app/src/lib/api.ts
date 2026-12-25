@@ -15,7 +15,9 @@ export interface Problem { ecosystem: string; package: string; version: string; 
 export interface Folder { path: string; name: string; part_of: string; kind: '' | 'worktree' | 'scratch' | 'chosen' }
 export interface Overview {
   now: number; folders?: Folder[];
-  status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number };
+  status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number;
+    /** Networks of virtual machines that are not containers. An older service does not tell. */
+    other_machines?: number };
   lanes: Lane[]; bytes?: number; waiting: Waiting[]; blocked: Blocked[];
   /** When the list of approvals was last cleared. Missing while an older service runs. */
   cleared?: number; not_set_up: { tool: string; project: string; host: string; at: number }[];

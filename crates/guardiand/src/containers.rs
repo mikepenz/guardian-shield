@@ -3,6 +3,7 @@
 //!
 //! Rules live in one named set in memory, never in a file of the system. They exist only while a container network does.
 
+use crate::machines::{self, Judged};
 use guardian_core::Store;
 use guardian_proxy::{Error, Origin};
 use serde_json::Value;
@@ -26,6 +27,8 @@ const PLAIN: u16 = 18480;
 /// Other programs with administrator rights can change the packet filter, and macOS tells nobody. So this often, and only
 /// while there are containers, it is compared with what we set.
 const LOOK: Duration = Duration::from_secs(5);
+/// How often networks of other virtual machines are looked at again, while there are any.
+const AGAIN: Duration = Duration::from_secs(60);
 /// State: when our rules were last found missing and could not be put back.
 pub const LOST: &str = "containers_lost";
 
@@ -36,6 +39,12 @@ pub struct Network {
 }
 
 impl Network {
+    pub fn new(gateway: Ipv4Addr, bits: u32) -> Self {
+        Self { gateway, bits }
+    }
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.contains(other.gateway.into()) || other.contains(self.gateway.into())
+    }
     pub fn contains(&self, ip: IpAddr) -> bool {
         let part = |ip: Ipv4Addr| ip.to_bits() >> (32 - self.bits.clamp(1, 32));
         matches!(ip, IpAddr::V4(ip) if part(ip) == part(self.gateway))
@@ -77,7 +86,7 @@ fn networks(ifconfig: &str) -> Vec<Network> {
     found
 }
 
-fn current() -> Vec<Network> {
+pub fn current() -> Vec<Network> {
     Command::new("/sbin/ifconfig").arg("-a").output().map(|o| networks(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
 }
 
@@ -220,8 +229,11 @@ where
         tokio::task::block_in_place(|| filter.off());
     }
     let (mut active, mut tasks) = ((Vec::new(), BTreeSet::new()), JoinSet::new());
+    let mut machines = Machines::new(filter.store.clone());
     loop {
-        let now = (tokio::task::block_in_place(current), plain.borrow_and_update().clone());
+        // A new network counts as one of containers until it is known better.
+        let networks = machines.without(tokio::task::block_in_place(current));
+        let now = (networks, plain.borrow_and_update().clone());
         if now.0 != active.0 || (now != active && !now.0.is_empty()) {
             match apply(&filter, &now.0, &now.1, &serve, &mut tasks).await {
                 Ok(()) => active = now,
@@ -236,6 +248,7 @@ where
             _ = changed.notified() => {}
             // Ends with the service only.
             Ok(()) = plain.changed() => {}
+            () = machines.judged() => {}
             () = tokio::time::sleep(LOOK), if !active.0.is_empty() => {
                 tokio::task::block_in_place(|| filter.guard(&active.0, &active.1));
                 continue;
@@ -243,6 +256,68 @@ where
         }
         // One new network causes several messages.
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The networks that belong to other virtual machines, as far as that is known.
+struct Machines {
+    store: Arc<Store>,
+    seen: Vec<Network>,
+    others: Vec<Network>,
+    /// The answer that is being looked for.
+    next: Option<tokio::task::JoinHandle<Judged>>,
+}
+
+impl Machines {
+    fn new(store: Arc<Store>) -> Self {
+        let new = Self { store, seen: Vec::new(), others: Vec::new(), next: None };
+        new.tell();
+        new
+    }
+    /// Takes them out of `seen`, and asks about these networks if they changed.
+    fn without(&mut self, mut seen: Vec<Network>) -> Vec<Network> {
+        if seen != self.seen {
+            self.seen.clone_from(&seen);
+            self.settle(self.others.iter().filter(|o| seen.contains(o)).cloned().collect());
+            self.ask(Duration::ZERO);
+        }
+        seen.retain(|n| !self.others.contains(n));
+        seen
+    }
+    fn ask(&mut self, after: Duration) {
+        if let Some(old) = self.next.take() {
+            old.abort();
+        }
+        if !self.seen.is_empty() {
+            let seen = self.seen.clone();
+            self.next = Some(tokio::spawn(async move {
+                tokio::time::sleep(after).await;
+                machines::judge(seen).await
+            }));
+        }
+    }
+    /// Ends when there is a new answer. Never without a question.
+    async fn judged(&mut self) {
+        let Some(next) = &mut self.next else { return std::future::pending().await };
+        let answer = next.await.unwrap_or(Judged { others: Vec::new(), open: true });
+        self.next = None;
+        if answer.open {
+            self.ask(AGAIN);
+        }
+        self.settle(answer.others);
+    }
+    fn settle(&mut self, others: Vec<Network>) {
+        if others != self.others {
+            guardian_log::info!(networks = ?others, "networks of other virtual machines, which are not checked");
+            self.others = others;
+            self.tell();
+        }
+    }
+    fn tell(&self) {
+        let count = if self.others.is_empty() { String::new() } else { self.others.len().to_string() };
+        if self.store.state(machines::STATE).ok().flatten().unwrap_or_default() != count {
+            let _ = self.store.set_state(machines::STATE, &count);
+        }
     }
 }
 
@@ -305,21 +380,29 @@ impl Projects {
 
 /// Asks the container service, which belongs to the person at the Mac. So that person asks, never root.
 fn ask() -> Option<HashMap<IpAddr, String>> {
+    let out = as_person(&["ls", "--format", "json"])?.output().ok()?;
+    Some(mounts(&serde_json::from_slice(&out.stdout).ok()?))
+}
+
+/// Who sits at the Mac. `None` at the login window.
+pub fn console() -> Option<u32> {
+    fs::metadata("/dev/console").ok().map(|m| std::os::unix::fs::MetadataExt::uid(&m)).filter(|uid| *uid != 0)
+}
+
+/// Apple's `container`, run by the person at the Mac.
+pub fn as_person(args: &[&str]) -> Option<Command> {
     let program = ["/opt/homebrew/bin/container", "/usr/local/bin/container"].into_iter().find(|p| Path::new(p).exists())?;
-    let uid = std::os::unix::fs::MetadataExt::uid(&fs::metadata("/dev/console").ok()?);
     // SAFETY: this call has no conditions.
     let mut command = if unsafe { libc::geteuid() } == 0 {
-        if uid == 0 {
-            return None;
-        }
+        let uid = console()?;
         let mut c = Command::new("/bin/launchctl");
         c.args(["asuser", &uid.to_string(), "/usr/bin/sudo", "-n", "-H", "-u", &format!("#{uid}"), program]);
         c
     } else {
         Command::new(program)
     };
-    let out = command.args(["ls", "--format", "json"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    Some(mounts(&serde_json::from_slice(&out.stdout).ok()?))
+    command.args(args).stdin(Stdio::null()).stderr(Stdio::null());
+    Some(command)
 }
 
 fn mounts(list: &Value) -> HashMap<IpAddr, String> {
@@ -397,6 +480,29 @@ mod tests {
         assert_eq!(n[0].rules(&BTreeSet::new()), tls);
         assert_eq!(n[0].rules(&[80].into()), format!("{tls}{}", tls.replace("port 443", "port 80").replace("18443", "18480")));
         assert!(n[0].contains("192.168.64.77".parse().unwrap()) && !n[0].contains("192.168.65.77".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_network_is_checked_until_it_is_known_to_be_of_another_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
+        let told = || store.state(machines::STATE).unwrap().unwrap_or_default();
+        let net = |last| Network::new(Ipv4Addr::new(192, 168, last, 1), 24);
+        let mut m = Machines::new(store.clone());
+        assert_eq!((m.without(vec![net(64), net(65)]), told()), (vec![net(64), net(65)], String::new()));
+        m.next = Some(tokio::spawn(async move { Judged { others: vec![net(65)], open: false } }));
+        m.judged().await;
+        assert_eq!((m.without(vec![net(64), net(65)]), told()), (vec![net(64)], "1".into()));
+        assert!(m.next.is_none(), "nothing new to ask");
+        // A new one is checked at first, and the known one stays out.
+        assert_eq!(m.without(vec![net(64), net(65), net(66)]), [net(64), net(66)]);
+        assert!(m.next.is_some());
+        // Once it is gone, nothing is remembered about its addresses.
+        assert_eq!((m.without(vec![net(64)]), told()), (vec![net(64)], String::new()));
+        assert_eq!(m.without(vec![net(64), net(65)]), [net(64), net(65)]);
+        m.next = Some(tokio::spawn(async { panic!("on purpose") }));
+        m.judged().await;
+        assert_eq!(m.without(vec![net(64), net(65)]), [net(64), net(65)], "no answer changes nothing");
     }
 
     #[test]

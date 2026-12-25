@@ -303,6 +303,9 @@ fn print(question: &Value, a: &Value) {
             let wait = if a["wait_days"] == 0 { "NEW VERSIONS DO NOT WAIT.".into() } else { format!("New versions wait {} days.", a["wait_days"]) };
             println!("{wait} {} packages used, {} downloads blocked this week.", a["packages"], a["blocked_this_week"]);
             println!("{} known advisories, {} open alerts.", a["advisories"], a["open_alerts"]);
+            if a["other_machines"].as_u64().is_some_and(|n| n > 0) {
+                println!("A virtual machine is running. Downloads inside it are not checked.");
+            }
             for m in list(a, "mirrors") {
                 println!("{} comes from {}", text(m, "name"), text(m, "url"));
             }
