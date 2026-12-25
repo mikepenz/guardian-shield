@@ -1,6 +1,6 @@
 # Guardian Shield design
 
-Open `spike/index.html` in a browser. It needs no build or server. All data is made up.
+The app itself is the design reference: run the preview (`npm run dev -- --mode preview` in `app/`) to see every screen with made-up data.
 
 ## Decisions
 
@@ -52,7 +52,6 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 
 ## Before release
 
-- Add the licence texts for the Inter and Playfair Display fonts (SIL Open Font License).
 - Test with VoiceOver and large text in the real app.
 
 ## Motion and accent
