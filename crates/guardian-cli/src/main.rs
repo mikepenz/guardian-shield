@@ -1,5 +1,7 @@
 //! `guardian`: shows what the daemon knows. It cannot weaken protection.
 
+#[macro_use]
+mod pipe;
 mod commit_check;
 mod mcp;
 
