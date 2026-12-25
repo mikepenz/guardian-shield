@@ -1,6 +1,7 @@
 //! Installs, updates and removes the background service. Needs root.
 
 use crate::{ADDED, CERTIFICATE, FOLDER, ROOT, stand_in};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use std::{
     ffi::{CStr, OsStr},
     fs, io,
@@ -187,38 +188,58 @@ pub fn trusts(certificate: &Path) -> bool {
     fingerprint(certificate).is_some_and(|hash| knows(&hash).unwrap_or(false))
 }
 
-/// Whether macOS has a trust setting for a certificate.
-fn knows(hash: &str) -> Result<bool> {
+/// Every certificate that macOS was told to trust for all users: its fingerprint, and whether it is one of ours. `with`
+/// gets the file it was read from.
+fn trusted<T>(with: impl FnOnce(&Path, Vec<(String, bool)>) -> Result<T>) -> Result<T> {
     let dir = run("/usr/bin/mktemp", &["-d", "-t", "guardian"])?;
     let file = Path::new(dir.trim()).join("trust.plist");
-    let exported = run("/usr/bin/security", &["trust-settings-export".as_ref(), "-d".as_ref(), file.as_os_str()]);
-    let known = fs::read(&file).unwrap_or_default();
-    let _ = fs::remove_dir_all(dir.trim());
-    match exported {
-        Ok(_) => Ok(known.windows(hash.len()).any(|w| w == hash.as_bytes())),
-        // That is an error as well.
-        Err(e) if e.to_string().contains("No Trust Settings") => Ok(false),
-        Err(e) => Err(e),
-    }
-}
-
-/// Takes back the trust in a certificate whose file is gone already, in the name of the person who runs this.
-/// macOS shows its own window for that, if there is still something to take back.
-pub fn forget(certificate: &[u8]) -> Result<()> {
-    let dir = run("/usr/bin/mktemp", &["-d", "-t", "guardian"])?;
-    let file = Path::new(dir.trim()).join(CERTIFICATE);
     let done = (|| {
-        fs::write(&file, certificate)?;
-        let hash = fingerprint(&file).ok_or("the certificate cannot be read")?;
-        if knows(&hash)? {
-            run("/usr/bin/security", &["remove-trusted-cert".as_ref(), "-d".as_ref(), file.as_os_str()])?;
-        }
-        // Not there is fine too.
-        let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash]);
-        Ok(())
+        let list = match run("/usr/bin/security", &["trust-settings-export".as_ref(), "-d".as_ref(), file.as_os_str()]) {
+            Ok(_) => run("/usr/bin/plutil", &["-extract".as_ref(), "trustList".as_ref(), "raw".as_ref(), file.as_os_str()])?,
+            // That is an error as well.
+            Err(e) if e.to_string().contains("No Trust Settings") => String::new(),
+            Err(e) => return Err(e),
+        };
+        let ours = |hash: &str| {
+            let issuer = run("/usr/bin/plutil", &["-extract".as_ref(), format!("trustList.{hash}.issuerName").as_ref(), "raw".as_ref(), file.as_os_str()]);
+            is_our_name(&BASE64_STANDARD.decode(issuer.unwrap_or_default().trim()).unwrap_or_default())
+        };
+        with(&file, list.lines().map(|h| (h.to_owned(), ours(h))).collect())
     })();
     let _ = fs::remove_dir_all(dir.trim());
     done
+}
+
+/// Whether a certificate was made by the service, for the public registries or for added repositories.
+fn is_our_name(issuer: &[u8]) -> bool {
+    let has = |part: &[u8]| issuer.windows(part.len()).any(|w| w == part);
+    has(b"Guardian Shield") && has(b"(this Mac only)")
+}
+
+fn knows(hash: &str) -> Result<bool> {
+    trusted(|_, all| Ok(all.iter().any(|(h, _)| h == hash)))
+}
+
+/// Takes back the trust in every certificate of ours but these, in the name of the person who runs this. macOS asks once,
+/// and only if there is something to take back.
+pub fn trust_only(keep: &[PathBuf]) -> Result<()> {
+    // One that cannot be read would lose its trust.
+    let keep: Vec<_> = keep.iter().map(|c| fingerprint(c).ok_or("a certificate cannot be read")).collect::<std::result::Result<_, _>>()?;
+    let old = trusted(|file, all| {
+        let old: Vec<_> = all.into_iter().filter(|(hash, ours)| *ours && !keep.contains(hash)).map(|(hash, _)| hash).collect();
+        for hash in &old {
+            run("/usr/bin/plutil", &["-remove".as_ref(), format!("trustList.{hash}").as_ref(), file.as_os_str()])?;
+        }
+        if !old.is_empty() {
+            run("/usr/bin/security", &["trust-settings-import".as_ref(), "-d".as_ref(), file.as_os_str()])?;
+        }
+        Ok(old)
+    })?;
+    for hash in old {
+        // Not there is fine too.
+        let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash]);
+    }
+    Ok(())
 }
 
 /// Trusts it in the name of the person who runs this. macOS shows its own window for that, which root cannot open.
@@ -282,8 +303,7 @@ pub fn install(trust: bool) -> Result<()> {
     if let Some((bytes, hash)) = old
         && bytes != current
     {
-        // Taking back the trust as well would open a window of macOS, which nobody can see from here. The key is gone, so
-        // it does no harm.
+        // Taking back the trust as well would open a window of macOS, which nobody can see from here. The app does that.
         let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash, KEYCHAIN]);
     }
     if trust && !is_trusted() {
@@ -368,6 +388,15 @@ fn caller() -> Option<(u32, u32, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_our_own_certificates_lose_their_trust() {
+        assert!(is_our_name(b"0*1(0&\x06\x03U\x04\x03\x0c\x1fGuardian Shield (this Mac only)"));
+        assert!(is_our_name(b"Guardian Shield added repositories (this Mac only)"));
+        for other in [&b""[..], b"mkcert development CA", b"Guardian Shield", b"Company (this Mac only)"] {
+            assert!(!is_our_name(other));
+        }
+    }
 
     #[test]
     fn a_changed_program_never_runs_as_administrator() {

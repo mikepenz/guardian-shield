@@ -383,29 +383,47 @@ async fn python_files_have_their_own_dates() {
     assert_eq!(get(&s.client, &format!("files.pythonhosted.org/packages/a/{}", names[1]), &[]).await.0, StatusCode::FORBIDDEN);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_stolen_key_cannot_imitate_other_sites() {
+/// Whoever has every file of ours still has nothing that could sign a certificate, for any site.
+#[tokio::test]
+async fn stolen_files_cannot_imitate_other_sites() {
     let dir = tempfile::tempdir().unwrap();
+    // Left by an earlier version.
+    for old in ["issuer.key", "issuer.pem"] {
+        std::fs::write(dir.path().join(old), "old").unwrap();
+    }
     let authority = Authority::open(dir.path(), "Guardian Shield", &server::hosts()).unwrap();
-    let read = |f: &str| std::fs::read_to_string(dir.path().join(f)).unwrap();
-    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.path().join("issuer.key")).unwrap().permissions());
+    let mut files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    files.sort();
+    assert_eq!(files, ["hosts", "leaves.pem", "root.pem"]);
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.path().join("leaves.pem")).unwrap().permissions());
     assert_eq!(mode & 0o777, 0o600);
     assert_eq!(Authority::open(dir.path(), "Guardian Shield", &server::hosts()).unwrap().root_pem, authority.root_pem, "kept for the next start");
-    for (host, accepted) in [(NPM, true), ("bank.example", false), ("npmjs.org", false)] {
-        let issuer = rcgen::Issuer::from_ca_cert_pem(&read("issuer.pem"), rcgen::KeyPair::from_pem(&read("issuer.key")).unwrap()).unwrap();
-        let key = rcgen::KeyPair::generate().unwrap();
-        let leaf = rcgen::CertificateParams::new(vec![host.to_owned()]).unwrap().signed_by(&key, &issuer).unwrap();
-        let chain = vec![leaf.der().clone(), CertificateDer::from_pem_slice(read("issuer.pem").as_bytes()).unwrap()];
-        let tls = ServerConfig::builder_with_provider(provider::default_provider().into())
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(chain, PrivateKeyDer::try_from(key.serialize_der()).unwrap())
-            .unwrap();
-        let address = listen(tls.into(), Registry::default()).await;
-        let client = Upstream::fixed(trust(&authority.root_pem), HashMap::from([(host.to_owned(), address)])).unwrap();
-        let result = client.send(Request::get(format!("https://{host}/")).body(Body::Empty).unwrap()).await;
-        assert_eq!(result.is_ok(), accepted, "{host}: {:?}", result.err());
+    let leaves = std::fs::read_to_string(dir.path().join("leaves.pem")).unwrap();
+    let root = CertificateDer::from_pem_slice(authority.root_pem.as_bytes()).unwrap();
+    for host in server::hosts() {
+        assert!(accepts(&authority, host).await, "{host}");
+    }
+    for host in ["example.com", "npmjs.org", "other.npmjs.org", "127.0.0.1"] {
+        assert!(!accepts(&authority, host).await, "{host}");
+    }
+    let certificates: Vec<_> = CertificateDer::pem_slice_iter(leaves.as_bytes()).map(Result::unwrap).collect();
+    let keys: Vec<_> = leaves.split_inclusive("-----END PRIVATE KEY-----").filter(|k| k.contains("BEGIN PRIVATE KEY")).map(|k| &k[k.find("-----BEGIN PRIVATE KEY").unwrap()..]).collect();
+    assert_eq!((certificates.len(), keys.len()), (10, 10));
+    // The list of names as it stands in a certificate, from its first byte to its last.
+    let names: Vec<u8> = server::hosts().iter().flat_map(|h| [&[0x82, h.len() as u8], h.as_bytes()].concat()).collect();
+    let exactly = [&[0x30, 0x82], &(names.len() as u16).to_be_bytes()[..], &names].concat();
+    for (certificate, key) in certificates.iter().zip(keys) {
+        assert_eq!(certificate.windows(exactly.len()).filter(|w| *w == exactly).count(), 1, "the registries, and nothing else");
+        for host in ["example.com", NPM] {
+            let signer = rcgen::Issuer::from_ca_cert_der(certificate, rcgen::KeyPair::from_pem(key).unwrap()).unwrap();
+            let own = rcgen::KeyPair::generate().unwrap();
+            let forged = rcgen::CertificateParams::new(vec![host.to_owned()]).unwrap().signed_by(&own, &signer).unwrap();
+            let chain = vec![forged.der().clone(), certificate.clone(), root.clone()];
+            let tls = ServerConfig::builder_with_provider(provider::default_provider().into()).with_safe_default_protocol_versions().unwrap().with_no_client_auth();
+            let tls = tls.with_single_cert(chain, PrivateKeyDer::try_from(own.serialize_der()).unwrap()).unwrap();
+            let forged = Authority { root_pem: authority.root_pem.clone(), server: tls.into() };
+            assert!(!accepts(&forged, host).await, "{host}");
+        }
     }
 }
 
@@ -1066,18 +1084,6 @@ async fn a_certificate_can_stand_for_one_address() {
         }
         for name in bad {
             assert!(!accepts(&authority, name).await, "{name} of {hosts:?}");
-        }
-        // The limits hold as well, and not only the names on the certificate: a stolen key signs what it wants.
-        let read = |f: &str| std::fs::read_to_string(dir.path().join(f)).unwrap();
-        let issuer = rcgen::Issuer::from_ca_cert_pem(&read("issuer.pem"), rcgen::KeyPair::from_pem(&read("issuer.key")).unwrap()).unwrap();
-        for name in good.iter().chain(bad) {
-            let key = rcgen::KeyPair::generate().unwrap();
-            let leaf = rcgen::CertificateParams::new(vec![(*name).to_owned()]).unwrap().signed_by(&key, &issuer).unwrap();
-            let chain = vec![leaf.der().clone(), CertificateDer::from_pem_slice(read("issuer.pem").as_bytes()).unwrap()];
-            let server = ServerConfig::builder_with_provider(provider::default_provider().into()).with_safe_default_protocol_versions().unwrap().with_no_client_auth();
-            let server = server.with_single_cert(chain, PrivateKeyDer::try_from(key.serialize_der()).unwrap()).unwrap();
-            let forged = Authority { root_pem: authority.root_pem.clone(), server: server.into() };
-            assert_eq!(accepts(&forged, name).await, good.contains(name), "forged {name} of {hosts:?}");
         }
     }
 }

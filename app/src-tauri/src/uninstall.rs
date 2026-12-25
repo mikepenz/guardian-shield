@@ -36,7 +36,6 @@ fn delete(path: &Path) -> io::Result<()> {
 /// Everything but the app and its own files. Says what is left for the person to do.
 #[tauri::command]
 pub async fn uninstall() -> Result<Value> {
-    let certificates: Vec<Vec<u8>> = service::certificates().iter().filter_map(|c| fs::read(c).ok()).collect();
     let was_on = bridge::call("extension", "").await.is_ok_and(|s| s == "on");
     let connected = tools()?.iter().any(|t| t.state == State::Ready);
     let stands_in = container()? == Some(true);
@@ -67,10 +66,8 @@ pub async fn uninstall() -> Result<Value> {
     }
     session();
     let mut left = Vec::new();
-    for certificate in certificates {
-        let done = tauri::async_runtime::spawn_blocking(move || service::forget(&certificate).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
-        note(&mut left, "certificate", done);
-    }
+    let done = tauri::async_runtime::spawn_blocking(|| service::trust_only(&[]).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
+    note(&mut left, "certificate", done);
     note(&mut left, "extension", bridge::call("remove-extension", "").await.map(drop));
     note(&mut left, "login", bridge::call("login", "off").await.map(drop));
     note(&mut left, "skill", Skill::new(&home()?).remove().map(drop).map_err(|e| e.to_string()));

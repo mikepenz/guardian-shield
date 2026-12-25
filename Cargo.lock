@@ -473,6 +473,7 @@ dependencies = [
 name = "guardian-setup"
 version = "0.0.1"
 dependencies = [
+ "base64",
  "libc",
  "tempfile",
 ]

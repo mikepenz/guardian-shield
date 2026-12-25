@@ -538,11 +538,18 @@ async fn confirm_with(way: String) -> Result<Value> {
 async fn install_service() -> Result<()> {
     use guardian_setup::service;
     as_admin("service install without-trust", "Guardian Shield installs its background service.").await?;
-    if service::is_trusted() {
-        return Ok(());
+    let trusted = tauri::async_runtime::spawn_blocking(|| if service::is_trusted() { Ok(()) } else { service::trust().map_err(|e| e.to_string()) });
+    trusted.await.map_err(|e| e.to_string())?.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))?;
+    trust_no_other().await;
+    Ok(())
+}
+
+/// macOS may still trust certificates that were replaced. Everything works with them there, so a refusal is no error.
+async fn trust_no_other() {
+    let done = tauri::async_runtime::spawn_blocking(|| guardian_setup::service::trust_only(&guardian_setup::service::certificates()).map_err(|e| e.to_string())).await;
+    if let Err(e) = done.map_err(|e| e.to_string()).flatten() {
+        guardian_log::warn!("an old certificate is still trusted: {e}");
     }
-    let trusted = tauri::async_runtime::spawn_blocking(|| service::trust().map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
-    trusted.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))
 }
 
 /// Checks exactly these repositories from now on. Other servers need another certificate, which macOS asks about first.
@@ -551,17 +558,12 @@ async fn install_service() -> Result<()> {
 async fn check_repositories(ids: Vec<i64>) -> Result<()> {
     use guardian_setup::service as setup;
     let blocking = |f: fn() -> std::result::Result<(), String>| async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? };
-    let before = std::fs::read(setup::added()).ok();
     let made = service::act(json!({ "command": "prepare-repositories", "ids": ids })).await?;
     if made["certificate"].is_string() {
         blocking(|| setup::trust_in(&setup::prepared()).map_err(|e| e.to_string())).await.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))?;
     }
     service::act(json!({ "command": "cover-repositories", "ids": ids })).await?;
-    // Its key is gone, so an old one that stays trusted does no harm.
-    if let Some(old) = before.filter(|b| std::fs::read(setup::added()).ok().as_ref() != Some(b)) {
-        let done = tauri::async_runtime::spawn_blocking(move || setup::forget(&old).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
-        let _ = done.inspect_err(|e| guardian_log::warn!("the old certificate is still trusted: {e}"));
-    }
+    trust_no_other().await;
     Ok(())
 }
 

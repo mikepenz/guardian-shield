@@ -125,11 +125,12 @@ If the extension runs and the service is down, registry connections are refused.
 
 ## The local certificate
 
-- The service creates a root and an issuing certificate on your Mac, both valid for 10 years. macOS is told to trust the root for TLS, for all users (`crates/guardian-proxy/src/ca.rs`).
-- Both carry a name constraint that lists the registry hosts. For the public registries it allows those names and their subdomains, and no IP addresses. Other kinds of names, such as email addresses, are not restricted, but macOS is told to trust the certificate for TLS only.
-- Repositories you added have a second root and issuing certificate, limited to exactly their names and IP addresses. Addresses you did not add stay ruled out. Some old TLS libraries, such as the one of the Python that comes with Xcode, cannot read limits on addresses and refuse such a server. macOS asks you before it is trusted. When you add another server, a new one replaces it.
-- The root key is never written to disk. The issuing key is in `/Library/GuardianShield`, readable by root only. Keys for individual hosts exist only in memory.
-- Whoever gets the issuing key can impersonate the registry hosts to your Mac. A program that ignores name constraints would accept it for other hosts too. Other computers do not trust it unless someone adds it there.
+- The certificates stand for package registries, and nothing else. The service makes a root on your Mac, which signs ten certificates, one for each year ahead, for exactly the registry hosts. macOS is told to trust the root for TLS, for all users (`crates/guardian-proxy/src/ca.rs`).
+- **No key that could sign another certificate is ever written to disk.** The root's key exists only in memory while the ten are made. So whoever has all of our files, root included, still cannot make a certificate for a bank, a mail server or any other site.
+- The keys of the ten are in `/Library/GuardianShield/leaves.pem`, readable by root only. Whoever gets them can impersonate the registry hosts to your Mac, and only those. Other computers do not trust them unless someone adds the root there.
+- As a second lock, the root carries a name constraint with the same hosts. It is not enough on its own, which is why the key goes: in a test on macOS 27, the `curl` of macOS and Apple's Python accepted a certificate that names its site only in the old "common name" field, and that `curl` took `evilghcr.io` for a part of `ghcr.io`. Earlier versions relied on it and kept a signing key; the update deletes that key and takes back the trust in the old certificates.
+- Repositories you added have a root and certificates of their own, for exactly their names and IP addresses. Some old TLS libraries, such as the one of the Python that comes with Xcode, cannot read limits on addresses and refuse such a server. macOS asks you before it is trusted. When you add another server, a new one replaces it.
+- Someone who is root can make macOS trust any certificate of their own. No app can prevent that, with or without Guardian Shield.
 - Removal takes back the trust, deletes the certificate from the keychain and deletes the folder with the key. Some steps can fail or need your consent in a macOS window; check in Keychain Access that no "Guardian Shield" certificate is left.
 
 ## Data
@@ -178,7 +179,7 @@ The code contains no telemetry, crash reporting or update check. These are the c
 - `ghcr.io` also serves container images. Only connections of Homebrew's own Ruby, and what it starts, are read there; all others are passed on unread. A program can avoid that check by not being Homebrew (`Ecosystem::only_for`). While the service is not running, all connections of this Mac to `ghcr.io` are refused.
 - The history detects careless changes, not a determined administrator.
 - The service handles untrusted data as root, without a sandbox of its own.
-- How the extension matches connections, and what happens when it or the service is killed, was tried in a virtual machine with macOS 27 and System Integrity Protection off, and so was turning protection off, cancelling the removal halfway, and removing the app. How macOS enforces name constraints was taken as documented. A test that finds nothing does not prove that there is nothing.
+- How the extension matches connections, and what happens when it or the service is killed, was tried in a virtual machine with macOS 27 and System Integrity Protection off, and so was turning protection off, cancelling the removal halfway, and removing the app. That our certificates count for registries only was tried there with the `curl` and Python of macOS. A test that finds nothing does not prove that there is nothing.
 
 ## How to report a vulnerability
 
