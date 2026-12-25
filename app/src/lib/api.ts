@@ -147,7 +147,7 @@ export function explain(e: unknown): string {
     'pins-differ': 'The two PINs were not the same. Nothing was changed.',
     cancelled: '',
     'not-running': 'The background service is not running',
-    'needs-approval': 'Allow Guardian Shield in System Settings, then try again',
+    'needs-approval': 'Turn on Guardian Shield under Network Extensions in System Settings (opened for you), then try again',
     'needs-restart': 'Restart your Mac to finish',
     'no-fingerprint': 'Touch ID is not available. To use your password again: sudo guardian reset-confirmation',
     'fingerprints-changed': 'The fingerprints of this Mac changed. If that was you: sudo guardian reset-confirmation',

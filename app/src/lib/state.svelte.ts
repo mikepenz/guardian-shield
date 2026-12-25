@@ -63,6 +63,8 @@ export async function act<T = unknown>(done: string, command: string, args: Reco
     return true;
   } catch (e) {
     fail(e);
+    // macOS wants a person to allow the extension. Take them to the place, instead of only telling where it is.
+    if (String(e) === 'needs-approval') void openSettings();
     return false;
   }
 }
