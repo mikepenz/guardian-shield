@@ -41,7 +41,7 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
     match c["command"].as_str().unwrap_or_default() {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" | "mirrors" | "posture" | "repositories" | "commits" => None,
         // Names and lists allow nothing.
-        "name-project" | "import" | "imported" | "found-repositories" => None,
+        "name-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
         // Stops more commits, or takes something off a list of the person.
         "disallow-secret" | "dismiss-stopped" => None,
         "commit-check" if c["on"] == true => None,
@@ -137,6 +137,7 @@ mod tests {
             json!({ "command": "commit-check", "skipped": true, "on": true }),
             json!({ "command": "disallow-secret", "id": "a" }),
             json!({ "command": "dismiss-stopped", "id": "a" }),
+            json!({ "command": "downloads", "ecosystem": "homebrew", "files": [] }),
         ] {
             assert!(reason(&c, &now).is_none(), "{c}");
         }

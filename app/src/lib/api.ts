@@ -20,15 +20,21 @@ export interface Overview {
   /** When the list of approvals was last cleared. Missing while an older service runs. */
   cleared?: number; not_set_up: { tool: string; project: string; host: string; at: number }[];
   problems: number; fixable: number; malware: Problem[];
+  /** Files that are not the ones their source lists. An older service does not look. */
+  differing?: { ecosystem: string; name: string; package: string; version: string }[];
 }
+/** How a download that did not pass through us compares with the list of its source. */
+export type Compared = 'matches' | 'differs' | 'no-checksum' | 'unchecked';
 export interface Package {
   ecosystem: string; name: string; package: string; version: string; projects: string[]; state: 'ok' | 'problem' | 'waiting' | 'blocked';
-  severity?: string; malware?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string; why?: string;
+  check?: Compared; severity?: string; malware?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string; why?: string;
 }
 export interface Packages { total: number; packages: Package[]; ecosystems: { id: string; name: string; n: number }[]; projects: { path: string; n: number }[] }
 export interface Report { id: string; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string }
 export interface Details {
   ecosystem: string; name: string; package: string; version: string; page: string; update_to: string | null; reports: Report[];
+  /** It comes from a server that we do not cover. `check` is there for one version of it. */
+  outside?: boolean; check?: Compared | null;
   /** Projects where a person marked one of the reports as not relevant. */
   not_relevant?: { project: string; advisory: string; reason: string }[];
   uses: { project: string; version: string; first: number; last: number }[];

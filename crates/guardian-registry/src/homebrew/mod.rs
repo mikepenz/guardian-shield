@@ -1,12 +1,13 @@
-//! Homebrew: ready-made packages, called bottles.
+//! Homebrew: ready-made packages, called bottles, and apps, called casks (see [`cask`]).
 //!
 //! They come from a server that is known for container images. A bottle is asked for by its checksum alone. Before that,
 //! Homebrew always reads a manifest, which says what version has this checksum and since when it is there. The list of
 //! formulae itself is signed, and Homebrew cannot install older versions, so nothing is hidden from it.
 
+mod cask;
 mod version;
 
-use crate::{Algorithm, Cache, Content, Ecosystem, Installed, Listing, Pin, Proof, Read, Registry, Request, text};
+use crate::{Algorithm, Cache, Content, Ecosystem, Installed, Listed, Listing, Outside, Pin, Proof, Read, Registry, Request, text};
 use serde::Deserialize;
 use std::cmp::Ordering;
 
@@ -40,7 +41,12 @@ struct Notes {
 }
 
 /// On Apple's processors, and on those of Intel.
-const INSTALLED: &[Installed] = &[installed("/opt/homebrew", "/opt/homebrew/Cellar"), installed("/usr/local", "/usr/local/Cellar")];
+const INSTALLED: &[Installed] = &[
+    installed("/opt/homebrew", "/opt/homebrew/Cellar"),
+    installed("/usr/local", "/usr/local/Cellar"),
+    installed("/opt/homebrew", "/opt/homebrew/Caskroom"),
+    installed("/usr/local", "/usr/local/Caskroom"),
+];
 
 const fn installed(place: &'static str, folder: &'static str) -> Installed {
     Installed { place, packages: Cache { folder, depth: 2, read: Read::Named("INSTALL_RECEIPT.json") } }
@@ -55,6 +61,8 @@ struct Receipt {
 #[derive(Deserialize)]
 struct Source {
     tap: Option<String>,
+    /// Only apps note it here. For the others it is the name of the folder.
+    version: Option<serde_json::Value>,
 }
 
 /// The name for a formula of a collection. Homebrew's own needs none.
@@ -87,6 +95,9 @@ impl Ecosystem for Homebrew {
     fn manifests(&self) -> &'static [&'static str] { &["Brewfile"] }
 
     fn page(&self, package: &str, _version: &str) -> String {
+        if let Some(app) = cask::page(package) {
+            return app;
+        }
         match package.split('/').collect::<Vec<_>>()[..] {
             // Whoever has a collection of their own keeps it in a repository with this name.
             [owner, tap, _] => crate::address("https://github.com", &[owner, &format!("homebrew-{tap}")]),
@@ -140,9 +151,17 @@ impl Ecosystem for Homebrew {
 
     fn installed(&self) -> &'static [Installed] { INSTALLED }
 
+    fn outside(&self) -> Option<&'static Outside> { Some(&cask::OUTSIDE) }
+    fn is_outside(&self, package: &str) -> bool { cask::is(package) }
+    fn listed(&self, body: &[u8]) -> Vec<Listed> { cask::listed(body) }
+    fn downloaded(&self, name: &str, installed: &[Pin]) -> Option<Pin> { cask::downloaded(name, installed) }
+
     /// A download, such as `…--libtiff--4.7.2.arm64_tahoe.bottle.2.tar.gz` after a checksum of the address, or an
     /// installed version, such as `libtiff/4.7.2/INSTALL_RECEIPT.json`.
     fn cached(&self, cache: &Cache, path: &str, body: &[u8]) -> Option<Pin> {
+        if cache.folder.ends_with("Caskroom") {
+            return cask::installed(path, body);
+        }
         if cache.read != Read::Nothing {
             let (formula, version) = path.strip_suffix("/INSTALL_RECEIPT.json")?.split_once('/')?;
             let tap = serde_json::from_slice::<Receipt>(body).ok()?.source.and_then(|s| s.tap);

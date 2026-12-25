@@ -3,6 +3,10 @@
 //!
 //! It runs as the person who is logged in, never as root. It only reads, and it does not follow links.
 
+mod downloads;
+
+pub use downloads::{Download, Read256, downloads};
+
 use guardian_registry::{Address, Cache, Ecosystem, Pin, Read as Wanted, is_manifest};
 use serde::Serialize;
 use std::{

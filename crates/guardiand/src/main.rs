@@ -17,7 +17,7 @@ mod shown;
 mod sni;
 
 use guardian_core::{Store, store::Event};
-use guardian_proxy::{Authority, Engine, Error, Origin, Upstream, server, server::Rewind, sync::Sync};
+use guardian_proxy::{Authority, Engine, Error, Origin, Upstream, server, server::Rewind, sync::{Kind, Sync}};
 use repositories::Repositories;
 use serde::Deserialize;
 use std::{
@@ -47,11 +47,16 @@ guardiand import <database> <ecosystem> <archive>";
 fn main() -> Result<(), Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [command, database, eco, archive] = &args[..]
-        && command == "import"
+        && (command == "import" || command == "import-checksums")
     {
         let eco = guardian_registry::by_id(eco).ok_or("unknown ecosystem")?;
-        let (rows, bad) = Store::open(Path::new(database))?.import_advisories(eco, Path::new(archive))?;
-        println!("{}: {rows} advisories, {bad} unreadable", eco.name());
+        let (store, file) = (Store::open(Path::new(database))?, Path::new(archive));
+        if command == "import" {
+            let (rows, bad) = store.import_advisories(eco, file)?;
+            println!("{}: {rows} advisories, {bad} unreadable", eco.name());
+        } else {
+            println!("{}: {} checksums", eco.name(), store.import_listed(eco, file, guardian_proxy::now())?);
+        }
         return Ok(());
     }
     let mut options = HashMap::new();
@@ -167,9 +172,13 @@ fn write_trust(dir: &Path, own: &[&str]) -> Result<(), Error> {
 }
 
 /// Reading an archive needs over 100 MB for a few seconds. A separate process gives all of it back.
-fn import_elsewhere(database: PathBuf) -> impl Fn(&dyn guardian_registry::Ecosystem, &Path) -> Result<(), Error> {
-    move |eco, archive| {
-        let status = std::process::Command::new(std::env::current_exe()?).arg("import").arg(&database).arg(eco.id()).arg(archive).status()?;
+fn import_elsewhere(database: PathBuf) -> impl Fn(Kind, &dyn guardian_registry::Ecosystem, &Path) -> Result<(), Error> {
+    move |kind, eco, archive| {
+        let command = match kind {
+            Kind::Advisories => "import",
+            Kind::Checksums => "import-checksums",
+        };
+        let status = std::process::Command::new(std::env::current_exe()?).arg(command).arg(&database).arg(eco.id()).arg(archive).status()?;
         if status.success() { Ok(()) } else { Err("the import failed".into()) }
     }
 }

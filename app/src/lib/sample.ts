@@ -36,6 +36,9 @@ function judged<T extends { ecosystem: string; package: string; advisory: string
 const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com' });
 const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python', homebrew: 'Homebrew', rubygems: 'Ruby' };
 const flag = new URLSearchParams(location.search).get('state');
+/** Apps, which are only compared afterwards. `?state=differs` has one that is not the listed file. */
+const apps = ([['cask/tidepad', '2.4.1', 'matches'], ['cask/inkwell-studio', 'latest', 'no-checksum'], ['cask/fjord', '7.0,881', 'unchecked'], ...(flag === 'differs' ? [['cask/lanternshot', '5.3.1', 'differs'] as const] : [])] as const)
+  .map(([name, version, check]) => ({ ecosystem: 'homebrew', name: 'Homebrew', package: name as string, version: version as string, projects: [] as string[], state: 'ok' as const, check }));
 const overview: Overview = {
   now,
   status: { protection: flag === 'off' ? 'off' : flag === 'offline' ? 'unknown' : 'on', off: flag === 'off', paused_until: flag?.startsWith('paused') ? now + 800 : null, wait_days: 7, packages: 1204, advisories: 275484 },
@@ -57,6 +60,7 @@ const overview: Overview = {
   blocked: [{ ecosystem: 'npm', package: 'quillbox-logger', version: '1.0.4', project: base + 'harbor-web', tool: 'container', reason: 'malware', advisory: 'MAL-0000-0000', at: now - (flag === 'bad' ? 60 : 19 * H) }],
   not_set_up: [{ tool: 'Studio > java', project: base + 'lantern-android', host: 'repo.maven.apache.org', at: now - H }],
   problems: problems.length, fixable: problems.filter((v) => v.fixed_in).length, malware: [],
+  differing: apps.filter((a) => a.check === 'differs'),
   folders: [{ path: base + 'harbor-web-cart', name: '', part_of: base + 'harbor-web', kind: 'worktree' }, { path: '/private/tmp/agent/app', name: 'Upload test', part_of: base + 'harbor-web', kind: 'scratch' }],
 };
 const day = (i: number) => new Date((now - i * D) * 1000).toLocaleDateString('sv-SE');
@@ -153,10 +157,13 @@ export function answer(name: string, args: Record<string, any>): unknown {
       ...problems.map((p, i) => ({ ...p, problems: i === 0 ? 2 : 1, name: NAMES[p.ecosystem], state: 'problem' })),
       { ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', projects: [base + 'harbor-web'], state: 'ok' },
       { ecosystem: 'pypi', name: 'Python', package: 'gridmason', version: '2.2.0', projects: [], state: 'ok' },
+      ...apps,
     ].filter((p) => (!c.ecosystem || p.ecosystem === c.ecosystem) && (!c.project || p.projects.includes(c.project)) && (c.state === 'all' || p.state === c.state) && p.package.includes(c.search)) };
     case 'details': {
       const state = new URLSearchParams(location.search).get('details');
       if (state) return sampleDetails(state, c);
+      const app = apps.find((a) => a.package === c.package);
+      if (app) return { ecosystem: 'homebrew', name: 'Homebrew', package: app.package, version: app.version, page: 'https://example.com', update_to: null, reports: [], outside: true, check: app.check, uses: [{ project: '/opt/homebrew', version: app.version, first: now - 9 * D, last: now - H }] };
       const all = problems.filter((p) => p.package === c.package).map(report);
       const not_relevant = marks.filter((m) => m.ecosystem === c.ecosystem && m.package === c.package).map(({ project, advisory, reason }) => ({ project, advisory, reason }));
       return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version: c.version, page: 'https://example.com', not_relevant, update_to: c.version ? (all[0]?.fixed_in ?? null) : null, reports: all, uses: [{ project: base + 'lantern-android', version: '2.14.0', first: now - 9 * D, last: now - H }, { project: base + 'ferry-api', version: '2.14.0', first: now - 9 * D, last: now - 3 * D }] };

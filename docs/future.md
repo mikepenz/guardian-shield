@@ -29,6 +29,11 @@ Save the rules of the app as one file: waiting time, trusted publishers, approva
 - Scripts are covered once the container command for scripts is installed (Setup, or `guardian command container install`). Apps that are opened from the Dock, and programs that name the full path of Apple's command, still get no certificate.
 - Possible: a build secret with the certificate, or a changed copy of the Dockerfile. The certificate must not end up in an image that is published.
 
+## Homebrew
+- **Source of formulae:** Homebrew downloads it from the maker when there is no bottle. It could be compared like the files of apps, but that needs a list of about 30 MB (5 MB packed) each day for a rare case, and formulae from taps are not in it.
+- **Apps of a project:** a `Brewfile` names apps but no versions, and no download of an app passes through us, so apps belong to the Mac and not to a project.
+- **Before the install:** blocking would mean reading the servers of thousands of makers, which we do not do. It would take a step inside Homebrew.
+
 ## Swift packages
 They come from Git servers, so there is no registry to stand in front of. Start with reading `Package.resolved` in projects and reporting known problems, for which OSV has data. Holding back new versions would need a look into Git traffic, and is a later question.
 

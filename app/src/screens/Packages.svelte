@@ -23,6 +23,7 @@
   });
   const STATES: [string, string][] = [['all', 'All'], ['problem', 'Known problems'], ['waiting', 'Waiting'], ['blocked', 'Blocked']];
   const filtered = $derived(!!search || app.filter !== 'all' || app.ecosystem !== 'all' || app.project !== 'all');
+  const COMPARED = { matches: 'Matches', differs: 'File differs', 'no-checksum': 'Not checkable', unchecked: 'Not compared' };
   function reset() { search = ''; Object.assign(app, { filter: 'all', ecosystem: 'all', project: 'all' }); }
 </script>
 
@@ -44,6 +45,7 @@
           <span class="tag">{p.fixed_in ? `Update to ${p.fixed_in}` : 'No full fix yet'}</span><Level level={level(p)} />
         {:else if p.state === 'waiting'}<span class="st held">{p.allowed_at ? `${span(p.allowed_at - app.data!.now)} left` : p.why === 'other-signer' ? 'New key' : p.why ? 'Not signed' : 'No date'}</span>
         {:else if p.state === 'blocked'}<span class="st bad">{p.reason === 'malware' ? 'Malware blocked' : 'Blocked'}</span>
+        {:else if p.check}<span class="st" class:held={p.check === 'differs'}>{COMPARED[p.check]}</span>
         {:else}<span class="st">Fine</span>{/if}
         <Icon name="chev" size={14} tone="dim" />
       </button>

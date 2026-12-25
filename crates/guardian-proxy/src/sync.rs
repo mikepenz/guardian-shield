@@ -32,7 +32,15 @@ pub struct Sync {
     pub import: Import,
 }
 
-pub type Import = Box<dyn Fn(&dyn Ecosystem, &Path) -> Result<(), Error> + Send + std::marker::Sync>;
+pub type Import = Box<dyn Fn(Kind, &dyn Ecosystem, &Path) -> Result<(), Error> + Send + std::marker::Sync>;
+
+/// What a downloaded file replaces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    Advisories,
+    /// The checksums of downloads that do not pass through us.
+    Checksums,
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Update {
@@ -78,6 +86,11 @@ impl Sync {
         let mut failed = None;
         for eco in ALL.iter().filter(|e| self.wanted(**e)) {
             if let Err(e) = self.update(*eco).await {
+                failed = Some(format!("{}: {e}", eco.name()));
+            }
+        }
+        for eco in ALL {
+            if let Err(e) = self.checksums(*eco).await {
                 failed = Some(format!("{}: {e}", eco.name()));
             }
         }
@@ -148,16 +161,39 @@ impl Sync {
         Ok(result)
     }
 
-    /// One file with all records, which are replaced when it changed.
+    /// One file with all records.
     async fn list(&self, eco: &dyn Ecosystem, url: &str) -> Result<Update, Error> {
-        let (at_key, tag_key) = (format!("osv_seen:{}", eco.id()), format!("osv_etag:{}", eco.id()));
+        let keys = [format!("osv_seen:{}", eco.id()), format!("osv_etag:{}", eco.id())];
+        let update = self.daily(Kind::Advisories, eco, url, &keys, self.complete(eco)).await?;
+        if update == Update::Complete {
+            self.store.set_state(&format!("osv_form:{}", eco.id()), advisory::FORM)?;
+        }
+        Ok(update)
+    }
+
+    /// The list to compare downloads with that went past us, only while there are some.
+    async fn checksums(&self, eco: &dyn Ecosystem) -> Result<(), Error> {
+        let Some(outside) = eco.outside() else { return Ok(()) };
+        if self.store.has_outside(eco)? {
+            let keys = [format!("sums_seen:{}", eco.id()), format!("sums_etag:{}", eco.id())];
+            if self.daily(Kind::Checksums, eco, outside.list, &keys, true).await? == Update::Complete {
+                self.store.listed_changed();
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks at most once a day for a file that replaces what is known, and loads it if it changed. `keys` keep when it
+    /// was asked for and which one is known. `complete` is false when it has to be read again anyway.
+    async fn daily(&self, kind: Kind, eco: &dyn Ecosystem, url: &str, keys: &[String; 2], complete: bool) -> Result<Update, Error> {
+        let [at_key, tag_key] = keys;
         let mut request = Request::get(url).header(header::ACCEPT_ENCODING, "gzip");
-        if self.complete(eco) {
-            let at = self.store.state(&at_key)?.and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
+        if complete {
+            let at = self.store.state(at_key)?.and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
             if (at..at + LIST_INTERVAL).contains(&now()) {
                 return Ok(Update::Unchanged);
             }
-            if let Some(tag) = self.store.state(&tag_key)?.filter(|t| !t.is_empty()) {
+            if let Some(tag) = self.store.state(tag_key)?.filter(|t| !t.is_empty()) {
                 request = request.header(header::IF_NONE_MATCH, tag);
             }
         }
@@ -166,23 +202,22 @@ impl Sync {
             Update::Unchanged
         } else {
             let tag = r.headers().get(header::ETAG).and_then(|e| e.to_str().ok()).unwrap_or_default().to_owned();
-            self.replace(eco, r).await?;
-            self.store.set_state(&format!("osv_form:{}", eco.id()), advisory::FORM)?;
-            self.store.set_state(&tag_key, &tag)?;
+            self.replace(kind, eco, r).await?;
+            self.store.set_state(tag_key, &tag)?;
             Update::Complete
         };
-        self.store.set_state(&at_key, &now().to_string())?;
+        self.store.set_state(at_key, &now().to_string())?;
         Ok(update)
     }
 
     async fn archive(&self, eco: &dyn Ecosystem) -> Result<(), Error> {
         let r = self.upstream.send(Request::get(format!("https://{HOST}/{}/all.zip", eco.osv())).body(Body::Empty)?).await?;
-        self.replace(eco, r).await
+        self.replace(Kind::Advisories, eco, r).await
     }
 
     /// Replaces all records of an ecosystem with the ones in an answer.
-    async fn replace(&self, eco: &dyn Ecosystem, mut r: http::Response<Incoming>) -> Result<(), Error> {
-        let path = self.store.path().with_file_name(format!("osv-{}", eco.id()));
+    async fn replace(&self, kind: Kind, eco: &dyn Ecosystem, mut r: http::Response<Incoming>) -> Result<(), Error> {
+        let path = self.store.path().with_file_name(format!("{}-{}", if kind == Kind::Checksums { "sums" } else { "osv" }, eco.id()));
         let result = async {
             if r.status() != StatusCode::OK {
                 return Err(format!("the archive answered {}", r.status()).into());
@@ -194,7 +229,7 @@ impl Sync {
                 }
             }
             file.into_inner().map_err(|e| e.into_error())?;
-            tokio::task::block_in_place(|| (self.import)(eco, &path))
+            tokio::task::block_in_place(|| (self.import)(kind, eco, &path))
         }
         .await;
         let _ = std::fs::remove_file(path);

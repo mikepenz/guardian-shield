@@ -2,14 +2,14 @@
 //! service, so it reads nothing that the person could not read, and macOS can ask before it opens a private folder.
 
 use crate::{APP, service};
-use guardian_import::{Item, Progress, Repository};
+use guardian_import::{Download, Item, Progress, Read256, Repository};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Mutex,
+        LazyLock, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, UNIX_EPOCH},
@@ -17,6 +17,8 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 const EVERY: Duration = Duration::from_secs(6 * 3600);
+/// New downloads are few and cheap to notice: a file is only read once.
+const DOWNLOADS: Duration = Duration::from_secs(600);
 static STOP: AtomicBool = AtomicBool::new(false);
 static RUNNING: Mutex<bool> = Mutex::new(false);
 
@@ -67,7 +69,37 @@ pub fn import_stop() {
     STOP.store(true, Ordering::Relaxed);
 }
 
+/// Tells the service what tools keep of the downloads that did not pass through it, so it can compare them with the
+/// lists of their sources.
+fn check_downloads(app: &AppHandle) {
+    static KEPT: LazyLock<Mutex<(Read256, Sent)>> = LazyLock::new(Mutex::default);
+    let Ok(home) = app.path().home_dir() else { return };
+    let (read, sent) = &mut *KEPT.lock().unwrap();
+    for (ecosystem, files) in guardian_import::downloads(&home, &AtomicBool::new(false), read) {
+        if sent.get(ecosystem) == Some(&files) {
+            continue;
+        }
+        let command = json!({ "command": "downloads", "ecosystem": ecosystem, "files": files });
+        // Kept back until the service has it.
+        match tauri::async_runtime::block_on(service::ask(command)) {
+            Ok(_) => drop(sent.insert(ecosystem, files)),
+            Err(e) => guardian_log::warn!("the downloads of {ecosystem} were not compared: {e}"),
+        }
+    }
+}
+
+/// What the service was told last.
+type Sent = HashMap<&'static str, Vec<Download>>;
+
 pub fn repeat(app: AppHandle) {
+    let downloads = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        loop {
+            check_downloads(&downloads);
+            std::thread::sleep(DOWNLOADS);
+        }
+    });
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(60));
         loop {
@@ -86,6 +118,7 @@ fn run(app: &AppHandle) {
         return;
     }
     STOP.store(false, Ordering::Relaxed);
+    check_downloads(app);
     let result = look(app);
     *RUNNING.lock().unwrap() = false;
     if let Err(e) = &result {

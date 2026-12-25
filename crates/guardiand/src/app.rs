@@ -15,7 +15,7 @@ use guardian_core::{
     advisory::{Advisory, update_to},
     policy::{Approval, Trust},
     store::RULES_FOR,
-    store::{Finding, Waiting, acting},
+    store::{Download, Finding, Waiting, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
 use guardian_registry::by_id;
@@ -45,6 +45,8 @@ enum Command {
     /// Everything the lockfiles of a project name, or what lies in a cache if the project is empty.
     Import { ecosystem: String, project: String, at: i64, pins: Vec<(String, String)> },
     Imported,
+    /// Every download that did not pass through us and is on the Mac now, to compare with the list of its source.
+    Downloads { ecosystem: String, files: Vec<Download> },
     /// Names a project folder. Without `part_of`, what it belongs to stays as it is.
     NameProject { path: String, name: String, part_of: Option<String> },
     /// Marks an advisory as not relevant for a project, or without a reason as relevant again.
@@ -254,6 +256,10 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.import(&eco(&ecosystem)?, &project, at.min(now), &pins)?;
             done
         }
+        Command::Downloads { ecosystem, files } => {
+            downloads(store, &ecosystem, files, now)?;
+            done
+        }
         Command::Imported => {
             store.imported(now)?;
             done
@@ -455,7 +461,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "bytes": bytes, "waiting": waiting, "blocked": blocked, "cleared": store.cleared()?, "not_set_up": control::not_set_up(store, now - DAY)?,
         "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
-        "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
+        "differing": differing(store, 0)?, "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
     }))
 }
 
@@ -571,6 +577,24 @@ fn find_owners(store: &Store) -> Result<(), Error> {
     Ok(())
 }
 
+/// What the app found in the cache of a tool.
+fn downloads(store: &Store, ecosystem: &str, files: Vec<Download>, now: i64) -> Result<(), Error> {
+    let eco = by_id(ecosystem).filter(|e| e.outside().is_some()).ok_or("unknown ecosystem")?;
+    let fits = |s: &str| !s.is_empty() && s.len() <= 200 && !s.chars().any(char::is_control);
+    let found: Vec<_> = files
+        .into_iter()
+        .take(2000)
+        .map(|f| Download { package: eco.normalize(&f.package), sha256: f.sha256.to_ascii_lowercase(), ..f })
+        .filter(|f| eco.is_outside(&f.package) && fits(&f.package) && fits(&f.version) && f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_hexdigit()))
+        .collect();
+    Ok(store.found_downloads(eco, &found, now)?)
+}
+
+/// Downloads that are not what their source lists, found so since this moment.
+fn differing(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
+    Ok(store.differing(since)?.into_iter().map(|(ecosystem, package, version)| json!({ "name": by_id(&ecosystem).map(|e| e.name()), "ecosystem": ecosystem, "package": package, "version": version })).collect())
+}
+
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
 fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     let waiting: Vec<_> = pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
@@ -582,7 +606,7 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     let alerts = store.query("SELECT eco, package, version, advisory, malware FROM alert WHERE at > ?1 AND done = 0", [since], |r| {
         Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? }))
     })?;
-    Ok(json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "protection": control::protection(store)?, "off": store.policy().off,
+    Ok(json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "differing": differing(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
         "changed_outside": store.changed_outside()?.is_some_and(|t| t > since),
         // Not if a person turned it off here.
@@ -652,6 +676,13 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
         }
     }
     rows.truncate(ROWS);
+    for row in &mut rows {
+        let text = |k: &str| row[k].as_str().unwrap_or_default().to_owned();
+        let (eco, package, version) = (text("ecosystem"), text("package"), text("version"));
+        if let Some(eco) = by_id(&eco).filter(|e| e.is_outside(&package)) {
+            row["check"] = json!(store.compared(eco, &package, &version)?);
+        }
+    }
     let count = |sql: &str| store.query(sql, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)));
     let used: HashMap<String, i64> = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM used WHERE gone = 0) GROUP BY 1")?.into_iter().collect();
     let projects = count("SELECT project, COUNT(*) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 500")?;
@@ -679,7 +710,10 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     )?;
     let marked: Vec<_> = store.irrelevant()?.into_iter().filter(|i| i.ecosystem == eco.id() && i.package == package)
         .map(|i| json!({ "project": i.project, "advisory": i.advisory, "reason": i.reason })).collect();
-    Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
+    // Downloads that went past us can be compared, but neither blocked nor made to wait.
+    let outside = eco.is_outside(&package);
+    let check = if outside && !version.is_empty() { Some(store.compared(eco, &package, version)?) } else { None };
+    Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
         "reports": all.iter().take(if version.is_empty() { 50 } else { 500 }).map(|a| report(eco, a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
 }
 
@@ -1127,6 +1161,31 @@ mod tests {
         assert_eq!(of(&format!("{session}/b/c")), Some("/Users/me/web.shop"), "next to one that a person assigned");
         assert_eq!(of("/private/tmp/agent-1/-Users-me-web-shop/7/y"), Some("/Users/me/web.shop"), "has the project in its name");
         assert_eq!(of("/private/tmp/agent-1/s/43/x"), None, "another session");
+    }
+
+    #[test]
+    fn downloads_that_went_past_us_are_listed_and_compared() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap());
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let file = |package: &str, sha256: &str| json!({ "package": package, "version": "1", "sha256": sha256, "at": 5 });
+        let files = [file("cask/free", &a), file("cask/bad", &b), file("jq", &a), file("cask/short", "abc")];
+        run(json!({ "command": "downloads", "ecosystem": "homebrew", "files": files })).unwrap();
+        assert!(run(json!({ "command": "downloads", "ecosystem": "npm", "files": [] })).is_err(), "everything of npm passes through us");
+
+        let list = dir.path().join("list");
+        std::fs::write(&list, format!(r#"[{{"token":"free","version":"1","sha256":"no_check"}},{{"token":"bad","version":"1","sha256":"{a}"}}]"#)).unwrap();
+        store.import_listed(by_id("homebrew").unwrap(), &list, now()).unwrap();
+        let rows = run(json!({ "command": "packages", "search": "", "state": "all" })).unwrap();
+        let mut seen: Vec<_> = rows["packages"].as_array().unwrap().iter().map(|r| (r["package"].as_str().unwrap().to_owned(), r["check"].as_str().unwrap().to_owned())).collect();
+        seen.sort();
+        assert_eq!(seen, [("cask/bad".into(), "differs".into()), ("cask/free".into(), "no-checksum".into())]);
+        let differing = json!([{ "ecosystem": "homebrew", "name": "Homebrew", "package": "cask/bad", "version": "1" }]);
+        assert_eq!(run(json!({ "command": "overview" })).unwrap()["differing"], differing);
+        assert_eq!(run(json!({ "command": "notices", "since": 0 })).unwrap()["differing"], differing);
+        let details = run(json!({ "command": "details", "ecosystem": "homebrew", "package": "cask/bad", "version": "1" })).unwrap();
+        assert_eq!((&details["check"], &details["outside"], &details["page"]), (&json!("differs"), &json!(true), &json!("https://formulae.brew.sh/cask/bad")));
     }
 
     #[test]

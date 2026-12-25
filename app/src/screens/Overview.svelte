@@ -13,6 +13,7 @@
   const malware = $derived(d.blocked.filter((b) => b.reason === 'malware' && d.now - b.at < 86_400).length);
   const rows = $derived([
     ...d.malware.map((m) => ({ title: `${m.package} is malware`, text: m.projects.map(folder).join(', ') || m.version, go: () => go('packages', '', 'problem') })),
+    ...(d.differing ?? []).slice(0, 3).map((f) => ({ title: `${f.package} differs`, text: 'The downloaded file is not the one listed. It was not blocked', go: () => (app.details = f) })),
     ...waiting.slice(0, 4).map((w) => ({ title: w.package, text: w.fixes.length ? 'Fixes a known problem' : w.why === 'other-signer' ? 'Signed with a new key' : w.why ? 'Not signed' : w.published ? `Came out ${ago(w.published, d.now)}` : 'Has no known publish date', go: () => go('approvals', w.id) })),
     ...(d.problems ? [{ title: `${plural(d.problems, 'package has', 'packages have')} known problems`, text: d.fixable === d.problems ? 'All have a fixed version' : `${d.fixable.toLocaleString('en-US')} have a fixed version`, go: () => go('packages', '', 'problem') }] : []),
     ...(unseen().length ? [{ title: `${plural(unseen().length, 'repository isn’t', 'repositories aren’t')} checked`, text: 'Your projects use more than the public registries', go: () => go('repositories') }] : []),
@@ -24,6 +25,7 @@
       : d.malware.length ? `${words(d.malware.length, 'package is', 'packages are')} malware.`
       : waiting.length ? `${words(waiting.length, 'package is', 'packages are')} waiting for you.`
       : d.problems ? `${words(d.problems, 'package has', 'packages have')} known problems.`
+      : d.differing?.length ? `${words(d.differing.length, 'download is', 'downloads are')} not as listed.`
       : rows.length ? 'Nothing is urgent.'
       : 'Nothing needs you.');
   const text = $derived(
@@ -56,7 +58,7 @@
         <div class="axis"><span></span><div>{#each [24, 12] as h}<span>{label(h)}</span>{/each}<em>Now</em></div><span></span></div>
       </div>
       <div class="key"><span><i></i>Checked and passed</span><span><i class="h"></i>Had to wait</span><span><i class="b"></i>Blocked</span></div>
-      <p class="key">Swift packages{d.lanes.some((l) => l.id === 'homebrew') ? ', container images and Homebrew’s apps (casks)' : ' and container images'} aren’t protected yet.</p>
+      <p class="key">Swift packages and container images aren’t protected yet.{d.lanes.some((l) => l.id === 'homebrew') ? ' Homebrew’s apps (casks) are only compared after the download, never blocked.' : ''}</p>
     </section>
   </div>
   <div>

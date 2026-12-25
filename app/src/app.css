@@ -119,7 +119,7 @@ button.row:hover { background: var(--hover); } button.row:active, button.lane:ac
 .row[aria-selected="true"] { background: var(--press); }
 .row .m { flex: 1; min-width: 0; } .row .m b { display: block; font-weight: 500; overflow-wrap: anywhere; } .row .m small { display: block; color: var(--text-3); font-size: 12.5px; }
 .row .ico.ok { color: var(--ok); } .ico.held { color: var(--warn); } .ico.bad { color: var(--bad); } .row > .ico.dim { color: var(--text-3); }
-.eco { flex: none; width: 54px; color: var(--text-3); font-size: 12.5px; }
+.eco { flex: none; width: 66px; color: var(--text-3); font-size: 12.5px; }
 .search { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 999px; color: var(--text-3); } .search input { border: 0; outline: 0; background: none; width: 170px; color: var(--text); } .search:focus-within { outline: 2px solid var(--accent); }
 code, .code { font: 12.5px/1.6 var(--mono); }
 .code { display: block; padding: 10px 12px; border-radius: 8px; background: var(--subtle); white-space: pre-wrap; overflow-wrap: anywhere; } .code .k { color: var(--syn-key); } .code .s { color: var(--syn-str); } .code .p { color: var(--text-3); } html[data-dark] .card .code, html[data-dark] .sheet .code { background: var(--surface); }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ask, type Details } from './api';
+  import Compared from './details/Compared.svelte';
   import { counting } from './details/marks';
   import Reports from './details/Reports.svelte';
   import Uses from './details/Uses.svelte';
@@ -72,13 +73,13 @@
     </header>
     <div class="scroll" tabindex="-1" bind:this={scroller} onscroll={() => (scrolled = scroller!.scrollTop > 0)}>
       {#if d}
-        <Verdict {d} {open} where={folder(project)} />
+        {#if d.outside && d.version && !d.reports.length}<Compared {d} />{:else}<Verdict {d} {open} where={folder(project)} />{/if}
         <div class="actions">
           {#if d.version && open.length}
             <button class="btn primary main-act" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
           {/if}
           <button class="btn" onclick={() => link(d!.page)}><Icon name="open" size={14} />Package page</button>
-          <button class="btn" onclick={() => deny(d!.ecosystem, d!.package)}><Icon name="stop" size={14} />Never allow</button>
+          {#if !d.outside}<button class="btn" onclick={() => deny(d!.ecosystem, d!.package)}><Icon name="stop" size={14} />Never allow</button>{/if}
         </div>
         <Uses uses={d.uses} versions={!d.version} now={app.data?.now ?? Math.floor(Date.now() / 1000)} />
         {#if d.reports.length}<Reports bind:this={reports} {d} {project} {advisory} />{/if}

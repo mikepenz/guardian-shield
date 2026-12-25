@@ -1,9 +1,11 @@
 //! The local database. Reads are single indexed lookups; writes that happen on every download are batched by one thread.
 
 mod commits;
+mod downloads;
 mod repositories;
 
 pub use commits::{Passed, Stopped};
+pub use downloads::{Compared, Download};
 pub use repositories::{Decision, Repository};
 
 use crate::{
@@ -224,6 +226,7 @@ impl Store {
         write.execute_batch(SCHEMA)?;
         write.execute_batch(repositories::SCHEMA)?;
         write.execute_batch(commits::SCHEMA)?;
+        write.execute_batch(downloads::SCHEMA)?;
         // A project had the version once and its lockfile has another one now. Newer than the first databases.
         if write.prepare("SELECT gone FROM used").is_err() {
             write.execute_batch("ALTER TABLE used ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")?;

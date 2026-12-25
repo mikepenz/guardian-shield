@@ -198,6 +198,25 @@ pub trait Ecosystem: Sync {
         None
     }
 
+    /// Downloads that come from servers we do not cover, so they never pass through us. A public list names their
+    /// checksums, and what the tool keeps of them is compared with it afterwards.
+    fn outside(&self) -> Option<&'static Outside> {
+        None
+    }
+    /// Whether a package is one of those.
+    fn is_outside(&self, _package: &str) -> bool {
+        false
+    }
+    /// What the list of [`Self::outside`] names.
+    fn listed(&self, _body: &[u8]) -> Vec<Listed> {
+        Vec::new()
+    }
+    /// The version that a download in [`Outside::downloads`] holds, told by its name. `installed` helps where the name
+    /// leaves something out.
+    fn downloaded(&self, _name: &str, _installed: &[Pin]) -> Option<Pin> {
+        None
+    }
+
     /// Whether new versions wait unless a person says otherwise. Without a way to get an older version, waiting means
     /// going without.
     fn waits(&self) -> bool {
@@ -216,6 +235,25 @@ pub trait Ecosystem: Sync {
     fn signing_keys(&self) -> &'static [SigningKey] {
         &[]
     }
+}
+
+/// Where a tool keeps the downloads that do not pass through us, and the list to compare them with.
+#[derive(Debug)]
+pub struct Outside {
+    pub list: &'static str,
+    /// Relative to the home folder: a link for each download, with a name that tells what it is.
+    pub downloads: &'static str,
+    /// The only folder that those links may lead into.
+    pub files: &'static str,
+}
+
+/// One version according to such a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub package: String,
+    pub version: String,
+    /// What its file may be, one for each system. Empty when the list names none.
+    pub sha256: Vec<String>,
 }
 
 /// One exact version that is on this Mac already. The name is normalized.
