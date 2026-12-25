@@ -1,0 +1,127 @@
+<h1 align="center">Guardian Shield</h1>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-b14e1b"></a>
+  <a href="https://mikepenz.github.io/guardian-shield/install.html"><img alt="macOS 15 or later, Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-444"></a>
+  <a href="docs/threat-model.md"><img alt="Threat model" src="https://img.shields.io/badge/threat%20model-published-444"></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/art/hero-dark.svg">
+    <img src="site/art/hero-light.svg" width="860" alt="Package downloads from npm, PyPI, Cargo, Gradle and Homebrew pass through Guardian Shield on your Mac. A version comes through checked, waits until it is old enough, or is blocked as malware.">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="#quickstart">Quickstart</a> •
+  <a href="#showcase">Showcase</a> •
+  <a href="#reference">Reference</a> •
+  <a href="https://mikepenz.github.io/guardian-shield/">Documentation</a>
+</p>
+
+| | |
+| --- | --- |
+| ⏳ **New versions wait** | A package version younger than 7 days (you choose) is refused until it is old enough, or until you allow it. |
+| 🛑 **Known malware is refused** | Versions that a public advisory lists as malware never get through. No approval overrides it. |
+| 🔐 **Files are compared** | Checksums for npm, PyPI and crates.io, and signatures for npm, before a file reaches your tool. |
+| 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
+| 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |
+| 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. |
+
+> [!WARNING]
+> **Early software, version 0.0.1.** There are no downloads yet: you build and sign it yourself. It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
+
+## Quickstart
+
+1. **Build the app** (macOS 15 or later, Xcode, Rust, Apple's [`container`](https://github.com/apple/container), and an Apple Developer team; [details](https://mikepenz.github.io/guardian-shield/install.html)).
+
+   ```sh
+   git clone https://github.com/mikepenz/guardian-shield.git
+   cd guardian-shield
+   scripts/bundle.sh
+   ```
+
+2. **Open `Guardian Shield.app`** from `target/` (copy it to `/Applications`) and follow the first run: service, certificate, network extension. Each step can be undone.
+
+3. **Use your tools as before.** A version that came out an hour ago waits, and shows up under Approvals. In a terminal:
+
+   ```sh
+   guardian status
+   guardian explain npm some-package 1.2.3
+   ```
+
+> [!NOTE]
+> The signing team of the author is fixed in the code, because the service accepts only an app signed by it. To build your own, replace the team id (`git grep 6H5PB3KS9X`) and set `IDENTITY` when you run the script.
+
+## Showcase
+
+All pictures are made from the preview build of the app, with made-up data, by [`scripts/screenshots.sh`](scripts/screenshots.sh).
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/art/overview-dark.png">
+    <img src="site/art/overview-light.png" width="860" alt="Overview: downloads of the last 24 hours by ecosystem, with the ones that waited or were blocked marked, and a list of what needs you">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/art/approvals-dark.png">
+    <img src="site/art/approvals-light.png" width="420" alt="Approvals: a version that waits, with its age and the choice to allow it, trust the package or block it">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/art/packages-dark.png">
+    <img src="site/art/packages-light.png" width="420" alt="Packages: everything your projects use, with known problems and the version that fixes each">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/art/menu-bar-dark.png">
+    <img src="site/art/menu-bar-light.png" height="330" alt="The menu bar window asks about one package that waits">
+  </picture>
+</p>
+
+---
+
+# Reference
+
+| Topic | Where |
+| --- | --- |
+| Install, first run, removal | [Install](https://mikepenz.github.io/guardian-shield/install.html) |
+| What is checked, and how | [How it works](https://mikepenz.github.io/guardian-shield/how-it-works.html) |
+| Every screen of the app | [The app](https://mikepenz.github.io/guardian-shield/app.html) |
+| The `guardian` command | [Commands](https://mikepenz.github.io/guardian-shield/commands.html) |
+| Coding agents, MCP, the skill | [Agent setup](https://mikepenz.github.io/guardian-shield/agents.html) |
+| Secrets in files and commits | [Secrets](https://mikepenz.github.io/guardian-shield/secrets.html) |
+| What it protects, trusts and leaks | [Security](https://mikepenz.github.io/guardian-shield/security.html) and the full [threat model](docs/threat-model.md) |
+| Ideas for later versions | [docs/future.md](docs/future.md) |
+| Design decisions and rules | [design/README.md](design/README.md) |
+
+## Repository layout
+
+| Path | What |
+| --- | --- |
+| `crates/guardiand`, `crates/guardian-proxy` | The root service and the checking proxy. |
+| `crates/guardian-core`, `-registry`, `-pgp`, `-import` | Rules and storage, the readers of each ecosystem, signatures, import of what is on the Mac. |
+| `crates/guardian-secrets`, `-commit` | Detection of secrets, and the check before commits. |
+| `crates/guardian-posture`, `-setup`, `-consent` | Checks of the Mac and of tool settings, installation, confirmations. |
+| `crates/guardian-cli` | The `guardian` command and the MCP server. |
+| `app/` | The window and menu bar app (Tauri, Svelte). `app/src-tauri` is its Rust side. |
+| `macos/` | The network extension and the host app, in Swift. |
+| `site/` | The documentation site and its pictures. |
+
+## Build and test
+
+```sh
+scripts/cargo test --workspace      # Rust, with a faster nightly Cargo if present
+scripts/cargo clippy --workspace
+scripts/screenshots.sh              # preview build in a container, then the pictures in site/art
+```
+
+The web part of the app is installed and built in a container, never on your Mac, with install scripts off. Our own Rust dependencies follow the rule the app enforces: nothing younger than 7 days (`.cargo/config.toml`).
+
+## License
+
+[AGPL-3.0](LICENSE). The app bundles the fonts Inter and Playfair Display under the SIL Open Font License; their texts are in [`app/public/fonts`](app/public/fonts).

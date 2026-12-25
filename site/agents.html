@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>Guardian Shield for coding agents · Guardian Shield</title>
+    <meta name="description" content="Guardian Shield gives coding agents a skill and an MCP server. Agents can read status and ask for approval, but never approve or loosen anything.">
+    <meta property="og:title" content="Guardian Shield for coding agents"><meta property="og:description" content="Guardian Shield gives coding agents a skill and an MCP server. Agents can read status and ask for approval, but never approve or loosen anything.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>Guardian Shield</span></a>
+      <nav><a href="index.html">Docs</a><a href="app.html">The app</a><a href="commands.html">Commands</a><a href="agents.html" aria-current="page">Agents</a><a href="security.html">Security</a></nav>
+      <span class="sp"></span>
+      <a class="btn" href="install.html">Install</a>
+      <a class="gh" href="https://github.com/mikepenz/guardian-shield" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </header>
+    <div class="wrap">
+      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html">Get started</a></li><li><a href="install.html">Install</a></li><li><a href="how-it-works.html">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html">The app</a></li><li><a href="commands.html">Commands</a></li><li><a href="secrets.html">Secrets</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html" aria-current="page">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html">Security</a></li></ul></aside>
+      <main>
+        <article>
+<h1>Coding agents</h1>
+<p class="lead">Agents can look and ask. They cannot allow, trust, or turn anything off.</p>
+<p>When an install fails with a 403, or a version cannot be found, an agent often reaches for a workaround. Guardian Shield gives it the facts instead: why the version waits, and which older version works.</p>
+
+<h2 id="skill">The skill</h2>
+<p>A short instruction file that tells an agent how to deal with a refused download, and to prefer an older version before it asks. It installs for the agents that are present on your Mac (Claude Code, Codex and others, Gemini CLI). The Agents screen of the app shows which ones know it.</p>
+<pre><code>guardian skill            # which agents know it
+guardian skill install    # tell them, or update
+guardian skill remove</code></pre>
+
+<h2 id="mcp">The MCP server</h2>
+<p><code>guardian mcp</code> speaks the Model Context Protocol over standard input and output. Add it to your agent as a server whose command is <code>guardian</code> and whose argument is <code>mcp</code>. The tools:</p>
+<table>
+<tr><th>Tool</th><th>What it gives the agent</th></tr>
+<tr><td><code>status</code></td><td>Whether downloads are checked, and how long new versions wait.</td></tr>
+<tr><td><code>list_vulnerabilities</code></td><td>Known problems in downloaded packages, worst first, with the fixing version.</td></tr>
+<tr><td><code>explain_block</code></td><td>Why a version was refused or is missing, and which one to use instead.</td></tr>
+<tr><td><code>whats_new</code></td><td>Alerts, blocked downloads, new packages and tools that are not set up.</td></tr>
+<tr><td><code>check_mac</code></td><td>How well macOS and the package managers are set up. The agent explains it and leaves settings of macOS to you.</td></tr>
+<tr><td><code>request_approval</code></td><td>Asks you to allow a version that waits. It does not allow it.</td></tr>
+</table>
+
+<h2 id="limits">What agents cannot do</h2>
+<ul>
+<li>The command line tool and the MCP server use a separate socket that can read and can put a request in front of you. It has no way to approve, trust or turn protection off.</li>
+<li>Confirmations are asked by the app. Touch ID cannot be given by controlling the screen.</li>
+<li>Text that agents write as a reason is shown to you as untrusted.</li>
+</ul>
+<p>An agent that knows your password or PIN and may control the Mac can still type it. <a href="security.html#agents">Details</a>.</p>
+<div class="pager"><a href="commands.html">← Commands</a><a href="secrets.html">Secrets →</a></div>
+          <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
+        </article>
+      </main>
+      <aside class="toc">
+        <h3>On this page</h3>
+        <ul><li><a href="#skill">The skill</a></li><li><a href="#mcp">The MCP server</a></li><li><a href="#limits">What agents cannot do</a></li></ul>
+        <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
+      </aside>
+    </div>
+    <script>
+      document.querySelectorAll("pre").forEach((p) => {
+        const b = document.createElement("button");
+        b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+        b.onclick = async () => { try { await navigator.clipboard.writeText(p.innerText.trimEnd()); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); } catch {} };
+        const w = document.createElement("div"); w.className = "pre"; p.replaceWith(w); w.append(p, b);
+      });
+      const links = [...document.querySelectorAll(".toc a[href^='#']")];
+      if (links.length && "IntersectionObserver" in window) {
+        const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.hash === "#" + e.target.id)); }), { rootMargin: "-80px 0px -70% 0px" });
+        links.forEach((l) => { const t = document.getElementById(l.hash.slice(1)); if (t) io.observe(t); });
+      }
+    </script>
+  </body>
+</html>

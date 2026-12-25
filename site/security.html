@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>Security of Guardian Shield · Guardian Shield</title>
+    <meta name="description" content="What Guardian Shield protects, what it trusts, what leaves your Mac, and where its limits are. A summary of the threat model.">
+    <meta property="og:title" content="Security of Guardian Shield"><meta property="og:description" content="What Guardian Shield protects, what it trusts, what leaves your Mac, and where its limits are. A summary of the threat model.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>Guardian Shield</span></a>
+      <nav><a href="index.html">Docs</a><a href="app.html">The app</a><a href="commands.html">Commands</a><a href="agents.html">Agents</a><a href="security.html" aria-current="page">Security</a></nav>
+      <span class="sp"></span>
+      <a class="btn" href="install.html">Install</a>
+      <a class="gh" href="https://github.com/mikepenz/guardian-shield" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </header>
+    <div class="wrap">
+      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html">Get started</a></li><li><a href="install.html">Install</a></li><li><a href="how-it-works.html">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html">The app</a></li><li><a href="commands.html">Commands</a></li><li><a href="secrets.html">Secrets</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html" aria-current="page">Security</a></li></ul></aside>
+      <main>
+        <article>
+<h1>Security</h1>
+<p class="lead">What it protects, what you trust when you install it, and where it stops.</p>
+<p>Guardian Shield installs a service that runs as root and a certificate that your Mac trusts. That is a lot of trust for a tool that is new, and not independently audited. This page is a summary. The <a href="https://github.com/mikepenz/guardian-shield/blob/main/docs/threat-model.md">full threat model</a> names the code that does each thing and was written from what the code did on 2026-12-24.</p>
+
+<h2 id="protects">What it protects against</h2>
+<table>
+<tr><th>Threat</th><th>Result</th></tr>
+<tr><td>A malicious new version</td><td>Stopped by the wait and the malware list. Malware that stays unreported for longer than the wait passes.</td></tr>
+<tr><td>A changed or replaced file</td><td>Checksums and npm signatures are compared. Partial downloads, redirects to a place without HTTPS and side files are not checked.</td></tr>
+<tr><td>A compromised registry</td><td>Advisories come from a different source, and npm signatures cannot be forged. Dates and checksums come from the registry, so a dishonest one can give false ones.</td></tr>
+<tr><td>A network attacker</td><td>The service talks to registries over HTTPS only and verifies certificates with the macOS trust store.</td></tr>
+<tr><td>A coding agent</td><td>It cannot approve or loosen anything. See <a href="#agents">below</a>.</td></tr>
+</table>
+
+<h2 id="certificate">The local certificate</h2>
+<ul>
+<li>It stands for package registries and nothing else. The service makes a root, signs ten certificates (one for each year ahead) for exactly the registry hosts, and <b>never writes the key of the root to disk</b>.</li>
+<li>So even someone who has all the files cannot make a certificate for another site. The keys of the ten are readable by root only, and only impersonate the registry hosts to your Mac.</li>
+<li>Removal takes back the trust and deletes the certificate and the keys.</li>
+</ul>
+
+<h2 id="agents">Agents and other programs</h2>
+<ul>
+<li>The app talks to the service over a socket that accepts changes only from a program in the <code>admin</code> group that passes a code signature check for this app.</li>
+<li>Loosening protection needs Touch ID, your password or a PIN. With a PIN, the service checks it with each change.</li>
+<li><b>Do not rely on Guardian Shield to contain malware that already runs as you.</b> The confirmation is asked by the app and not enforced by the service. A program that knows your password or PIN and may control the Mac can enter it. In the tests of the author it turned protection off that way.</li>
+<li>Anyone with administrator rights can change anything. A hash chain of the history and a checksum of the rules help you notice.</li>
+</ul>
+
+<h2 id="leaves">What leaves your Mac</h2>
+<p>The code contains no telemetry, crash reporting or update check. It connects to:</p>
+<table>
+<tr><th>Host</th><th>Why</th></tr>
+<tr><td>The registry hosts and your mirrors</td><td>Your tools download, and the service fetches listings for dates and checksums.</td></tr>
+<tr><td><code>osv-vulnerabilities.storage.googleapis.com</code></td><td>Public advisory data, hourly by default. No package names of yours.</td></tr>
+<tr><td><code>formulae.brew.sh</code></td><td>Once a day, only on a Mac that uses Homebrew.</td></tr>
+<tr><td><code>keys.openpgp.org</code>, <code>keyserver.ubuntu.com</code></td><td>Only with "Only signed packages" on for Maven.</td></tr>
+</table>
+<p>Everything that Guardian Shield stores is in <code>/Library/GuardianShield</code> (root only), the system keychain (mirror logins) and your home folder (app settings and log).</p>
+
+<h2 id="limits">Known limits</h2>
+<ul>
+<li>Only the listed hosts and the repositories you added are checked. Other virtual machines than Apple's containers are not.</li>
+<li>A mirror you set up is trusted completely.</li>
+<li>Connections are recognized by the name a program asks macOS for. A program that connects straight to an address can reach a registry unchecked.</li>
+<li>Builds are signed with the key of whoever builds them. Whoever holds that key can make programs that the service accepts. Nothing is notarized and there is no release pipeline yet.</li>
+</ul>
+<p>Found a problem? Please <a href="https://github.com/mikepenz/guardian-shield/issues">open an issue</a>. For a vulnerability, describe the effect and leave out the steps until there is a fix.</p>
+<div class="pager"><a href="secrets.html">← Secrets</a><span></span></div>
+          <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
+        </article>
+      </main>
+      <aside class="toc">
+        <h3>On this page</h3>
+        <ul><li><a href="#protects">What it protects against</a></li><li><a href="#certificate">The local certificate</a></li><li><a href="#agents">Agents and other programs</a></li><li><a href="#leaves">What leaves your Mac</a></li><li><a href="#limits">Known limits</a></li></ul>
+        <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
+      </aside>
+    </div>
+    <script>
+      document.querySelectorAll("pre").forEach((p) => {
+        const b = document.createElement("button");
+        b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+        b.onclick = async () => { try { await navigator.clipboard.writeText(p.innerText.trimEnd()); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); } catch {} };
+        const w = document.createElement("div"); w.className = "pre"; p.replaceWith(w); w.append(p, b);
+      });
+      const links = [...document.querySelectorAll(".toc a[href^='#']")];
+      if (links.length && "IntersectionObserver" in window) {
+        const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.hash === "#" + e.target.id)); }), { rootMargin: "-80px 0px -70% 0px" });
+        links.forEach((l) => { const t = document.getElementById(l.hash.slice(1)); if (t) io.observe(t); });
+      }
+    </script>
+  </body>
+</html>

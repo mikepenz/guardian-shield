@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>How Guardian Shield works · Guardian Shield</title>
+    <meta name="description" content="What Guardian Shield checks for each package ecosystem, and the service, extension, app and command line tool that do it.">
+    <meta property="og:title" content="How Guardian Shield works"><meta property="og:description" content="What Guardian Shield checks for each package ecosystem, and the service, extension, app and command line tool that do it.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>Guardian Shield</span></a>
+      <nav><a href="index.html">Docs</a><a href="app.html">The app</a><a href="commands.html">Commands</a><a href="agents.html">Agents</a><a href="security.html">Security</a></nav>
+      <span class="sp"></span>
+      <a class="btn" href="install.html">Install</a>
+      <a class="gh" href="https://github.com/mikepenz/guardian-shield" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </header>
+    <div class="wrap">
+      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html">Get started</a></li><li><a href="install.html">Install</a></li><li><a href="how-it-works.html" aria-current="page">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html">The app</a></li><li><a href="commands.html">Commands</a></li><li><a href="secrets.html">Secrets</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html">Security</a></li></ul></aside>
+      <main>
+        <article>
+<h1>How it works</h1>
+<p class="lead">Registry traffic goes through a local service that decides which versions get through.</p>
+
+<h2 id="flow">The flow</h2>
+<p>A network extension hands connections to the known registry hosts to a service that runs as root. The service answers with a certificate that your Mac trusts for those hosts only, looks at the request, and either passes it on to the real registry or refuses it. Package managers need no setup beyond trusting that certificate.</p>
+<ul>
+<li>A version <b>younger than the waiting time</b> (7 days by default) is refused. A version without a known publish date is refused too.</li>
+<li>A version that a public advisory (<a href="https://osv.dev">OSV</a>) lists as <b>malware</b> is refused. No approval overrides this. A version with a critical vulnerability is refused as well, unless you turn that off.</li>
+<li><b>Checksums</b> of npm, PyPI and crates.io files are compared with the published ones. The end of the file is held back until it matches.</li>
+<li><b>Signatures</b> of npm packages are checked. For npm and Maven there is a setting to allow only signed packages.</li>
+<li>A package asked for over <code>http://</code> is refused, unless you turn that off or allow one server.</li>
+</ul>
+
+<h2 id="ecosystems">What is covered</h2>
+<table>
+<tr><th>Ecosystem</th><th>How</th></tr>
+<tr><td>npm, PyPI, Cargo, Maven and Gradle</td><td>Checked while downloading: wait, malware, known problems, checksums.</td></tr>
+<tr><td>Homebrew</td><td>Bottles are compared with their checksum and recorded. New versions wait only if you turn that on, since Homebrew cannot install an older one. Apps (casks) are compared after the download, never blocked.</td></tr>
+<tr><td>RubyGems</td><td>Connected by a change to the gem settings (<code>~/.gemrc</code>) once you agree.</td></tr>
+<tr><td>Swift</td><td>Checked afterwards from <code>Package.resolved</code> in your project folders.</td></tr>
+<tr><td>Your own repositories and mirrors</td><td>Added in Settings. The app finds candidates in your settings, projects and lockfiles, and checks none until you agree.</td></tr>
+<tr><td>Containers</td><td>Networks of Apple's <code>container</code> are redirected to the service, with the certificate in new containers. Other virtual machines are not covered.</td></tr>
+</table>
+
+<h2 id="parts">The parts</h2>
+<table>
+<tr><th>Part</th><th>Job</th></tr>
+<tr><td><code>guardiand</code></td><td>The service. Runs as root, keeps the rules and the history, holds the certificate keys.</td></tr>
+<tr><td>Network extension</td><td>Hands registry connections to the service. Written in Swift.</td></tr>
+<tr><td>App</td><td>A <a href="https://tauri.app">Tauri</a> window and menu bar icon with a Svelte interface. The only place where something can be allowed or turned off, with Touch ID, your password or a PIN.</td></tr>
+<tr><td><code>guardian</code></td><td>Command line tool and MCP server. It can read, and it can ask you for something. It cannot approve.</td></tr>
+</table>
+<p>The Rust parts are separate crates in <code>crates/</code>: the proxy, the registry readers for each ecosystem, advisories, signatures (<code>guardian-pgp</code>), secret detection, and the checks of your Mac.</p>
+
+<h2 id="allow">When a version waits</h2>
+<p>The package shows up under Approvals with its age. <b>Allow this version</b> is the narrowest choice. You can also trust a package so that its new versions never wait, block it for good, or pause the wait for 15 minutes. Malware can never be approved. Allowing needs a confirmation each time.</p>
+<p>Coding agents may <em>ask</em> for a version. The question appears in the app, and the agent is told to prefer an older version that works. <a href="agents.html">More</a>.</p>
+
+<h2 id="limits">What it does not do</h2>
+<ul>
+<li>Read package code, sandbox install scripts, or find malware that no advisory names yet.</li>
+<li>Check hosts other than the ones listed in the app, until you add them.</li>
+<li>Check what a tool already has in its cache, or gets from Git, a plain URL, or through an HTTP proxy.</li>
+<li>Defend against someone with administrator rights, or against malware that already runs as you.</li>
+</ul>
+<p>The <a href="security.html">security page</a> goes through each of these.</p>
+<div class="pager"><a href="install.html">← Install</a><a href="app.html">The app →</a></div>
+          <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
+        </article>
+      </main>
+      <aside class="toc">
+        <h3>On this page</h3>
+        <ul><li><a href="#flow">The flow</a></li><li><a href="#ecosystems">What is covered</a></li><li><a href="#parts">The parts</a></li><li><a href="#allow">When a version waits</a></li><li><a href="#limits">What it does not do</a></li></ul>
+        <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
+      </aside>
+    </div>
+    <script>
+      document.querySelectorAll("pre").forEach((p) => {
+        const b = document.createElement("button");
+        b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+        b.onclick = async () => { try { await navigator.clipboard.writeText(p.innerText.trimEnd()); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); } catch {} };
+        const w = document.createElement("div"); w.className = "pre"; p.replaceWith(w); w.append(p, b);
+      });
+      const links = [...document.querySelectorAll(".toc a[href^='#']")];
+      if (links.length && "IntersectionObserver" in window) {
+        const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.hash === "#" + e.target.id)); }), { rootMargin: "-80px 0px -70% 0px" });
+        links.forEach((l) => { const t = document.getElementById(l.hash.slice(1)); if (t) io.observe(t); });
+      }
+    </script>
+  </body>
+</html>

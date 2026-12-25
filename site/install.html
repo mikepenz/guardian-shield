@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>Install Guardian Shield · Guardian Shield</title>
+    <meta name="description" content="Requirements, building Guardian Shield from source, the first run, and how to remove it again.">
+    <meta property="og:title" content="Install Guardian Shield"><meta property="og:description" content="Requirements, building Guardian Shield from source, the first run, and how to remove it again.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>Guardian Shield</span></a>
+      <nav><a href="index.html">Docs</a><a href="app.html">The app</a><a href="commands.html">Commands</a><a href="agents.html">Agents</a><a href="security.html">Security</a></nav>
+      <span class="sp"></span>
+      <a class="btn" href="install.html">Install</a>
+      <a class="gh" href="https://github.com/mikepenz/guardian-shield" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </header>
+    <div class="wrap">
+      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html">Get started</a></li><li><a href="install.html" aria-current="page">Install</a></li><li><a href="how-it-works.html">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html">The app</a></li><li><a href="commands.html">Commands</a></li><li><a href="secrets.html">Secrets</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html">Security</a></li></ul></aside>
+      <main>
+        <article>
+<h1>Install</h1>
+<p class="lead">There is no download yet. You build the app from source and sign it yourself.</p>
+
+<h2 id="requirements">Requirements</h2>
+<ul>
+<li>A Mac with Apple silicon, running macOS 15 or later.</li>
+<li>Xcode with its command line tools, and <a href="https://rustup.rs">rustup</a>. The Rust version is pinned in <code>rust-toolchain.toml</code>.</li>
+<li>Apple's <a href="https://github.com/apple/container"><code>container</code></a> tool. The build installs the web part of the app in a container and not on your Mac, with install scripts off.</li>
+<li>An Apple Developer team. The network extension needs entitlements that only a provisioning profile gives.</li>
+<li>Git 2.54 or newer, only for the <a href="secrets.html">check before commits</a>.</li>
+</ul>
+
+<h2 id="build">Build</h2>
+<pre><code>git clone https://github.com/mikepenz/guardian-shield.git
+cd guardian-shield
+scripts/bundle.sh</code></pre>
+<p>The script builds the windows, the network extension, the service and the command line tool, signs them from the inside out, and prints the path of <code>Guardian Shield.app</code> in <code>target/</code>. Copy it to <code>/Applications</code>.</p>
+<p><b>The signing team is fixed in the code.</b> The identity and team id of the author are in <code>scripts/bundle.sh</code>, <code>macos/</code>, <code>crates/guardiand/src/peer.rs</code> and <code>crates/guardian-setup/src/service.rs</code>. The service accepts only an app that is signed by that team. To build your own, replace the team id everywhere (<code>git grep</code> for it) and set <code>IDENTITY</code> when you run the script. Nothing is notarized.</p>
+
+<h2 id="first-run">First run</h2>
+<p>The app guides you through these steps. Everything changes only after you agree, and each step can be undone.</p>
+<ol>
+<li><b>Service.</b> Installs the background service. This asks for an administrator.</li>
+<li><b>Certificate.</b> macOS is told to trust a local certificate that is valid for the package registry hosts only, so your tools accept the checked connection. <a href="security.html#certificate">How it is made</a>.</li>
+<li><b>Network extension.</b> macOS asks you to allow it in System Settings. It sends connections to the registries through the service.</li>
+<li><b>Tools.</b> Some tools keep their own list of certificates (Java, Node, Python and others). The app shows which ones do not accept the certificate yet and changes their settings once you press Apply, with a preview of each change first.</li>
+</ol>
+<p>To use the command line tool in every terminal, open Settings and make <code>guardian</code> available, or run <code>guardian command install</code>.</p>
+
+<h2 id="update">Updating</h2>
+<p>There is no automatic updater and the code makes no update check. Build the new version, replace the app, and press <b>Update now</b> when the app asks. The service refuses an app that is older than the version it knows to be safe.</p>
+
+<h2 id="remove">Removing</h2>
+<p>In Settings, under Danger, or with <code>guardian service remove</code>. Removal takes back the trust in the certificate, restores the tool settings that were changed, and deletes <code>/Library/GuardianShield</code> with the history. The last page names anything that macOS did not let go of and how to remove it by hand.</p>
+<div class="pager"><a href="./">← Get started</a><a href="how-it-works.html">How it works →</a></div>
+          <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
+        </article>
+      </main>
+      <aside class="toc">
+        <h3>On this page</h3>
+        <ul><li><a href="#requirements">Requirements</a></li><li><a href="#build">Build</a></li><li><a href="#first-run">First run</a></li><li><a href="#update">Updating</a></li><li><a href="#remove">Removing</a></li></ul>
+        <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
+      </aside>
+    </div>
+    <script>
+      document.querySelectorAll("pre").forEach((p) => {
+        const b = document.createElement("button");
+        b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+        b.onclick = async () => { try { await navigator.clipboard.writeText(p.innerText.trimEnd()); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); } catch {} };
+        const w = document.createElement("div"); w.className = "pre"; p.replaceWith(w); w.append(p, b);
+      });
+      const links = [...document.querySelectorAll(".toc a[href^='#']")];
+      if (links.length && "IntersectionObserver" in window) {
+        const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.hash === "#" + e.target.id)); }), { rootMargin: "-80px 0px -70% 0px" });
+        links.forEach((l) => { const t = document.getElementById(l.hash.slice(1)); if (t) io.observe(t); });
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>The guardian command · Guardian Shield</title>
+    <meta name="description" content="Reference of the guardian command line tool: status, vulnerabilities, explain, ask, check, setup, commit-check and more.">
+    <meta property="og:title" content="The guardian command"><meta property="og:description" content="Reference of the guardian command line tool: status, vulnerabilities, explain, ask, check, setup, commit-check and more.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>Guardian Shield</span></a>
+      <nav><a href="index.html">Docs</a><a href="app.html">The app</a><a href="commands.html" aria-current="page">Commands</a><a href="agents.html">Agents</a><a href="security.html">Security</a></nav>
+      <span class="sp"></span>
+      <a class="btn" href="install.html">Install</a>
+      <a class="gh" href="https://github.com/mikepenz/guardian-shield" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </header>
+    <div class="wrap">
+      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html">Get started</a></li><li><a href="install.html">Install</a></li><li><a href="how-it-works.html">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html">The app</a></li><li><a href="commands.html" aria-current="page">Commands</a></li><li><a href="secrets.html">Secrets</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html">Security</a></li></ul></aside>
+      <main>
+        <article>
+<h1>Commands</h1>
+<p class="lead">The <code>guardian</code> command reads what the service knows. Add <code>--json</code> to any of them for machines.</p>
+<p>Make it available in every terminal with <code>guardian command install</code>, or in Settings. <code>guardian command remove</code> takes it back.</p>
+
+<h2 id="read">Look</h2>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>status</code></td><td>What is protected and how current the data is.</td></tr>
+<tr><td><code>vulnerabilities [folder]</code></td><td>Known problems in downloaded packages, for all projects or one.</td></tr>
+<tr><td><code>whats-new [days]</code></td><td>Alerts, blocked downloads and new packages. One day by default.</td></tr>
+<tr><td><code>explain &lt;ecosystem&gt; &lt;package&gt; &lt;version&gt;</code></td><td>Why a version was refused, and what to use instead.</td></tr>
+<tr><td><code>check</code></td><td>How well macOS and your package managers are set up, and what to change.</td></tr>
+<tr><td><code>audit [days]</code></td><td>Who changed what, 30 days by default, and whether that history is intact.</td></tr>
+<tr><td><code>logs [lines]</code></td><td>The last lines of the service log. 200 by default.</td></tr>
+<tr><td><code>service</code></td><td>Whether the background service runs.</td></tr>
+</table>
+
+<h2 id="ask">Ask</h2>
+<table>
+<tr><td><code>ask &lt;ecosystem&gt; &lt;package&gt; &lt;version&gt; &lt;reason&gt;</code></td><td>Asks you to allow a version that waits. <b>This does not allow it.</b> The question shows up in the app.</td></tr>
+<tr><td><code>on</code>, <code>off</code></td><td>Turns all protection on or off, for this Mac and its containers. Off needs Touch ID.</td></tr>
+<tr><td><code>reset-confirmation</code></td><td>Lets the password of the Mac confirm again, if Touch ID fails. Needs sudo.</td></tr>
+</table>
+
+<h2 id="setup">Setup</h2>
+<table>
+<tr><td><code>setup</code></td><td>Shows which tools do not accept the local certificate yet.</td></tr>
+<tr><td><code>setup --apply</code></td><td>Changes their settings as shown. <code>--undo</code> removes these settings and the check before commits.</td></tr>
+<tr><td><code>service install</code>, <code>service remove</code></td><td>Installs or updates the service, or removes it with all settings, certificates and history.</td></tr>
+<tr><td><code>command install</code>, <code>command remove</code></td><td>Makes <code>guardian</code> available in every terminal.</td></tr>
+</table>
+
+<h2 id="containers">Containers</h2>
+<p><code>guardian container ...</code> runs Apple's <code>container</code> with the certificate for new containers. For scripts and tools that call <code>container</code> themselves, <code>guardian command container install</code> puts a <code>container</code> command in front of Apple's, for new terminals. <code>command container remove</code> takes it back.</p>
+
+<h2 id="agents">Agents and commits</h2>
+<table>
+<tr><td><code>mcp</code></td><td>Answers coding agents over the Model Context Protocol. <a href="agents.html">More</a>.</td></tr>
+<tr><td><code>skill</code>, <code>skill install</code>, <code>skill remove</code>, <code>skill show</code></td><td>Shows, installs or removes what coding agents know about Guardian Shield.</td></tr>
+<tr><td><code>commit-check</code></td><td>Looks for secrets in what is staged. Git runs it, if you turned it on in the app. <code>--named</code> also warns about passwords that only their name gives away. <a href="secrets.html">More</a>.</td></tr>
+<tr><td><code>commit-check ask &lt;code&gt; &lt;reason&gt;</code></td><td>Asks you to let something through that stopped a commit.</td></tr>
+</table>
+<div class="pager"><a href="app.html">← The app</a><a href="agents.html">Coding agents →</a></div>
+          <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
+        </article>
+      </main>
+      <aside class="toc">
+        <h3>On this page</h3>
+        <ul><li><a href="#read">Look</a></li><li><a href="#ask">Ask</a></li><li><a href="#setup">Setup</a></li><li><a href="#containers">Containers</a></li><li><a href="#agents">Agents and commits</a></li></ul>
+        <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
+      </aside>
+    </div>
+    <script>
+      document.querySelectorAll("pre").forEach((p) => {
+        const b = document.createElement("button");
+        b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+        b.onclick = async () => { try { await navigator.clipboard.writeText(p.innerText.trimEnd()); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); } catch {} };
+        const w = document.createElement("div"); w.className = "pre"; p.replaceWith(w); w.append(p, b);
+      });
+      const links = [...document.querySelectorAll(".toc a[href^='#']")];
+      if (links.length && "IntersectionObserver" in window) {
+        const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.hash === "#" + e.target.id)); }), { rootMargin: "-80px 0px -70% 0px" });
+        links.forEach((l) => { const t = document.getElementById(l.hash.slice(1)); if (t) io.observe(t); });
+      }
+    </script>
+  </body>
+</html>

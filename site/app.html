@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>The Guardian Shield app · Guardian Shield</title>
+    <meta name="description" content="A tour of the Guardian Shield app: overview, approvals, packages, this Mac and the menu bar window.">
+    <meta property="og:title" content="The Guardian Shield app"><meta property="og:description" content="A tour of the Guardian Shield app: overview, approvals, packages, this Mac and the menu bar window.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>Guardian Shield</span></a>
+      <nav><a href="index.html">Docs</a><a href="app.html" aria-current="page">The app</a><a href="commands.html">Commands</a><a href="agents.html">Agents</a><a href="security.html">Security</a></nav>
+      <span class="sp"></span>
+      <a class="btn" href="install.html">Install</a>
+      <a class="gh" href="https://github.com/mikepenz/guardian-shield" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </header>
+    <div class="wrap">
+      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html">Get started</a></li><li><a href="install.html">Install</a></li><li><a href="how-it-works.html">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html" aria-current="page">The app</a></li><li><a href="commands.html">Commands</a></li><li><a href="secrets.html">Secrets</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html">Security</a></li></ul></aside>
+      <main>
+        <article>
+<h1>The app</h1>
+<p class="lead">Say what happened, and what to do next, in plain words.</p>
+<p>The app lives in the menu bar and opens a window. Screens, from the sidebar: Overview, Approvals, Packages, Advisories, Projects, Statistics, This Mac, Secrets, Agents and Settings. All pictures here show made-up data from the preview build.</p>
+
+<h2 id="overview">Overview</h2>
+<p>One lane per ecosystem for the last 24 hours. Grey bars passed, amber ones had to wait, red ones were blocked. On the right is what needs you.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/overview-dark.png"><img src="art/overview-light.png" loading="lazy" width="2560" height="1640" alt="Overview screen"></picture><figcaption>Overview</figcaption></figure>
+
+<h2 id="approvals">Approvals</h2>
+<p>Versions that wait, with how long. <b>Allow this version</b> is the main button. You can also always trust a package or never allow it. The age line, from just published to 7 days, appears wherever a package waits.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/approvals-dark.png"><img src="art/approvals-light.png" loading="lazy" width="2560" height="1640" alt="Approvals screen with the details of one package that waits"></picture><figcaption>Approvals</figcaption></figure>
+
+<h2 id="packages">Packages</h2>
+<p>Everything your projects have used, checked against new reports. Filter by project, ecosystem or state, and open a package for its details, the version that fixes a problem, and the projects that use it. You can mark a problem as not relevant for one project.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/packages-dark.png"><img src="art/packages-light.png" loading="lazy" width="2560" height="1640" alt="Packages screen"></picture><figcaption>Packages</figcaption></figure>
+
+<h2 id="mac">This Mac</h2>
+<p>How well macOS and your package managers are set up: administrator rights, disk encryption, certificates, registry settings, and the versions of tools. Each finding says why it matters and what to do, with the exact command. <b>Apply fix</b> previews a change to a tool's settings and asks before it writes.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/this-mac-dark.png"><img src="art/this-mac-light.png" loading="lazy" width="2560" height="1640" alt="This Mac screen with checks and steps"></picture><figcaption>This Mac</figcaption></figure>
+
+<h2 id="menu">Menu bar window</h2>
+<p>It asks about one package at a time. A shield with a tower means protection is on, with a dot a package waits for an answer, with pause bars the wait is paused, and an empty shield struck through means protection is off or the service is not running.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/menu-bar-dark.png"><img src="art/menu-bar-light.png" loading="lazy" width="760" height="680" alt="The menu bar window with one package that waits"></picture><figcaption>The menu bar window</figcaption></figure>
+<div class="pager"><a href="how-it-works.html">← How it works</a><a href="commands.html">Commands →</a></div>
+          <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
+        </article>
+      </main>
+      <aside class="toc">
+        <h3>On this page</h3>
+        <ul><li><a href="#overview">Overview</a></li><li><a href="#approvals">Approvals</a></li><li><a href="#packages">Packages</a></li><li><a href="#mac">This Mac</a></li><li><a href="#menu">Menu bar window</a></li></ul>
+        <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
+      </aside>
+    </div>
+    <script>
+      document.querySelectorAll("pre").forEach((p) => {
+        const b = document.createElement("button");
+        b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+        b.onclick = async () => { try { await navigator.clipboard.writeText(p.innerText.trimEnd()); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); } catch {} };
+        const w = document.createElement("div"); w.className = "pre"; p.replaceWith(w); w.append(p, b);
+      });
+      const links = [...document.querySelectorAll(".toc a[href^='#']")];
+      if (links.length && "IntersectionObserver" in window) {
+        const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.hash === "#" + e.target.id)); }), { rootMargin: "-80px 0px -70% 0px" });
+        links.forEach((l) => { const t = document.getElementById(l.hash.slice(1)); if (t) io.observe(t); });
+      }
+    </script>
+  </body>
+</html>

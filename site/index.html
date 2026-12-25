@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <title>Guardian Shield: check package downloads on your Mac</title>
+    <meta name="description" content="Guardian Shield is a local proxy for macOS that makes new package versions wait, refuses known malware and compares checksums for npm, PyPI, Cargo, Gradle, Maven and Homebrew.">
+    <meta property="og:title" content="Guardian Shield: check package downloads on your Mac"><meta property="og:description" content="Guardian Shield is a local proxy for macOS that makes new package versions wait, refuses known malware and compares checksums for npm, PyPI, Cargo, Gradle, Maven and Homebrew.">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site.css">
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>Guardian Shield</span></a>
+      <nav><a href="index.html" aria-current="page">Docs</a><a href="app.html">The app</a><a href="commands.html">Commands</a><a href="agents.html">Agents</a><a href="security.html">Security</a></nav>
+      <span class="sp"></span>
+      <a class="btn" href="install.html">Install</a>
+      <a class="gh" href="https://github.com/mikepenz/guardian-shield" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </header>
+    <div class="wrap">
+      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html" aria-current="page">Get started</a></li><li><a href="install.html">Install</a></li><li><a href="how-it-works.html">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html">The app</a></li><li><a href="commands.html">Commands</a></li><li><a href="secrets.html">Secrets</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html">Security</a></li></ul></aside>
+      <main>
+        <article>
+<h1>Guardian Shield</h1>
+<p class="lead">A local proxy for macOS that checks every package your tools download: new versions wait, known malware is refused.</p>
+
+<figure>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="art/hero-dark.svg">
+    <img src="art/hero-light.svg" width="1200" height="420" alt="Package downloads from npm, PyPI, Cargo, Gradle and Homebrew pass through Guardian Shield on your Mac. A version comes through checked, waits until it is old enough, or is blocked as malware.">
+  </picture>
+</figure>
+
+<p>Malicious package versions are usually reported within days: a maintainer account is taken over, a bad version is published, and a report follows. Guardian Shield makes your tools wait for that report. A version younger than 7 days (you can change that) is refused until it is old enough, or until you allow it. A version that a public advisory lists as malware is refused, and no approval overrides that.</p>
+
+<div class="note"><b>Early software.</b> Version 0.0.1, macOS only, and there are no downloads yet: you build it yourself, with your own Apple signing identity. It runs a service as root and installs a certificate that your Mac trusts. Read the <a href="security.html">security page</a> before you install it.</div>
+
+<h2 id="quickstart">Quickstart</h2>
+<p><b>1. Build and install</b> the app (macOS 15 or later, Apple silicon; <a href="install.html">all steps</a>).</p>
+<pre><code>git clone https://github.com/mikepenz/guardian-shield.git
+cd guardian-shield
+scripts/bundle.sh</code></pre>
+<p><b>2. Open the app and follow the first run.</b> It installs the service, trusts the local certificate and asks macOS to allow the network extension. Each step can be undone.</p>
+<p><b>3. Check that it works</b> from a terminal, after making the <code>guardian</code> command available in Settings.</p>
+<pre><code>guardian status</code></pre>
+<p><b>4. Use your tools as before.</b> A package that came out an hour ago now waits, and the app shows it under Approvals.</p>
+
+<figure class="shot"><a href="app.html"><picture><source media="(prefers-color-scheme: dark)" srcset="art/overview-dark.png"><img src="art/overview-light.png" loading="lazy" width="2560" height="1640" alt="The Overview screen: downloads of the last 24 hours by ecosystem, with the ones that had to wait or were blocked marked, and a list of what needs you"></picture></a><figcaption>The app with made-up data. The pictures on this site are made by <code>scripts/screenshots.sh</code>.</figcaption></figure>
+
+<h2 id="next">Where next</h2>
+<ul class="cards">
+  <li><a href="install.html"><b>Install</b><span>Requirements, build, first run, removal.</span></a></li>
+  <li><a href="how-it-works.html"><b>How it works</b><span>What is checked, and the parts that do it.</span></a></li>
+  <li><a href="app.html"><b>The app</b><span>Approvals, packages and the menu bar window.</span></a></li>
+  <li><a href="commands.html"><b>Commands</b><span>The <code>guardian</code> command line tool.</span></a></li>
+  <li><a href="agents.html"><b>Coding agents</b><span>MCP server and skill. Agents can ask, never approve.</span></a></li>
+  <li><a href="secrets.html"><b>Secrets</b><span>Find them in files, stop them before a commit.</span></a></li>
+</ul>
+          <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
+        </article>
+      </main>
+      <aside class="toc">
+        <h3>On this page</h3>
+        <ul><li><a href="#quickstart">Quickstart</a></li><li><a href="#next">Where next</a></li></ul>
+        <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
+      </aside>
+    </div>
+    <script>
+      document.querySelectorAll("pre").forEach((p) => {
+        const b = document.createElement("button");
+        b.className = "copy"; b.type = "button"; b.textContent = "Copy";
+        b.onclick = async () => { try { await navigator.clipboard.writeText(p.innerText.trimEnd()); b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500); } catch {} };
+        const w = document.createElement("div"); w.className = "pre"; p.replaceWith(w); w.append(p, b);
+      });
+      const links = [...document.querySelectorAll(".toc a[href^='#']")];
+      if (links.length && "IntersectionObserver" in window) {
+        const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) links.forEach((l) => l.classList.toggle("on", l.hash === "#" + e.target.id)); }), { rootMargin: "-80px 0px -70% 0px" });
+        links.forEach((l) => { const t = document.getElementById(l.hash.slice(1)); if (t) io.observe(t); });
+      }
+    </script>
+  </body>
+</html>
