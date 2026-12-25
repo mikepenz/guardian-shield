@@ -4,9 +4,6 @@ import type { Vault } from '../api';
 const get = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const set = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch {} };
 
-/** A person asked for a look once, so the screen may look by itself from then on. */
-export const looked = () => get('secrets-looked') === 'yes';
-export const rememberLooked = () => set('secrets-looked', 'yes');
 export const vault = (): Vault => (get('secrets-vault') === 'protonpass' ? 'protonpass' : 'onepassword');
 export const rememberVault = (v: Vault) => set('secrets-vault', v);
 /** The ids of what a person marked as not a secret. */

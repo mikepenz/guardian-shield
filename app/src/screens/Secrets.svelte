@@ -1,22 +1,23 @@
 <script lang="ts">
-  // Nothing is read until a person asks once. What is found lives only as long as this screen.
+  // Nothing is read until a person asks, once for each start of the app. What is found stays until it quits.
   import { tick } from 'svelte';
-  import { call, explain, type CommitCheck, type Secret, type Secrets, type Vault } from '../lib/api';
+  import { call, explain, type CommitCheck, type Vault } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Aside from '../lib/secrets/Aside.svelte';
   import Commits from '../lib/secrets/Commits.svelte';
   import Detail from '../lib/secrets/Detail.svelte';
   import FirstLook from '../lib/secrets/FirstLook.svelte';
   import List from '../lib/secrets/List.svelte';
-  import { groups, matches, missing, verdict } from '../lib/secrets/list';
+  import { groups, matches, verdict } from '../lib/secrets/list';
+  import { found, look, lost, session, settle } from '../lib/secrets/session.svelte';
   import * as store from '../lib/secrets/store';
   import Seg from '../lib/Seg.svelte';
   import { app, toast } from '../lib/state.svelte';
-  import { split } from '../lib/text';
+  import { clock, split } from '../lib/text';
 
-  let looked = $state(store.looked());
-  let data = $state.raw<Secrets | null>(null), gone = $state.raw<Secret[]>([]);
-  let error = $state(''), busy = $state(false), search = $state('');
+  const data = $derived(found()), gone = $derived(lost());
+  const error = $derived(session.error), busy = $derived(session.busy);
+  let search = $state('');
   let vault = $state(store.vault()), hidden = $state.raw(store.hidden());
   let offer = $state(false);
   // The other half of this screen. It reads none of the files here.
@@ -28,7 +29,7 @@
     if (show) app.chosen = 'commits';
   }
   let list: ReturnType<typeof List> | undefined = $state();
-  let again: HTMLButtonElement | undefined = $state();
+  let button: HTMLButtonElement | undefined = $state();
 
   const all = $derived(data?.findings ?? []);
   const open = $derived(all.filter((s) => !hidden.includes(s.finding.id)));
@@ -44,35 +45,18 @@
     : error ? ['Secrets could not be looked for.', `${sentence(explain(error))} Nothing is known about your files.`]
     : ['Looking for secrets…', 'Reading the files. Nothing is changed and nothing is sent.']);
 
-  async function load(asked = false) {
+  async function again() {
     // A finding that is being worked on stays chosen, also once it is gone from its file.
     if (current && !commits) app.chosen = current.finding.id;
-    busy = true;
-    try {
-      const next = await call<Secrets>('secrets');
-      if (data) {
-        if (asked) toast(JSON.stringify(next) === JSON.stringify(data) ? 'Looked again. Nothing changed.' : 'Looked again');
-        gone = missing(gone, data, next).filter((s) => !hidden.includes(s.finding.id));
-      }
-      data = next;
-      error = '';
-    } catch (e) {
-      // An old answer must not stay on screen as if it were current.
-      data = null;
-      gone = [];
-      error = String(e);
-    }
-    busy = false;
+    const changed = await look();
+    if (changed !== undefined) toast(changed ? 'Looked again' : 'Looked again. Nothing changed.');
   }
-  if (store.looked()) void load();
 
   async function first() {
-    store.rememberLooked();
-    looked = true;
-    void load();
+    void look();
     // The button that was pressed is gone, so the focus goes on to the one in its place.
     await tick();
-    again?.focus();
+    button?.focus();
   }
   function choose(v: Vault) { vault = v; store.rememberVault(v); }
   async function mark(ids: string[], chosen: string) {
@@ -80,7 +64,7 @@
     store.rememberHidden(ids);
     app.chosen = chosen;
     await tick();
-    if (chosen) list?.focus(); else again?.focus();
+    if (chosen) list?.focus(); else button?.focus();
   }
   function hide(id: string) {
     const at = rows.findIndex((s) => s.finding.id === id), next = rows[at + 1] ?? rows[at - 1];
@@ -90,10 +74,10 @@
   }
   function undo(id: string) { search = ''; void mark(hidden.filter((h) => h !== id), id); }
   async function done(id: string) {
-    gone = gone.filter((s) => s.finding.id !== id);
+    settle(id);
     app.chosen = '';
     await tick();
-    if (rows.length) list?.focus(); else again?.focus();
+    if (rows.length) list?.focus(); else button?.focus();
   }
 </script>
 
@@ -109,12 +93,13 @@
 
 {#if commits}
   <Commits />
-{:else if !looked}
+{:else if !session.looked}
   <FirstLook look={first} />
 {:else}
   <div class="head">
     <div class="words" aria-live="polite"><h1>{head[0]}</h1><p class="lead">{head[1]}</p></div>
-    <button class="btn sm" bind:this={again} aria-busy={busy} onclick={() => busy || load(true)}>{busy ? 'Looking…' : error ? 'Try again' : 'Look again'}</button>
+    {#if data && !busy}<span class="tag">Looked at {clock(session.at)}</span>{/if}
+    <button class="btn sm" bind:this={button} aria-busy={busy} onclick={() => busy || again()}>{busy ? 'Looking…' : error ? 'Try again' : 'Look again'}</button>
   </div>
   {#if data}
     {#if open.length + gone.length > 8}

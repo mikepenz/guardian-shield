@@ -8,7 +8,7 @@
 <div class="card first">
   <p>Looked at are the settings files of npm, Gradle, Maven, Cargo, PyPI, AWS, Docker, netrc and the GitHub CLI, your shell profiles and your SSH keys. Also the <code>.env</code> files of the projects Guardian Shield knows.</p>
   <ul>
-    <li><Icon name="check" size={16} /><span>Only where a secret is and what kind it is are kept, while this screen is open. Never the secret itself.</span></li>
+    <li><Icon name="check" size={16} /><span>Only where a secret is and what kind it is are kept, until you quit Guardian Shield. Never the secret itself.</span></li>
     <li><Icon name="check" size={16} /><span>Nothing is sent and nothing is changed.</span></li>
     <li><Icon name="check" size={16} /><span>Agents can’t ask for this list.</span></li>
   </ul>
