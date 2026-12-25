@@ -26,7 +26,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outlin
 /* top bar */
 .top { position: sticky; top: 0; z-index: 10; height: var(--top); display: flex; align-items: center; gap: 28px; padding: 0 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; font-size: 17px; letter-spacing: -.03em; }
-.brand img { width: 28px; height: 28px; border-radius: 22%; display: block; }
+.brand img { width: 28px; height: 28px; display: block; }
 .brand .dot { color: var(--accent); }
 .top nav { display: flex; gap: 22px; font-size: 14px; }
 .top nav a { text-decoration: none; color: var(--dim); }

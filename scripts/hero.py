@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Writes the banner of the README and the website: hero-light.svg and hero-dark.svg.
 
-Both come from one description, so they cannot drift apart. The colors are those of the app (app/src/app.css).
+Both come from one description, so they cannot drift apart. The colors are those of the app (app/src/app.css), the mark is the app icon (site/icon-light.png and icon-dark.png).
 Check the result at 900 px and at 360 px, for example with `rsvg-convert -w 900 site/art/hero-light.svg -o hero.png`.
 
 Usage: python3 -I scripts/hero.py [output folder]     (default: site/art)
 """
-import sys
+import base64, sys
 from pathlib import Path
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / "site" / "art"
+ROOT = Path(__file__).resolve().parent.parent
+OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "site" / "art"
+# The real app icon, 128 px (see design/README.md), in a look for each scheme.
+ICONS = {n: base64.b64encode((ROOT / "site" / f"icon-{n}.png").read_bytes()).decode() for n in ("light", "dark")}
 P = {
  "light": dict(bg="#f3f2ef", card="#ffffff", line="#d9d6cf", text="#17171a", dim="#5b5a62", accent="#b14e1b", ok="#2f7d4f", warn="#b9780a", bad="#c9352e", chip="#efedea"),
  "dark":  dict(bg="#0b0b0d", card="#131316", line="#2a2a30", text="#ededf0", dim="#a3a2ac", accent="#ff9a5c", ok="#79d596", warn="#eeb550", bad="#ff8e88", chip="#1a1a1e"),
@@ -17,7 +20,7 @@ SANS = "-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Helvetica, Arial
 SERIF = "'New York', 'Playfair Display', Georgia, 'Times New Roman', serif"
 MONO = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
 
-def svg(c):
+def svg(c, name):
     tools = ["npm", "PyPI", "Cargo", "Gradle", "Homebrew"]
     layout = [(40, 232, 84), (132, 232, 84), (224, 232, 92), (40, 288, 100), (148, 288, 124)]
     chips = "".join(
@@ -40,8 +43,7 @@ def svg(c):
 <desc id="d">Package downloads from npm, PyPI, Cargo, Gradle and Homebrew pass through Guardian Shield on your Mac. A version either comes through checked, waits until it is old enough, or is blocked as malware.</desc>
 <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="{c["dim"]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
 <rect width="1200" height="420" fill="{c["bg"]}"/>
-<g transform="translate(40,34)"><path d="M26 2 L48 10 V28 C48 42 38 52 26 58 C14 52 4 42 4 28 V10 Z" fill="none" stroke="{c["accent"]}" stroke-width="4" stroke-linejoin="round"/><path d="M15 31 L23 39 L38 22" fill="none" stroke="{c["accent"]}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></g>
-<text x="108" y="82" font-family="{SERIF}" font-size="56" font-weight="700" fill="{c["text"]}">Guardian Shield</text>
+<image x="40" y="30" width="60" height="60" href="data:image/png;base64,{ICONS[name]}"/>\n<text x="116" y="82" font-family="{SERIF}" font-size="56" font-weight="700" fill="{c["text"]}">Guardian Shield</text>
 <text x="40" y="136" font-family="{SANS}" font-size="26" fill="{c["dim"]}">New package versions wait. Known malware never gets in.</text>
 <text x="40" y="176" font-family="{SANS}" font-size="20" fill="{c["dim"]}">A local proxy for the package managers on your Mac.</text>
 <text x="40" y="214" font-family="{MONO}" font-size="18" fill="{c["dim"]}" letter-spacing="1">YOUR TOOLS</text>
@@ -55,4 +57,4 @@ def svg(c):
 </svg>
 '''
 for name, c in P.items():
-    (OUT / f"hero-{name}.svg").write_text(svg(c))
+    (OUT / f"hero-{name}.svg").write_text(svg(c, name))

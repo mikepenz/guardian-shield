@@ -7,14 +7,15 @@
     <meta property="og:title" content="How Guardian Shield works"><meta property="og:description" content="What Guardian Shield checks for each package ecosystem, and the service, extension, app and command line tool that do it.">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
-    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="icon" type="image/png" href="icon-light.png">
+    <link rel="icon" type="image/png" href="icon-dark.png" media="(prefers-color-scheme: dark)">
     <link rel="apple-touch-icon" href="apple-touch-icon.png">
     <link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="site.css">
   </head>
   <body>
     <header class="top">
-      <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"><span>Guardian Shield</span></a>
+      <a class="brand" href="./"><picture><source media="(prefers-color-scheme: dark)" srcset="icon-dark.png"><img src="icon-light.png" alt="" width="28" height="28"></picture><span>Guardian Shield</span></a>
       <nav><a href="index.html">Docs</a><a href="app.html">The app</a><a href="commands.html">Commands</a><a href="agents.html">Agents</a><a href="security.html">Security</a></nav>
       <span class="sp"></span>
       <a class="btn" href="install.html">Install</a>

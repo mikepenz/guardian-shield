@@ -48,6 +48,7 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 - Menu bar icons are one colour, so macOS adapts them to the menu bar, which follows the wallpaper and not only the theme. States differ by shape, never by colour alone.
 - The app icon is `app/src-tauri/icons/AppIcon.icon`. Edit it with Icon Composer. macOS draws the light, dark, clear and tinted looks from it.
 - After changing a drawing, run `swift scripts/icons.swift`. It also fills `design/icons`: the six looks at 1024 px, and `GuardianShield.icns` with all sizes from 16 to 1024 px for disk images
+- The website and the banner use the same icon, at 128 px, as `site/icon-light.png` and `site/icon-dark.png` (and 180 px as `site/apple-touch-icon.png`). After a new icon: `sips -Z 128 design/icons/app-icon-light.png --out site/icon-light.png`, the same for dark, then `python3 -I scripts/hero.py`.
 - The app icon has three layers, from back to front: shield with tower, battlements, shade. The shield and the tower are one, as Icon Composer stretches a gradient over each layer and an edge would show between them. The shade makes the soft fold at the top of the shield and fades out below
 
 ## Before release
