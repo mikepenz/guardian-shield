@@ -189,6 +189,10 @@ fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path) -> S
     if let Some(line) = conflict(r, &own) {
         return State::Conflict(format!("Already set to something else: {line}"));
     }
+    // Another part of ours can stand after this one, such as the `container` command. Only at the top does the place count.
+    if !r.top && BLOCK.holds(&text, lines) {
+        return State::Ready;
+    }
     // Such a line swallows the one after it, which would be ours.
     if !r.top && own.trim_end().ends_with('\\') {
         return State::Conflict("The last line ends with \\ and is not complete.".into());
@@ -292,6 +296,19 @@ mod tests {
         assert!(run.ends_with(&["--rm", "node:lts", "npm", "ci"].map(String::from)));
         assert_eq!(args(&["ls", "-a"]), ["ls", "-a"]);
         assert_eq!(args(&[]), [""; 0]);
+    }
+
+    #[test]
+    fn a_tool_stays_connected_when_the_container_command_comes_after_it() {
+        let dir = home(&[(".zshenv", "export A=1\n")]);
+        let service = tempfile::tempdir().unwrap();
+        fs::create_dir_all(service.path().join(stand_in::COMMANDS)).unwrap();
+        fs::write(service.path().join(stand_in::COMMANDS).join(stand_in::NAME), "").unwrap();
+        let node = || check(dir.path(), "/bin/zsh", service.path()).unwrap().into_iter().find(|t| t.name == "Node and containers").unwrap();
+        apply(&node()).unwrap();
+        stand_in::install(dir.path(), "/bin/zsh", service.path()).unwrap();
+        assert_eq!(node().state, State::Ready);
+        assert!(stand_in::is_installed(dir.path(), "/bin/zsh", service.path()));
     }
 
     #[test]

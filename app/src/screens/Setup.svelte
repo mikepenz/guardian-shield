@@ -1,11 +1,11 @@
 <script lang="ts">
   import { call } from '../lib/api';
-  import { failed, remedy } from '../lib/failed';
+  import { failed, remedy, type Failed } from '../lib/failed';
   import Icon from '../lib/Icon.svelte';
   import { uninstall } from '../lib/uninstall/uninstall.svelte';
   import { connect } from '../lib/start/connect';
   import ToolList from '../lib/start/ToolList.svelte';
-  import { app, fail, go, inspect, openSettings, outdated, toast, turnOn } from '../lib/state.svelte';
+  import { act, app, copy, fail, go, inspect, openSettings, outdated, toast, turnOn } from '../lib/state.svelte';
   import { ago, folder, plural } from '../lib/text';
 
   const s = $derived(app.setup);
@@ -18,9 +18,18 @@
 
   const where = (projects: string[]) => projects.length ? ` in ${folder(projects[0])}${projects.length > 1 ? ` and ${plural(projects.length - 1, 'other project', 'other projects')}` : ''}` : '';
 
-  async function run(name: string, done: string) {
+  function help(f: Failed) {
+    const r = remedy(f.tool);
+    app.sheet = {
+      title: `Fix downloads of ${f.tool}`, text: `${r.text} An entry goes away by itself once the program downloads.`, steps: r.steps, code: r.command,
+      button: r.command ? 'Copy command' : 'Got it', cancel: r.command ? 'Close' : '', done: () => r.command && copy(r.command, 'Command'),
+    };
+  }
+  const forget = (f?: Failed) => act(f ? `Dismissed. It shows again if ${f.tool} fails again.` : 'Cleared. A program shows again if it fails again.', 'forget-failed', { program: f ? f.program : null });
+
+  async function run(name: string, done: string, args: Record<string, unknown> = {}) {
     busy = true;
-    try { await call(name); toast(done); } catch (e) { fail(e); }
+    try { await call(name, args); toast(done); } catch (e) { fail(e); }
     busy = false;
     await inspect();
   }
@@ -37,10 +46,14 @@
 {#if s}
   {#if failures.length}
     <section class="sec">
-      <header><h3>Failed downloads</h3><span>Last 24 hours</span></header>
+      <header><h3>Failed downloads</h3><span>Last 24 hours</span><button class="btn sm ghost" onclick={() => forget()}>Clear all</button></header>
       <div class="card">
         {#each failures as f (f.tool)}
-          <div class="row">{@render step(false, `${f.tool}${where(f.projects)}, ${ago(f.at, app.data!.now)}`, `${remedy(f.tool)} Refused for ${f.hosts.join(', ')}.`)}</div>
+          <div class="row">
+            {@render step(false, `${f.tool}${where(f.projects)}, ${ago(f.at, app.data!.now)}`, `${remedy(f.tool).text} Refused for ${f.hosts.join(', ')}.`)}
+            <button class="btn sm" onclick={() => help(f)}>How to fix</button>
+            <button class="icon" title="Dismiss" aria-label="Dismiss {f.tool}" onclick={() => forget(f)}><Icon name="close" size={14} /></button>
+          </div>
         {/each}
       </div>
     </section>
@@ -61,7 +74,7 @@
   {#if s.installed}
     <section class="sec">
       <header><h3>Your tools</h3>{#if app.data?.lanes.some((l) => l.id === 'cargo')}<span>Cargo needs no change</span>{/if}</header>
-      <ToolList tools={s.tools} />
+      <ToolList tools={s.tools} pick={(t) => busy || connect([t], () => run('setup_apply', `${t.name} is connected. Open a new terminal for it.`, { only: t.name }))} />
     </section>
     <div class="acts sec" style="margin-top:-14px">
       {#if change.length}<button class="btn primary" disabled={busy} onclick={() => connect(s.tools, () => run('setup_apply', 'Your tools are connected. Open a new terminal for them.'))}>Show changes</button>{/if}

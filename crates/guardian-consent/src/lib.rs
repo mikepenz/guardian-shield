@@ -59,7 +59,7 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         "repository-waits" => Some("let new versions from a repository through without waiting".into()),
         // Hides a report in the lists. What may be downloaded stays the same, and malware cannot be hidden.
         "not-relevant" => None,
-        "keep-waiting" | "resume" | "revoke" | "untrust" => None,
+        "keep-waiting" | "clear-waiting" | "forget-failed" | "resume" | "revoke" | "untrust" => None,
         "protection" if c["on"] == true => None,
         "protection" => Some("turn off all protection, so packages download unchecked".into()),
         "allow" => Some(format!("allow {} {}", text("package"), text("version"))),

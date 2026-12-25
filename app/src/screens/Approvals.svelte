@@ -3,15 +3,17 @@
   import Age from '../lib/Age.svelte';
   import Icon from '../lib/Icon.svelte';
   import Project from '../lib/Project.svelte';
-  import { allow, allowAll, allowUnsigned, app, copy, deny, fail, go, held, link, pause, trust, wait, type Held } from '../lib/state.svelte';
+  import { allow, allowAll, allowUnsigned, app, clearWaiting, copy, deny, fail, go, held, link, pause, trust, wait, type Held } from '../lib/state.svelte';
   import { ago, chain, folder, moment, names, span } from '../lib/text';
 
   const d = $derived(app.data!);
   const all = $derived(held(d.waiting));
   const asked = $derived(all.filter((w) => w.asked));
   const newer = $derived(all.filter((w) => !w.asked));
+  const blocked = $derived(d.blocked.filter((b) => b.at > (d.cleared ?? 0)));
   const key = (b: Blocked) => `${b.ecosystem} ${b.package} ${b.version} ${b.project}`;
-  const current = $derived(all.find((w) => w.id === app.chosen) ?? d.blocked.find((b) => key(b) === app.chosen) ?? asked[0] ?? d.blocked[0] ?? newer[0]);
+  const current = $derived(all.find((w) => w.id === app.chosen) ?? blocked.find((b) => key(b) === app.chosen) ?? asked[0] ?? blocked[0] ?? newer[0]);
+  const chosen = $derived(current && ('reason' in current ? key(current as Blocked) : (current as Held).id));
   const lane = (id: string) => d.lanes.find((l) => l.id === id)?.name ?? id;
   const page = (ecosystem: string, name: string, version: string) => ask<Details>('details', { ecosystem, package: name, version }).then((a) => link(a.page)).catch((e) => fail(e));
   const WHY: Record<string, string> = {
@@ -40,15 +42,17 @@
 {/snippet}
 
 <div class="head"><div><h1>Approvals</h1><p class="lead">{d.status.wait_days ? `New versions wait ${d.status.wait_days === 1 ? '1 day' : `${d.status.wait_days} days`}. You decide what can’t.` : 'New versions don’t wait, because you turned that off. Malware is still blocked.'}</p></div>
-  {#if d.status.wait_days}<span class="sp"></span>{#if d.status.paused_until}<button class="btn sm" onclick={pause}>Wait again</button>{:else}<button class="btn sm danger" onclick={allowAll}><Icon name="bolt" size={14} />Allow everything…</button>{/if}{/if}
+  <span class="sp"></span>
+  {#if current}<button class="btn sm ghost" title="Empties this list without allowing anything" onclick={clearWaiting}>Clear all</button>{/if}
+  {#if d.status.wait_days}{#if d.status.paused_until}<button class="btn sm" onclick={pause}>Wait again</button>{:else}<button class="btn sm danger" onclick={allowAll}><Icon name="bolt" size={14} />Allow everything…</button>{/if}{/if}
 </div>
 {#if !current}
-  <div class="card"><p class="empty">Nothing waits, and nothing was blocked in the last 30 days.</p></div>
+  <div class="card"><p class="empty">{d.cleared ? 'Nothing waits. What you cleared comes back when it’s asked for again.' : 'Nothing waits, and nothing was blocked in the last 30 days.'}</p></div>
 {:else}
   <div class="split">
-    <div class="card" role="listbox" aria-label="Held packages">
+    <div class="card list" role="listbox" aria-label="Held packages">
       {#each asked as w (w.id)}{@render row(w)}{/each}
-      {#each d.blocked as b (key(b))}
+      {#each blocked as b (key(b))}
         <button class="row" role="option" aria-selected={b === current} onclick={() => (app.chosen = key(b))}>
           <span class="m"><b>{b.package} <span class="tag">{b.version}</span></b><small>{folder(b.project) || 'No project known'}</small></span>
           <span class="st bad">{b.reason === 'malware' ? 'Malware' : 'Blocked'}</span>
@@ -59,7 +63,8 @@
         {#each newer as w (w.id)}{@render row(w)}{/each}
       {/if}
     </div>
-    <div class="card pad case">
+    <!-- Stays in sight while the list scrolls, and starts at its top for each entry. -->
+    {#key chosen}<div class="detail"><div class="card pad case">
       {#if 'reason' in current}
         {@const b = current as Blocked}
         {@render title(b.ecosystem, b.package, b.version)}
@@ -98,6 +103,6 @@
         <div class="more"><span class="m"><b>Always trust {w.publisher}</b><small>{w.why ? 'Its new versions never wait again, signed or not' : 'Its new versions never wait again'}</small></span><button class="btn sm danger" onclick={() => trust(w.ecosystem, w.publisher, [w.publisher])}>Trust…</button></div>
         <div class="more"><span class="m"><b>Never allow {w.package}</b><small>No version of it, until you remove it in Settings</small></span><button class="btn sm" onclick={() => deny(w.ecosystem, w.package)}>Block</button></div>
       {/if}
-    </div>
+    </div></div>{/key}
   </div>
 {/if}

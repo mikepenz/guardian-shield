@@ -1,7 +1,13 @@
 import { ask, call, explain, on, type Overview, type Setup, type Waiting } from './api';
 
 export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'agents' | 'settings' | 'setup' | 'history' | 'repositories';
-export interface Sheet { title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; add: string[] }[]; done: (days: number) => unknown }
+export interface Sheet {
+  title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; add: string[] }[]; done: (days: number) => unknown;
+  /** What a person does, in order, and a command for it. */
+  steps?: string[]; code?: string;
+  /** The word for the other button. Empty if there is none, as for a sheet that only tells. */
+  cancel?: string;
+}
 
 export const app = $state({
   screen: 'overview' as Screen,
@@ -128,6 +134,7 @@ export const allowAll = () => (app.sheet = {
   done: () => act('New versions come through for 1 hour', 'allow-all', { minutes: 60 }),
 });
 export const allow = (w: Waiting) => act(`Allowed ${w.package} ${w.version}. Run the install again.`, 'allow', { ecosystem: w.ecosystem, package: w.package, version: w.version });
+export const clearWaiting = () => act('Cleared. Nothing was allowed, and it comes back when it’s asked for again.', 'clear-waiting');
 export const wait = (w: Waiting) => act('It stays in the list until it is old enough', 'keep-waiting', { ecosystem: w.ecosystem, package: w.package, version: w.version });
 export const pause = () => (app.data?.status.paused_until ? act('New versions wait again', 'resume') : act('New versions come through for 15 minutes', 'allow-all', { minutes: 15 }));
 export const turnOn = () => act('Protection is on', 'protection', { on: true });

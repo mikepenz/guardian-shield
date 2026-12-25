@@ -67,7 +67,7 @@ fn wanted(file: &Path, folder: &Path) -> io::Result<(Option<String>, String)> {
 }
 
 pub fn is_installed(home: &Path, shell: &str, folder: &Path) -> bool {
-    files(home, shell).iter().all(|f| read(f).ok().flatten().is_some_and(|text| text.contains(&format!("{}\n{}\n{}", BLOCK.start, lines(folder).join("\n"), BLOCK.end))))
+    files(home, shell).iter().all(|f| read(f).ok().flatten().is_some_and(|text| BLOCK.holds(&text, &lines(folder))))
 }
 
 /// Returns the changed files. New terminals use it.

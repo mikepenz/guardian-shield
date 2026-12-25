@@ -555,11 +555,11 @@ async fn setup_state() -> Result<Value> {
     }))
 }
 
-/// Changes the settings files as shown before.
+/// Changes the settings files as shown before: of one tool, or of all.
 #[tauri::command]
-fn setup_apply() -> Result<()> {
+fn setup_apply(only: Option<String>) -> Result<()> {
     for t in tools()? {
-        if matches!(t.state, guardian_setup::State::Change { .. }) {
+        if only.as_deref().is_none_or(|name| name == t.name) && matches!(t.state, guardian_setup::State::Change { .. }) {
             guardian_setup::apply(&t).map_err(|e| e.to_string())?;
         }
     }

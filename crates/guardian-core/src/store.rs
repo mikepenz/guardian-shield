@@ -57,6 +57,9 @@ PRAGMA user_version = 1;";
 const CONCERNS: &str = "EXISTS(SELECT 1 FROM used u WHERE u.eco=?1 AND u.package=?2 AND u.version=?3 AND u.gone=0 AND (u.project!='' OR u.count>0)
   AND NOT EXISTS(SELECT 1 FROM irrelevant i WHERE i.eco=?1 AND i.package=?2 AND i.advisory=?4 AND i.project IN (u.project, (SELECT part_of FROM folder WHERE path=u.project))))";
 
+/// State: when the list of what waits was last cleared.
+const CLEARED: &str = "cleared";
+
 /// How much the cached listings may take on disk.
 const LISTING_LIMIT: i64 = 256 << 20;
 
@@ -433,10 +436,28 @@ impl Store {
         self.tell();
         Ok(())
     }
+    /// Takes everything that waits off the list, without a decision. It shows again once it is asked for again.
+    pub fn clear_waiting(&self, now: i64) -> Result<()> {
+        self.flush();
+        lock(&self.write).execute("UPDATE held SET asked=0, quiet=0, note=''", [])?;
+        self.set_state(CLEARED, &now.to_string())
+    }
+    /// When the list of what waits was last cleared, or 0.
+    pub fn cleared(&self) -> Result<i64> {
+        Ok(self.state(CLEARED)?.and_then(|t| t.parse().ok()).unwrap_or(0))
+    }
+    /// Takes failed downloads off the list, those of one program or all. Nothing else counts them.
+    pub fn forget_untrusted(&self, program: Option<&str>) -> Result<()> {
+        self.flush();
+        // A tool is the chain of programs that led to it, so the program is the end of it.
+        lock(&self.write).execute("DELETE FROM event WHERE result='untrusted' AND (?1 IS NULL OR tool=?1 OR substr(tool, -length(?1)-3) = ' > ' || ?1)", [program])?;
+        self.tell();
+        Ok(())
+    }
     /// Adds an agent's reason to something that waits. Asking again brings it back to attention only once.
     pub fn ask_for(&self, eco: &str, package: &str, version: &str, note: &str) -> Result<bool> {
         self.flush();
-        let n = lock(&self.write).execute("UPDATE held SET asked=1, note=? WHERE eco=? AND package=? AND version=?", [note, eco, package, version])?;
+        let n = lock(&self.write).execute("UPDATE held SET asked=1, note=?, last=unixepoch() WHERE eco=? AND package=? AND version=?", [note, eco, package, version])?;
         self.tell();
         Ok(n > 0)
     }

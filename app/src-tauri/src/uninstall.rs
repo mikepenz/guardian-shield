@@ -55,7 +55,7 @@ pub async fn uninstall() -> Result<Value> {
         guardian_log::warn!("not removed: {e}");
         // Back to how it was, as far as the service is still there.
         if service::is_running() {
-            if connected && let Err(e) = setup_apply() {
+            if connected && let Err(e) = setup_apply(None) {
                 guardian_log::error!("the tools could not be connected again: {e}");
             }
             if let Some(strict) = hooked && let Err(e) = write_commit_check(true, strict) {

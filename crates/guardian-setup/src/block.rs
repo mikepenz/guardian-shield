@@ -9,7 +9,7 @@ pub struct Block {
 impl Block {
     /// `text` must not have this block yet.
     pub fn add(&self, text: &str, lines: &[String], top: bool) -> String {
-        let block = format!("{}\n{}\n{}", self.start, lines.join("\n"), self.end);
+        let block = self.with(lines);
         match text {
             _ if top => format!("{block}\n{text}"),
             "" => format!("{block}\n"),
@@ -17,6 +17,15 @@ impl Block {
             // Without a line break at the end as well, which tells `remove` to take back the one before the block.
             t => format!("{t}\n{block}"),
         }
+    }
+
+    /// Whether the block with exactly these lines stands in the text, wherever that is.
+    pub fn holds(&self, text: &str, lines: &[String]) -> bool {
+        text.contains(&self.with(lines))
+    }
+
+    fn with(&self, lines: &[String]) -> String {
+        format!("{}\n{}\n{}", self.start, lines.join("\n"), self.end)
     }
 
     /// The text without the block. `None` when only a part of the block is left.

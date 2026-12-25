@@ -15,7 +15,7 @@ use guardian_core::{
     advisory::{Advisory, update_to},
     policy::{Approval, Trust},
     store::RULES_FOR,
-    store::{Finding, acting},
+    store::{Finding, Waiting, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
 use guardian_registry::by_id;
@@ -54,6 +54,10 @@ enum Command {
     History { days: i64 },
 
     KeepWaiting { ecosystem: String, package: String, version: String },
+    /// Takes everything off the list of approvals, without a decision.
+    ClearWaiting,
+    /// Takes the failed downloads of one program off the list, or all of them.
+    ForgetFailed { program: Option<String> },
     Allow { ecosystem: String, package: String, version: String },
     AllowAll { minutes: i64 },
     Resume,
@@ -289,6 +293,14 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.keep_waiting(&ecosystem, &package, &version)?;
             done
         }
+        Command::ClearWaiting => {
+            store.clear_waiting(now)?;
+            done
+        }
+        Command::ForgetFailed { program } => {
+            store.forget_untrusted(program.as_deref())?;
+            done
+        }
         Command::Allow { ecosystem, package, version } => {
             store.approve(&Approval { eco: Some(eco(&ecosystem)?), package: Some(package), version: Some(version), expires: None })?;
             done
@@ -385,8 +397,16 @@ fn paused_until(store: &Store, now: i64) -> Result<Option<i64>, Error> {
     Ok(all.filter_map(|(_, a)| a.expires).max())
 }
 
+/// What waits for a person: without what they took off the list and was not asked for since.
+fn pending(store: &Store, now: i64) -> Result<Vec<Waiting>, Error> {
+    let cleared = store.cleared()?;
+    let mut all = store.waiting(now)?;
+    all.retain(|w| w.at > cleared);
+    Ok(all)
+}
+
 fn overview(store: &Store, now: i64) -> Result<Value, Error> {
-    let waiting = store.waiting(now)?;
+    let waiting = pending(store, now)?;
     let since = now - DAY;
     let rows = store.query(
         "SELECT eco, (at - ?1) / 3600, result IN ('ok','warn'), result, COUNT(*), SUM(bytes) FROM event
@@ -432,7 +452,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     status["off"] = store.policy().off.into();
     status["paused_until"] = paused_until(store, now)?.into();
     Ok(json!({
-        "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "bytes": bytes, "waiting": waiting, "blocked": blocked, "not_set_up": control::not_set_up(store, now - DAY)?,
+        "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "bytes": bytes, "waiting": waiting, "blocked": blocked, "cleared": store.cleared()?, "not_set_up": control::not_set_up(store, now - DAY)?,
         "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
@@ -553,7 +573,7 @@ fn find_owners(store: &Store) -> Result<(), Error> {
 
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
 fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
-    let waiting: Vec<_> = store.waiting(now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
+    let waiting: Vec<_> = pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
     let bad = store.query(
         "SELECT eco, package, version, project, result, MAX(at) FROM event WHERE at > ?1 AND result IN ('malware','bad-signature') GROUP BY 1,2,3",
         [since],
@@ -925,6 +945,33 @@ mod tests {
         assert_eq!(tools(), ["npm"], "only the one for Maven: the other works now, and Gradle's was long ago");
         store.record(refused(10, "npm", "npm"));
         assert_eq!(tools(), ["npm", "npm"], "refused again after that download");
+    }
+
+    #[test]
+    fn a_cleared_list_stays_undecided_and_fills_again_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let waiting = || run(json!({ "command": "overview" }))["waiting"].as_array().unwrap().iter().map(|w| (w["version"].clone(), w["asked"].clone())).collect::<Vec<_>>();
+        let failed = || run(json!({ "command": "overview" }))["not_set_up"].as_array().unwrap().len();
+        store.record(event("a", "1.1.0", "too-new", Some(now() - DAY)));
+        for tool in ["zsh > curl", "curl", "zsh > java"] {
+            store.record(Event { result: "untrusted", detail: "registry.example".into(), tool: tool.into(), ..event("", "", "ok", None) });
+        }
+        assert_eq!((waiting().len(), failed()), (1, 3));
+
+        run(json!({ "command": "clear-waiting" }));
+        assert_eq!(waiting(), []);
+        assert_eq!(run(json!({ "command": "notices", "since": 0 }))["waiting"], json!([]));
+        assert!(run(json!({ "command": "settings" }))["approvals"].as_array().unwrap().is_empty(), "nothing was allowed");
+        // Only listed again, so nobody asked for it.
+        store.record(Event { at: now() + 5, ..event("a", "1.1.0", HELD, Some(now() - DAY)) });
+        assert_eq!(waiting(), [(json!("1.1.0"), json!(false))]);
+
+        run(json!({ "command": "forget-failed", "program": "curl" }));
+        assert_eq!(failed(), 1);
+        run(json!({ "command": "forget-failed", "program": null }));
+        assert_eq!(failed(), 0);
     }
 
     #[test]

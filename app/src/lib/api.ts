@@ -16,7 +16,9 @@ export interface Folder { path: string; name: string; part_of: string; kind: '' 
 export interface Overview {
   now: number; folders?: Folder[];
   status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number };
-  lanes: Lane[]; bytes?: number; waiting: Waiting[]; blocked: Blocked[]; not_set_up: { tool: string; project: string; host: string; at: number }[];
+  lanes: Lane[]; bytes?: number; waiting: Waiting[]; blocked: Blocked[];
+  /** When the list of approvals was last cleared. Missing while an older service runs. */
+  cleared?: number; not_set_up: { tool: string; project: string; host: string; at: number }[];
   problems: number; fixable: number; malware: Problem[];
 }
 export interface Package {
