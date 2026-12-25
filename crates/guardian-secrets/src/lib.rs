@@ -145,31 +145,6 @@ fn look(source: &dyn Source, file: PathBuf, report: &mut Report) {
     }
 }
 
-/// The secrets in the usual settings files below `home` and in the `.env` files at the top of one project, to recognise
-/// them when they turn up elsewhere. They are only kept in memory: whoever calls this must never print or store one.
-/// What is short or an ordinary word is left out, since it would turn up by chance.
-pub fn known(home: &Path, project: &Path) -> Vec<String> {
-    let mut all = Vec::new();
-    let in_project: Vec<PathBuf> = files::in_folder(project, &mut Vec::new());
-    for &source in ALL {
-        for place in source.places() {
-            let found = match place {
-                Place::File(path) => vec![home.join(path)],
-                // Only private keys lie there, which are told by their form.
-                Place::FilesIn(_) => Vec::new(),
-                Place::InProjects(wanted) => in_project.iter().filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(wanted)).cloned().collect(),
-            };
-            for file in found {
-                let Ok(Some(read)) = files::read(&file) else { continue };
-                all.extend(source.find(&read.text).unwrap_or_default().into_iter().map(|h| h.secret).filter(|s| values::is_telling(s)));
-            }
-        }
-    }
-    all.sort();
-    all.dedup();
-    all
-}
-
 /// FNV-1a, which unlike the standard hasher gives the same answer in every build.
 fn id(source: &str, file: &Path, key: &str, nth: usize) -> String {
     let parts = [file.as_os_str().as_encoded_bytes(), key.as_bytes(), &nth.to_le_bytes()];

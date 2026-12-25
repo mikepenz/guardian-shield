@@ -64,6 +64,9 @@ enum Command {
     Rule { kind: String, ecosystem: String, pattern: String, on: bool },
     Set { key: String, value: i64 },
     Protection { on: bool },
+    /// The check for secrets before commits, or the one of commits that skip hooks. The app changes the settings of Git,
+    /// which are the person's. This checks who agreed and keeps it in the history.
+    CommitCheck { skipped: bool, on: bool },
     /// The fingerprints known to macOS, if only those may confirm. Without them, the password of the Mac counts as well.
     /// With a PIN, only that one counts.
     ConfirmWith { fingerprints: Option<String>, pin: Option<String> },
@@ -358,6 +361,11 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
                 pin::set(store, pin.as_deref(), how)?;
             }
             store.set_rule(FINGERPRINTS, fingerprints.as_deref().unwrap_or_default(), "confirm-with", how)?;
+            done
+        }
+        Command::CommitCheck { skipped, on } => {
+            let what = if skipped { "commits that skip hooks" } else { "commits" };
+            store.audit("commit-check", &format!("{what} are {}", if on { "checked" } else { "not checked" }))?;
             done
         }
         Command::Protection { on } => {

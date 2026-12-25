@@ -252,14 +252,3 @@ fn keeps_what_files_say_out_of_commands() {
         assert!(!copied.contains("rm -rf") && !copied.contains("$(") && !copied.contains('`'), "{copied}");
     }
 }
-
-#[test]
-fn secrets_to_recognise_again_are_only_the_telling_ones() {
-    let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    write(home.path(), ".netrc", &format!("machine example.org login me password {A}\nmachine other login me password secretsecretsecret\n"));
-    write(home.path(), ".ssh/id_rsa", &pem("RSA ", A));
-    write(project.path(), ".env", &format!("DB_PASSWORD={B}\nSHORT_TOKEN=a1b2c3\nAPI_SECRET=lowercaseonlywords\n"));
-    write(project.path(), ".env.example", &format!("OTHER_PASSWORD={A}{B}\n"));
-    write(project.path(), "deeper/.env", &format!("OTHER_PASSWORD={A}{B}\n"));
-    assert_eq!(known(home.path(), project.path()), [A, B]);
-}

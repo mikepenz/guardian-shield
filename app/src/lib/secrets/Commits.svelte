@@ -107,9 +107,9 @@
 <section class="sec">
   <header><h3>What it catches</h3></header>
   <div class="card">
-    <div class="row"><span class="m"><b>Stops a commit</b><small>Tokens of a known form, private keys, and secrets that are in your settings files at that moment</small></span></div>
+    <div class="row"><span class="m"><b>Stops a commit</b><small>Tokens of a known form and private keys</small></span></div>
     <div class="row"><span class="m"><b>Only warns</b><small>Google API keys and added .env files</small></span></div>
-    <div class="row"><span class="m"><b>What it can’t do</b><small>It prevents accidents, not intent: a program that runs as you can get around it. Some apps bring their own Git and may never call it. Changes made on the web are not checked. Only what a commit adds is looked at, and no provider is asked whether a token is real.</small></span></div>
+    <div class="row"><span class="m"><b>What it can’t do</b><small>It prevents accidents, not intent: a program that runs as you can get around it. Some apps bring their own Git and may never call it. Changes made on the web are not checked. Passwords without a known form are not recognised. Only what a commit adds is looked at, and no provider is asked whether a token is real.</small></span></div>
   </div>
 </section>
 

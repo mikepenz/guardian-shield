@@ -185,19 +185,6 @@ fn warnings_and_what_is_already_there_do_not_stop() {
 }
 
 #[test]
-fn a_secret_of_the_settings_files_is_recognised() {
-    let Some(lab) = Lab::new(false) else { return };
-    let password = format!("{}{}", "Qz7vK9mWp2", "Rt4Yb8Nc3H");
-    lab.write("repo/.gitignore", ".env\n");
-    lab.write("repo/.env", &format!("DB_PASSWORD={password}\n"));
-    lab.write("repo/db.js", &format!("const db = connect('{password}')\n"));
-    lab.sh("repo", &["add", "-A"]);
-    let done = lab.git("repo", &["commit", "-q", "-m", "x"]);
-    assert!(!done.ok && done.said.contains("db.js:1  secret from your settings files") && !done.said.contains(&password[2..]), "{}", done.said);
-    assert!(!lab.told()[0].to_string().contains(&password[2..]));
-}
-
-#[test]
 fn never_locks_a_person_out() {
     let Some(lab) = Lab::new(true) else { return };
     let change = |n: u32| {

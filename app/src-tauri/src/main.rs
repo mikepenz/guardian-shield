@@ -435,21 +435,24 @@ async fn commit_check() -> Result<Value> {
     Ok(json!({ "on": on, "strict": strict, "current": current, "problem": problem, "preview": preview(false), "strict_preview": preview(true), "gits": gits }))
 }
 
-/// Changes Git's settings as shown before. Turning it off leaves them as they were.
+/// Changes Git's settings as shown before. Checking less needs a person.
 #[tauri::command]
-fn set_commit_check(on: bool, strict: bool) -> Result<()> {
+async fn set_commit_check(on: bool, strict: bool) -> Result<()> {
+    use guardian_setup::git_hook::{self, State};
+    let was_strict = matches!(git_hook::state(&git_hook::Places::of(&home()?), Path::new(guardian_setup::FOLDER)), State::On { strict: true, .. });
+    let command = json!({ "command": "commit-check", "skipped": on && (strict || was_strict), "on": on && (strict || !was_strict) });
+    match service::act(command).await {
+        // It can always be turned off, like protection.
+        Err(e) if on || e != "not-running" => return Err(e),
+        _ => write_commit_check(on, strict),
+    }
+}
+
+/// Never asks the person. Turning it off leaves Git's settings as they were.
+fn write_commit_check(on: bool, strict: bool) -> Result<()> {
     use guardian_setup::git_hook;
     let places = git_hook::Places::of(&home()?);
-    let folder = Path::new(guardian_setup::FOLDER);
-    let done = if on {
-        // The service that came before this check does not publish this file.
-        if !folder.join(guardian_setup::COMMITS).exists() {
-            return Err("This needs the new background service. Update it first.".into());
-        }
-        git_hook::add(&places, folder, strict)
-    } else {
-        git_hook::remove(&places).map(drop)
-    };
+    let done = if on { git_hook::add(&places, Path::new(guardian_setup::FOLDER), strict) } else { git_hook::remove(&places).map(drop) };
     done.map_err(|e| e.to_string())?;
     guardian_log::info!(on, strict, "the check before commits was changed");
     Ok(())

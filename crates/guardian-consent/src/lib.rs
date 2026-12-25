@@ -44,6 +44,9 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         "name-project" | "import" | "imported" | "found-repositories" => None,
         // Stops more commits, or takes something off a list of the person.
         "disallow-secret" | "dismiss-stopped" => None,
+        "commit-check" if c["on"] == true => None,
+        "commit-check" if c["skipped"] == true => Some("let commits that skip hooks through unchecked".into()),
+        "commit-check" => Some("stop checking commits for secrets".into()),
         "allow-secret" if c["everywhere"] == true => Some("let a string that looks like a secret through in every commit".into()),
         "allow-secret" => Some("let a file be committed with what looks like a secret".into()),
         // Only makes a certificate that nobody trusts yet.
@@ -108,6 +111,8 @@ mod tests {
             json!({ "command": "allow-repository", "id": 1 }),
             json!({ "command": "repository-waits", "id": 1, "on": false }),
             json!({ "command": "cover-repositories", "ids": [1] }),
+            json!({ "command": "commit-check", "skipped": false, "on": false }),
+            json!({ "command": "commit-check", "skipped": true, "on": false }),
             json!({ "command": "allow-secret", "id": "a", "everywhere": false }),
             json!({ "command": "allow-secret", "id": "a", "everywhere": true }),
             json!({ "command": "something-new" }),
@@ -129,6 +134,7 @@ mod tests {
             json!({ "command": "allow-repository", "id": 1, "on": false }),
             json!({ "command": "repository-waits", "id": 1, "on": true }),
             json!({ "command": "commits" }),
+            json!({ "command": "commit-check", "skipped": true, "on": true }),
             json!({ "command": "disallow-secret", "id": "a" }),
             json!({ "command": "dismiss-stopped", "id": "a" }),
         ] {

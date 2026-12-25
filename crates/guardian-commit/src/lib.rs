@@ -10,7 +10,7 @@ mod scan;
 pub use allow::{Allowed, Ids};
 pub use git::Git;
 
-use std::{io, path::Path};
+use std::io;
 
 #[derive(Debug, Clone)]
 pub struct Finding {
@@ -42,15 +42,10 @@ pub struct Check {
 /// While these exist, a commit takes over what others made.
 const COMING_IN: [&str; 3] = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"];
 
-fn known(git: &Git, home: Option<&Path>, change: &diff::Change) -> Vec<String> {
-    let added = change.files.iter().any(|f| !f.added.is_empty());
-    home.filter(|_| added).map(|home| guardian_secrets::known(home, &git.dir)).unwrap_or_default()
-}
-
 /// What is staged for the next commit.
-pub fn staged(git: &Git, home: Option<&Path>) -> io::Result<Check> {
+pub fn staged(git: &Git) -> io::Result<Check> {
     let change = diff::read(git, &["diff", "--cached"])?;
-    let mut findings = scan::files(&change.files, &known(git, home, &change));
+    let mut findings = scan::files(&change.files);
     if findings.iter().any(|f| f.stop) {
         // What the other side of a merge brings in is not new.
         let known = history::holds(git, &COMING_IN, &findings)?;
@@ -69,7 +64,7 @@ const MOST: usize = 50;
 /// The stricter check, as Git is about to move a branch: `updates` are its lines of old value, new value and name.
 /// Only commits are checked that this person just made and that exist nowhere yet, on the branch that is checked out.
 /// Where that is in doubt, nothing is stopped.
-pub fn updates(git: &Git, home: Option<&Path>, updates: &str, now: i64) -> io::Result<Check> {
+pub fn updates(git: &Git, updates: &str, now: i64) -> io::Result<Check> {
     let is_id = |id: &str| id.len() >= 40 && id.bytes().all(|b| b.is_ascii_hexdigit()) && id.bytes().any(|b| b != b'0');
     let moves: Vec<(&str, &str, &str)> = updates
         .lines()
@@ -112,7 +107,7 @@ pub fn updates(git: &Git, home: Option<&Path>, updates: &str, now: i64) -> io::R
             Some(parent) => diff::read(git, &["diff-tree", "-r", parent, commit[0]])?,
             None => diff::read(git, &["diff-tree", "-r", "--root", "--no-commit-id", commit[0]])?,
         };
-        let mut findings = scan::files(&change.files, &known(git, home, &change));
+        let mut findings = scan::files(&change.files);
         findings.retain(|f| f.stop);
         if !findings.is_empty() {
             let mut from = vec!["--all", "--reflog", "ORIG_HEAD", "FETCH_HEAD"];

@@ -46,15 +46,14 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     let json = args.iter().any(|a| a == "--json");
     let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--json").collect();
     let folder = folder();
-    let home = std::env::var_os("HOME").map(PathBuf::from);
     let git = Git::new(std::env::current_dir()?);
     let check = match args[..] {
-        [] => guardian_commit::staged(&git, home.as_deref())?,
+        [] => guardian_commit::staged(&git)?,
         ["refs"] => {
             let mut updates = String::new();
             io::stdin().take(1 << 20).read_to_string(&mut updates)?;
             let now = std::time::UNIX_EPOCH.elapsed()?.as_secs();
-            guardian_commit::updates(&git, home.as_deref(), &updates, i64::try_from(now)?)?
+            guardian_commit::updates(&git, &updates, i64::try_from(now)?)?
         }
         ["ask", code, ref reason @ ..] if !reason.is_empty() => {
             ask(&folder, &json!({ "command": "ask-commit", "id": code, "reason": reason.join(" ") }))?;

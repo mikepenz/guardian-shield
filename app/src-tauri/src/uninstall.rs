@@ -1,7 +1,7 @@
 //! Takes Guardian Shield off this Mac. Until the administrator agrees, everything can be put back, and is, if the person
 //! cancels. After that nothing stops halfway: what macOS does not let go of is told at the end.
 
-use crate::{Result, as_admin, bridge, container, home, install_container, session, set_commit_check, setup_apply, setup_undo, switch, tools};
+use crate::{Result, as_admin, bridge, container, home, install_container, session, setup_apply, setup_undo, switch, tools, write_commit_check};
 use guardian_setup::{State, git_hook, service, skill::Skill};
 use serde_json::{Value, json};
 use std::{
@@ -46,7 +46,7 @@ pub async fn uninstall() -> Result<Value> {
     // Asks the person. While the extension runs without the service, no registry can be reached at all.
     switch(false).await?;
     GONE.store(true, Ordering::Release);
-    let removed = match set_commit_check(false, false).and_then(|()| setup_undo()) {
+    let removed = match write_commit_check(false, false).and_then(|()| setup_undo()) {
         Ok(()) if service::is_installed() => as_admin("service remove without-person", "Guardian Shield removes its background service, with its history and settings.").await,
         done => done,
     };
@@ -58,7 +58,7 @@ pub async fn uninstall() -> Result<Value> {
             if connected && let Err(e) = setup_apply() {
                 guardian_log::error!("the tools could not be connected again: {e}");
             }
-            if let Some(strict) = hooked && let Err(e) = set_commit_check(true, strict) {
+            if let Some(strict) = hooked && let Err(e) = write_commit_check(true, strict) {
                 guardian_log::error!("the check before commits could not be turned on again: {e}");
             }
             if stands_in && let Err(e) = install_container() {

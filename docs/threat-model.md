@@ -138,11 +138,11 @@ While containers run, the service compares the packet filter with its rules ever
 
 ## The check before commits
 
-Off until you turn it on. It then adds a marked block to your own Git settings, which Git 2.54 or newer runs before each commit, next to the hooks of a repository (`crates/guardian-setup/src/git_hook.rs`). It looks at the lines a commit adds for tokens with a known form, private keys, and secrets that are in your usual settings files or the `.env` files of the repository at that moment (`crates/guardian-commit`, `crates/guardian-secrets`). It stops the commit and says where and what, never the secret.
+Off until you turn it on. It then adds a marked block to your own Git settings, which Git 2.54 or newer runs before each commit, next to the hooks of a repository (`crates/guardian-setup/src/git_hook.rs`). It looks at the lines a commit adds for tokens with a known form and private keys (`crates/guardian-commit`, `crates/guardian-secrets`). It reads no settings files, so it does not recognise a password that looks like any other text. It stops the commit and says where and what, never the secret.
 
 **It prevents accidents, not intent.**
 
-- A program running as you can get around it: `--no-verify`, one setting that switches the hook off, other Git settings, or removing our lines. The stricter check, a second switch, also catches `--no-verify`, rebase and cherry-pick, but it is switched off the same way.
+- A program running as you can get around it: `--no-verify`, one setting that switches the hook off, other Git settings, or removing our lines. The stricter check, a second switch, also catches `--no-verify`, rebase and cherry-pick, but it is switched off the same way. Turning either off in the app needs your confirmation and is in the history, but that does not cover a program that edits the file.
 - It lets the commit through, with a warning where it can, when it cannot work: the program is missing or crashes, the service is down, or the list of what you allowed cannot be read. So it never locks you out of committing.
 - **Not covered:** Git older than 2.54. Apps that bring their own Git may not run it; Xcode, Fork and others were not tried. Commits made on a server, such as on the web. Secrets that are in the history already, in files over 2 MB, inside archives or binary files, or added to a file that Git takes for binary, also by a setting of the repository (new files of that kind are looked at). Encoded or split secrets, and formats it does not know.
 - The stricter check looks only at commits that the branch you are on gets, that exist nowhere else, carry your address and are from the last ten minutes. A commit dated by hand passes. So does everything when Git moves branches in ways it cannot tell apart. A rebase that moves a secret, which was committed unchecked, into a renamed file can be stopped.
@@ -160,7 +160,7 @@ Off until you turn it on. It then adds a marked block to your own Git settings, 
 | App log and app settings | your home folder | you and root |
 
 - Download events are pruned after 365 days. The record of which packages your projects used is not pruned by age. Logs rotate.
-- The secret scan runs only when you ask, as you. It shows where secrets are, not their values, and sends nothing (`crates/guardian-secrets`). With the check before commits on, the usual settings files are also read at each commit, to recognise their secrets; nothing of them is stored.
+- The secret scan runs only when you ask, as you. It shows where secrets are, not their values, and sends nothing (`crates/guardian-secrets`).
 - Of what stopped a commit, the repository, file, line, kind, a masked hint and fingerprints are kept for 30 days.
 - The problem report is text for you to read and copy. It filters log lines, and is not sent (`app/src-tauri/src/report.rs`). Read it before you post it.
 - Removal deletes `/Library/GuardianShield`, including the history, and the mirror logins. It restores tool settings only for the user who removes it.
