@@ -25,9 +25,12 @@
       <main>
         <article>
 <h1>Install</h1>
-<p class="lead">There is no download yet. You build the app from source and sign it yourself.</p>
+<p class="lead">Installing will be a download or one line, as soon as the first release is out.</p>
 
-<h2 id="requirements">Requirements</h2>
+<h2 id="release">With the first release</h2>
+<p>The first release will ship <b>signed and notarized packages</b>, so you can install Guardian Shield without Xcode, Rust or an Apple Developer account. Then this page will cover the download, its checks and how to update. Until then there is no download, and the app runs only when you build and sign it yourself, as described below.</p>
+
+<h2 id="requirements">Build from source: requirements</h2>
 <ul>
 <li>A Mac with Apple silicon, running macOS 15 or later.</li>
 <li>Xcode with its command line tools, and <a href="https://rustup.rs">rustup</a>. The Rust version is pinned in <code>rust-toolchain.toml</code>.</li>
@@ -36,7 +39,7 @@
 <li>Git 2.54 or newer, only for the <a href="secrets.html">check before commits</a>.</li>
 </ul>
 
-<h2 id="build">Build</h2>
+<h2 id="build">Build from source: steps</h2>
 <pre><code>git clone https://github.com/mikepenz/guardian-shield.git
 cd guardian-shield
 scripts/bundle.sh</code></pre>
@@ -54,7 +57,7 @@ scripts/bundle.sh</code></pre>
 <p>To use the command line tool in every terminal, open Settings and make <code>guardian</code> available, or run <code>guardian command install</code>.</p>
 
 <h2 id="update">Updating</h2>
-<p>There is no automatic updater and the code makes no update check. Build the new version, replace the app, and press <b>Update now</b> when the app asks. The service refuses an app that is older than the version it knows to be safe.</p>
+<p>There is no automatic updater and the code makes no update check. For now, build the new version, replace the app, and press <b>Update now</b> when the app asks. The service refuses an app that is older than the version it knows to be safe.</p>
 
 <h2 id="remove">Removing</h2>
 <p>In Settings, under Danger, or with <code>guardian service remove</code>. Removal takes back the trust in the certificate, restores the tool settings that were changed, and deletes <code>/Library/GuardianShield</code> with the history. The last page names anything that macOS did not let go of and how to remove it by hand.</p>
@@ -64,7 +67,7 @@ scripts/bundle.sh</code></pre>
       </main>
       <aside class="toc">
         <h3>On this page</h3>
-        <ul><li><a href="#requirements">Requirements</a></li><li><a href="#build">Build</a></li><li><a href="#first-run">First run</a></li><li><a href="#update">Updating</a></li><li><a href="#remove">Removing</a></li></ul>
+        <ul><li><a href="#release">With the first release</a></li><li><a href="#requirements">Build from source: requirements</a></li><li><a href="#build">Build from source: steps</a></li><li><a href="#first-run">First run</a></li><li><a href="#update">Updating</a></li><li><a href="#remove">Removing</a></li></ul>
         <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
       </aside>
     </div>

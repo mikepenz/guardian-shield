@@ -36,10 +36,10 @@
 
 <p>Malicious package versions are usually reported within days: a maintainer account is taken over, a bad version is published, and a report follows. Guardian Shield makes your tools wait for that report. A version younger than 7 days (you can change that) is refused until it is old enough, or until you allow it. A version that a public advisory lists as malware is refused, and no approval overrides that.</p>
 
-<div class="note"><b>Early software.</b> Version 0.0.1, macOS only, and there are no downloads yet: you build it yourself, with your own Apple signing identity. It runs a service as root and installs a certificate that your Mac trusts. Read the <a href="security.html">security page</a> before you install it.</div>
+<div class="note"><b>Early software.</b> Version 0.0.1, macOS only. Signed and notarized packages will come with the first release; until then you build it yourself. It runs a service as root and installs a certificate that your Mac trusts. Read the <a href="security.html">security page</a> before you install it.</div>
 
 <h2 id="quickstart">Quickstart</h2>
-<p><b>1. Build and install</b> the app (macOS 15 or later, Apple silicon; <a href="install.html">all steps</a>).</p>
+<p><b>1. Install the app</b> (macOS 15 or later, Apple silicon). The first release will be a signed and notarized package, and this step will become a download or one line here. Until then, <a href="install.html">build it from source</a>:</p>
 <pre><code>git clone https://github.com/mikepenz/guardian-shield.git
 cd guardian-shield
 scripts/bundle.sh</code></pre>

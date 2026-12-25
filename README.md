@@ -30,11 +30,11 @@
 | 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. |
 
 > [!WARNING]
-> **Early software, version 0.0.1.** There are no downloads yet: you build and sign it yourself. It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
+> **Early software, version 0.0.1.** Signed and notarized packages will come with the first release; until then you build and sign it yourself. It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
 
 ## Quickstart
 
-1. **Build the app** (macOS 15 or later, Xcode, Rust, Apple's [`container`](https://github.com/apple/container), and an Apple Developer team; [details](https://mikepenz.github.io/guardian-shield/install.html)).
+1. **Install the app.** The first release will be a signed and notarized package, and this step will become a download. Until then, build it from source (macOS 15 or later, Xcode, Rust, Apple's [`container`](https://github.com/apple/container), and an Apple Developer team; [details](https://mikepenz.github.io/guardian-shield/install.html)).
 
    ```sh
    git clone https://github.com/mikepenz/guardian-shield.git
@@ -52,7 +52,7 @@
    ```
 
 > [!NOTE]
-> The signing team of the author is fixed in the code, because the service accepts only an app signed by it. To build your own, replace the team id (`git grep 6H5PB3KS9X`) and set `IDENTITY` when you run the script.
+> Only for building from source: the signing team of the author is fixed in the code, because the service accepts only an app signed by it. To build your own, replace the team id (`git grep 6H5PB3KS9X`) and set `IDENTITY` when you run the script.
 
 ## Showcase
 
@@ -117,7 +117,8 @@ All pictures are made from the preview build of the app, with made-up data, by [
 ```sh
 scripts/cargo test --workspace      # Rust, with a faster nightly Cargo if present
 scripts/cargo clippy --workspace
-scripts/screenshots.sh              # preview build in a container, then the pictures in site/art
+scripts/screenshots.sh              # preview build in a container, then the screenshots in site/art
+python3 -I scripts/hero.py          # the banner, light and dark, in site/art
 ```
 
 The web part of the app is installed and built in a container, never on your Mac, with install scripts off. Our own Rust dependencies follow the rule the app enforces: nothing younger than 7 days (`.cargo/config.toml`).
