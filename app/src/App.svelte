@@ -14,6 +14,7 @@
   import Overview from './screens/Overview.svelte';
   import Packages from './screens/Packages.svelte';
   import Projects from './screens/Projects.svelte';
+  import Repositories from './screens/Repositories.svelte';
   import Secrets from './screens/Secrets.svelte';
   import Settings from './screens/Settings.svelte';
   import Setup from './screens/Setup.svelte';
@@ -25,7 +26,8 @@
   import ThisMac from './screens/ThisMac.svelte';
 
   const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['statistics', 'Statistics'], ['mac', 'This Mac'], ['secrets', 'Secrets'], ['agents', 'Agents']];
-  const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, secrets: Secrets, agents: Agents, settings: Settings, setup: Setup, history: History };
+  const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, secrets: Secrets, agents: Agents, settings: Settings, setup: Setup, history: History, repositories: Repositories };
+  const BELOW_SETTINGS: Screen[] = ['history', 'setup', 'repositories'];
   const open = (hash: string) => { const [screen, chosen] = hash.split(':'); if (screen in SCREENS) go(screen as Screen, chosen && decodeURIComponent(chosen)); };
   open(location.hash.slice(1));
   on('go', (screen) => open(String(screen)));
@@ -40,7 +42,7 @@
 </script>
 
 {#snippet item(id: Screen & keyof typeof ICONS, name: string, n = 0)}
-  <button class="nav" title={name} aria-current={screen === id || (id === 'settings' && ['history', 'setup'].includes(screen)) ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}{#key n}<i class="badge">{n}</i>{/key}{/if}</button>
+  <button class="nav" title={name} aria-current={screen === id || (id === 'settings' && BELOW_SETTINGS.includes(screen)) ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}{#key n}<i class="badge">{n}</i>{/key}{/if}</button>
 {/snippet}
 
 <div class="drag" data-tauri-drag-region></div>
@@ -69,7 +71,7 @@
     {/if}
   </nav>
   <main class="main">{#key screen}<div class="page" use:top>
-    {#if ['history', 'setup'].includes(screen) && app.running}<button class="btn sm ghost back" onclick={() => go('settings')}><Icon name="back" size={14} />Settings</button>{/if}
+    {#if BELOW_SETTINGS.includes(screen) && app.running}<button class="btn sm ghost back" onclick={() => go('settings')}><Icon name="back" size={14} />Settings</button>{/if}
     {#if outdated() && app.running && screen === 'overview'}<div class="callout held update"><Icon name="warn" /><span><b>One more step to finish the update.</b> A part of Guardian Shield is still the old version, so some screens don’t work yet.</span><button class="btn sm primary" disabled={app.updating} onclick={update}>{app.updating ? 'Updating…' : 'Update now'}</button></div>{/if}
     {#if app.data || ['setup', 'agents'].includes(screen)}<Current />{/if}</div>{/key}</main>
 </div>

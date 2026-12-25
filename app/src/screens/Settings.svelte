@@ -7,7 +7,7 @@
   import Choices from '../lib/settings/Choice.svelte';
   import Never from '../lib/settings/Never.svelte';
   import Mirrors from '../lib/settings/Mirrors.svelte';
-  import Repositories from '../lib/settings/Repositories.svelte';
+  import RepositoriesRow from '../lib/settings/RepositoriesRow.svelte';
   import Report from '../lib/settings/Report.svelte';
   import { accent, ACCENTS, setAccent } from '../lib/accent.svelte';
   import { glide } from '../lib/motion';
@@ -139,7 +139,7 @@
     </section>
   {/if}
   {#if s.denied}<Never denied={s.denied} />{/if}
-  <Repositories />
+  <RepositoriesRow />
   <Mirrors />
   <section class="sec">
     <header><h3>Your approval</h3></header>

@@ -1,6 +1,6 @@
 import { ask, call, explain, on, type Overview, type Setup, type Waiting } from './api';
 
-export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'agents' | 'settings' | 'setup' | 'history';
+export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'agents' | 'settings' | 'setup' | 'history' | 'repositories';
 export interface Sheet { title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; add: string[] }[]; done: (days: number) => unknown }
 
 export const app = $state({
