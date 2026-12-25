@@ -63,24 +63,35 @@ All pictures are made from the preview build of the app, with made-up data, by [
     <source media="(prefers-color-scheme: dark)" srcset="site/art/overview-dark.png">
     <img src="site/art/overview-light.png" width="860" alt="Overview: downloads of the last 24 hours by ecosystem, with the ones that waited or were blocked marked, and a list of what needs you">
   </picture>
+  <br>
+  <sub><b>Overview.</b> The last 24 hours, one lane per ecosystem. Amber waited, red was blocked.</sub>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/art/approvals-dark.png">
-    <img src="site/art/approvals-light.png" width="420" alt="Approvals: a version that waits, with its age and the choice to allow it, trust the package or block it">
+    <img src="site/art/approvals-light.png" width="860" alt="Approvals: a version that waits, with its age and the choice to allow it, trust the package or block it">
   </picture>
+  <br>
+  <sub><b>Approvals.</b> A new version waits. Allow this one, trust the package, or block it. Malware can never be approved.</sub>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/art/packages-dark.png">
-    <img src="site/art/packages-light.png" width="420" alt="Packages: everything your projects use, with known problems and the version that fixes each">
+    <img src="site/art/packages-light.png" width="860" alt="Packages: everything your projects use, with known problems and the version that fixes each">
   </picture>
+  <br>
+  <sub><b>Packages.</b> Everything your projects use, checked against new reports, with the version that fixes each problem.</sub>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/art/menu-bar-dark.png">
-    <img src="site/art/menu-bar-light.png" height="330" alt="The menu bar window asks about one package that waits">
+    <img src="site/art/menu-bar-light.png" width="380" alt="The menu bar window asks about one package that waits">
   </picture>
+  <br>
+  <sub><b>Menu bar.</b> One question at a time.</sub>
 </p>
 
 ---
