@@ -63,6 +63,9 @@ pub enum Severity {
 
 impl Advisory {
     pub fn affects(&self, eco: &dyn Ecosystem, version: &str) -> bool {
+        if !eco.is_version(version) {
+            return false;
+        }
         self.versions.iter().any(|v| v == version || eco.compare(v, version).is_eq())
             || self.ranges.iter().any(|(from, end)| {
                 (from.is_empty() || eco.compare(version, from).is_ge())
@@ -383,6 +386,17 @@ mod tests {
         assert_eq!(a.fixed_in(npm, "2.0.0"), None);
         let json = serde_json::to_string(a).unwrap();
         assert_eq!(Advisory { id: "GHSA-1".into(), ..serde_json::from_str(&json).unwrap() }, *a);
+    }
+
+    #[test]
+    fn swift_packages_are_matched_by_their_address_and_only_as_releases() {
+        let p = parse(br#"{"id":"GHSA-2","affected":[{"package":{"ecosystem":"SwiftURL","name":"github.com/emqx/CocoaMQTT"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"2.0.0"}]}]}]}"#).unwrap();
+        let (entry, swift) = (&p.entries[0], by_id("swift").unwrap());
+        assert_eq!((entry.eco.id(), entry.package.as_str()), ("swift", "github.com/emqx/cocoamqtt"));
+        assert!(entry.advisory.affects(swift, "1.9.9") && !entry.advisory.affects(swift, "2.0.0"));
+        for no_release in ["branch main @ f455c29", "commit f455c29", ""] {
+            assert!(!entry.advisory.affects(swift, no_release), "{no_release}");
+        }
     }
 
     #[test]

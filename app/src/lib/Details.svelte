@@ -2,6 +2,7 @@
   import { ask, type Details } from './api';
   import Compared from './details/Compared.svelte';
   import { counting } from './details/marks';
+  import Moved from './details/Moved.svelte';
   import Reports from './details/Reports.svelte';
   import Uses from './details/Uses.svelte';
   import Verdict from './details/Verdict.svelte';
@@ -14,7 +15,7 @@
   let scroller: HTMLElement | undefined = $state();
   let scrolled = $state(false);
   const before = document.activeElement as HTMLElement | null;
-  let reports = $state<Reports>();
+  let reports = $state<Reports>(), moved = $state<Moved>();
   // The panel is made new for every package, so what was asked for is there before the answer, and stays while it leaves.
   const { ecosystem, package: asked, version, project = '', advisory = '' } = app.details!;
   /** The reports that count in the project the panel was opened from. */
@@ -42,7 +43,7 @@
   const stop = (e: HTMLElement) => !(e instanceof HTMLInputElement && e.type === 'radio') || e === (box!.querySelector(`input[name="${e.name}"]:checked`) ?? box!.querySelector(`input[name="${e.name}"]`));
   function key(e: KeyboardEvent) {
     if (app.sheet) return;
-    if (e.key === 'Escape' && !reports?.dismiss()) close();
+    if (e.key === 'Escape' && !moved?.dismiss() && !reports?.dismiss()) close();
     if (e.key !== 'Tab' || !box) return;
     const all = [...box.querySelectorAll<HTMLElement>('button:not(:disabled), input')].filter(stop), active = document.activeElement!;
     let to = all.indexOf(active as HTMLElement) + (e.shiftKey ? -1 : 1);
@@ -73,7 +74,10 @@
     </header>
     <div class="scroll" tabindex="-1" bind:this={scroller} onscroll={() => (scrolled = scroller!.scrollTop > 0)}>
       {#if d}
-        {#if d.outside && d.version && !d.reports.length}<Compared {d} />{:else}<Verdict {d} {open} where={folder(project)} />{/if}
+        {#if d.moved}<Moved bind:this={moved} {d} />{/if}
+        <!-- A clean verdict below a warning would read as all clear. -->
+        {#if d.check && !d.reports.length}<Compared {d} />{:else if !d.moved?.open || d.reports.length}<Verdict {d} {open} where={folder(project)} />{/if}
+        {#if d.outside && !d.check}<p class="after">This comes from its Git server, not through Guardian Shield. It is only looked at afterwards, in lockfiles, so it is never blocked or made to wait.</p>{/if}
         <div class="actions">
           {#if d.version && open.length}
             <button class="btn primary main-act" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
@@ -111,6 +115,8 @@
   .ns { font: 500 16px var(--sans); color: var(--text-2); }
   .scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 20px 20px; }
   .scroll:focus { outline: 0; }
+  .after { margin-top: 10px; color: var(--text-2); font-size: 13px; text-wrap: pretty; }
+  .scroll :global(section + section) { margin-top: 16px; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
   .actions .btn { min-height: 36px; }
   .main-act { flex: 1; }

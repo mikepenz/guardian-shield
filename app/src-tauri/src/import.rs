@@ -2,7 +2,7 @@
 //! service, so it reads nothing that the person could not read, and macOS can ask before it opens a private folder.
 
 use crate::{APP, service};
-use guardian_import::{Download, Item, Progress, Read256, Repository};
+use guardian_import::{Download, Item, Progress, Read256, Repository, Stamped};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -135,7 +135,7 @@ fn look(app: &AppHandle) -> Result<(), String> {
             let _ = app.emit("import", json!({ "folders": p.folders, "lockfiles": p.lockfiles, "packages": p.packages }));
         }
     };
-    let guardian_import::Found { mut items, repositories } = guardian_import::projects(&import.folders, &STOP, &tell);
+    let guardian_import::Found { mut items, stamps, repositories } = guardian_import::projects(&import.folders, &STOP, &tell);
     items.extend(guardian_import::caches(&home, &STOP));
     // Half a list would make the service believe that the rest is gone.
     if STOP.load(Ordering::Relaxed) {
@@ -150,6 +150,14 @@ fn look(app: &AppHandle) -> Result<(), String> {
     import.packages = groups.values().map(|(_, pins)| pins.len()).sum();
     for ((ecosystem, project), (at, pins)) in groups {
         tauri::async_runtime::block_on(service::ask(json!({ "command": "import", "ecosystem": ecosystem, "project": project, "at": at, "pins": pins })))?;
+    }
+    // All of an ecosystem at once, so that no project counts as seen before another. An older service does not know this.
+    let mut of = HashMap::<&str, Vec<&Stamped>>::new();
+    stamps.iter().for_each(|s| of.entry(s.ecosystem).or_default().push(s));
+    for (ecosystem, found) in of {
+        if let Err(e) = tauri::async_runtime::block_on(service::ask(json!({ "command": "stamps", "ecosystem": ecosystem, "found": found }))) {
+            guardian_log::warn!("the service was not told what versions stand for: {e}");
+        }
     }
     tauri::async_runtime::block_on(service::ask(json!({ "command": "imported" })))?;
     import.at = UNIX_EPOCH.elapsed().ok().map(|d| d.as_secs());

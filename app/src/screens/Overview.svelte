@@ -13,6 +13,7 @@
   const malware = $derived(d.blocked.filter((b) => b.reason === 'malware' && d.now - b.at < 86_400).length);
   const rows = $derived([
     ...d.malware.map((m) => ({ title: `${m.package} is malware`, text: m.projects.map(folder).join(', ') || m.version, go: () => go('packages', '', 'problem') })),
+    ...(d.moved ?? []).slice(0, 3).map((m) => ({ title: `${m.package} ${m.version} moved`, text: 'The same version now stands for other code. Don’t update yet', go: () => (app.details = m) })),
     ...(d.differing ?? []).slice(0, 3).map((f) => ({ title: `${f.package} differs`, text: 'The downloaded file is not the one listed. It was not blocked', go: () => (app.details = f) })),
     ...waiting.slice(0, 4).map((w) => ({ title: w.package, text: w.fixes.length ? 'Fixes a known problem' : w.why === 'other-signer' ? 'Signed with a new key' : w.why ? 'Not signed' : w.published ? `Came out ${ago(w.published, d.now)}` : 'Has no known publish date', go: () => go('approvals', w.id) })),
     ...(d.problems ? [{ title: `${plural(d.problems, 'package has', 'packages have')} known problems`, text: d.fixable === d.problems ? 'All have a fixed version' : `${d.fixable.toLocaleString('en-US')} have a fixed version`, go: () => go('packages', '', 'problem') }] : []),
@@ -23,6 +24,7 @@
     isOff() ? 'Protection is off.'
       : d.status.paused_until ? `The ${d.status.wait_days}-day wait is paused.`
       : d.malware.length ? `${words(d.malware.length, 'package is', 'packages are')} malware.`
+      : d.moved?.length ? `${words(d.moved.length, 'version has', 'versions have')} moved.`
       : waiting.length ? `${words(waiting.length, 'package is', 'packages are')} waiting for you.`
       : d.problems ? `${words(d.problems, 'package has', 'packages have')} known problems.`
       : d.differing?.length ? `${words(d.differing.length, 'download is', 'downloads are')} not as listed.`
@@ -32,6 +34,7 @@
     isOff() ? 'Packages download unchecked, malware included.'
       : d.status.paused_until ? `New versions come through until ${clock(d.status.paused_until)}. Known malware is still blocked.`
       : d.malware.length ? 'They were downloaded before this was known. Look at them first.'
+      : d.moved?.length ? 'A released version should never change. Look before you update.'
       : (total ? `${plural(total, 'download')} came through checked in the last 24 hours.` : 'No package was downloaded in the last 24 hours.')
         + (malware ? ` ${words(malware, 'malware download was', 'malware downloads were')} stopped.` : ''));
   const label = (hours: number) => clock(d.now - hours * 3600);
@@ -58,7 +61,7 @@
         <div class="axis"><span></span><div>{#each [24, 12] as h}<span>{label(h)}</span>{/each}<em>Now</em></div><span></span></div>
       </div>
       <div class="key"><span><i></i>Checked and passed</span><span><i class="h"></i>Had to wait</span><span><i class="b"></i>Blocked</span></div>
-      <p class="key">Swift packages and container images aren’t protected yet.{d.lanes.some((l) => l.id === 'homebrew') ? ' Homebrew’s apps (casks) are only compared after the download, never blocked.' : ''}</p>
+      <p class="key">Swift packages are only checked afterwards, from the lockfiles in your project folders.{d.lanes.some((l) => l.id === 'homebrew') ? ' Homebrew’s apps (casks) are only compared after the download, never blocked.' : ''} Container images aren’t protected yet.</p>
     </section>
   </div>
   <div>

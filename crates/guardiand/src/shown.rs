@@ -11,7 +11,8 @@ pub fn shown(store: &Store) -> Result<Vec<&'static dyn Ecosystem>, Error> {
             all.push(*e);
         }
     }
-    if all.is_empty() {
+    // What never passes through us says nothing about what is downloaded on this Mac.
+    if !all.iter().any(|e| e.passes_through()) {
         all.extend(ALL.iter().filter(|e| e.shown_at_first()));
     }
     Ok(all)

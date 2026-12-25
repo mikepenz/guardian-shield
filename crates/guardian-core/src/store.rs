@@ -3,9 +3,11 @@
 mod commits;
 mod downloads;
 mod repositories;
+mod stamps;
 
 pub use commits::{Passed, Stopped};
 pub use downloads::{Compared, Download};
+pub use stamps::{Moved, Sight, Stamped};
 pub use repositories::{Decision, Repository};
 
 use crate::{
@@ -227,6 +229,7 @@ impl Store {
         write.execute_batch(repositories::SCHEMA)?;
         write.execute_batch(commits::SCHEMA)?;
         write.execute_batch(downloads::SCHEMA)?;
+        write.execute_batch(stamps::SCHEMA)?;
         // A project had the version once and its lockfile has another one now. Newer than the first databases.
         if write.prepare("SELECT gone FROM used").is_err() {
             write.execute_batch("ALTER TABLE used ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")?;
@@ -822,6 +825,9 @@ impl Store {
             [project],
         )?;
         let removed = tx.execute(&format!("DELETE FROM used WHERE {HARMLESS}"), [project])?;
+        // What its versions stood for stays, without the name.
+        tx.execute("INSERT INTO stamp SELECT eco, package, version, stands_for, '', seen, dated FROM stamp WHERE project=? ON CONFLICT DO UPDATE SET seen=MIN(seen, excluded.seen), dated=MIN(dated, excluded.dated)", [project])?;
+        tx.execute("DELETE FROM stamp WHERE project=?", [project])?;
         tx.commit()?;
         drop(c);
         if removed > 0 {

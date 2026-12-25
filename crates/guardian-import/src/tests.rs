@@ -398,3 +398,27 @@ fn no_login_of_any_tool_is_kept() {
         assert!(!format!("{r:?}{}", r.address).contains("SECRET"), "{r:?}");
     }
 }
+
+#[test]
+fn a_lockfile_of_xcode_belongs_to_the_folder_of_the_project() {
+    let (_dir, root) = folder();
+    let resolved = |commit: &str| format!(r#"{{"pins":[{{"identity":"a","kind":"remoteSourceControl","location":"https://github.com/x/a.git","state":{{"revision":"{commit}","version":"1.0.0"}}}}],"version":3}}"#);
+    let (a, b) = ("a".repeat(40), "b".repeat(40));
+    // Xcode without Git, Xcode in a Git repository, a package.
+    let files = [
+        ("bare/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", &a),
+        ("repo/ios/App.xcworkspace/xcshareddata/swiftpm/Package.resolved", &b),
+        ("repo/lib/Package.resolved", &a),
+    ];
+    for (file, commit) in files {
+        write(&root, file, &resolved(commit));
+    }
+    write(&root, "repo/.git/HEAD", "");
+    age(&root, files[2].0, 100);
+    let swift = [guardian_registry::by_id("swift").unwrap()];
+    let found = projects_in(&swift, std::slice::from_ref(&root), &AtomicBool::new(false), &|_| {});
+    assert_eq!(owners(&found.items, &root), pairs(&[("github.com/x/a", "bare"), ("github.com/x/a", "repo")]));
+    let stamps: Vec<_> = found.stamps.iter().map(|s| (Path::new(&s.project).strip_prefix(&root).unwrap().to_str().unwrap(), &s.stands_for, s.at == 100)).collect();
+    assert_eq!(stamps, [("bare", &a, false), ("repo", &a, true), ("repo", &b, false)]);
+    assert!(found.repositories.is_empty(), "a server of Git is nothing to check downloads of");
+}

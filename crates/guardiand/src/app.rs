@@ -15,7 +15,7 @@ use guardian_core::{
     advisory::{Advisory, update_to},
     policy::{Approval, Trust},
     store::RULES_FOR,
-    store::{Download, Finding, Waiting, acting},
+    store::{Download, Finding, Moved, Stamped, Waiting, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
 use guardian_registry::by_id;
@@ -47,6 +47,10 @@ enum Command {
     Imported,
     /// Every download that did not pass through us and is on the Mac now, to compare with the list of its source.
     Downloads { ecosystem: String, files: Vec<Download> },
+    /// What versions stand for according to all lockfiles that were just read, at once, so none counts as seen first.
+    Stamps { ecosystem: String, found: Vec<Stamped> },
+    /// Says that what a moved version stands for now is fine, or without a reason that it is not.
+    MovedFine { ecosystem: String, package: String, version: String, stands_for: Vec<String>, reason: Option<String> },
     /// Names a project folder. Without `part_of`, what it belongs to stays as it is.
     NameProject { path: String, name: String, part_of: Option<String> },
     /// Marks an advisory as not relevant for a project, or without a reason as relevant again.
@@ -260,6 +264,19 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             downloads(store, &ecosystem, files, now)?;
             done
         }
+        Command::Stamps { ecosystem, found } => {
+            stamps(store, &ecosystem, found, now)?;
+            done
+        }
+        Command::MovedFine { ecosystem, package, version, stands_for, reason } => {
+            let eco = by_id(&ecosystem).ok_or("unknown ecosystem")?;
+            let reason = reason.map(|r| r.trim().chars().filter(|c| !c.is_control()).take(200).collect::<String>());
+            if reason.as_deref() == Some("") {
+                return Err("A reason is needed".into());
+            }
+            store.moved_fine(eco, &eco.normalize(&package), &version, &stands_for, reason.as_deref(), now)?;
+            done
+        }
         Command::Imported => {
             store.imported(now)?;
             done
@@ -427,6 +444,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     let bytes: i64 = rows.iter().filter(|r| r.2).map(|r| r.5).sum();
     let lanes: Vec<Value> = shown(store)?
         .iter()
+        .filter(|e| e.passes_through())
         .map(|e| {
             let (mut bars, mut marks) = ([0i64; 24], Vec::new());
             for (_, hour, passed, result, n, _) in rows.iter().filter(|r| r.0 == e.id()) {
@@ -461,7 +479,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "bytes": bytes, "waiting": waiting, "blocked": blocked, "cleared": store.cleared()?, "not_set_up": control::not_set_up(store, now - DAY)?,
         "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
-        "differing": differing(store, 0)?, "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
+        "differing": differing(store, 0)?, "moved": moved(store, 0)?, "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
     }))
 }
 
@@ -595,6 +613,25 @@ fn differing(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
     Ok(store.differing(since)?.into_iter().map(|(ecosystem, package, version)| json!({ "name": by_id(&ecosystem).map(|e| e.name()), "ecosystem": ecosystem, "package": package, "version": version })).collect())
 }
 
+/// The versions that lockfiles say something new about.
+fn stamps(store: &Store, ecosystem: &str, found: Vec<Stamped>, now: i64) -> Result<(), Error> {
+    let eco = by_id(ecosystem).ok_or("unknown ecosystem")?;
+    let fits = |s: &str, most: usize| !s.is_empty() && s.len() <= most && !s.chars().any(char::is_control);
+    let found: Vec<_> = found
+        .into_iter()
+        .take(50_000)
+        .map(|s| Stamped { package: eco.normalize(&s.package), ..s })
+        .filter(|s| fits(&s.project, 4096) && fits(&s.package, 200) && fits(&s.version, 64) && eco.is_version(&s.version) && fits(&s.stands_for, 128))
+        .collect();
+    Ok(store.remember_stamps(eco, &found, now)?)
+}
+
+/// Versions that wait for a person because they stand for something else now, found so since this moment.
+fn moved(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
+    let news = |m: &Moved| m.open() && m.sights.iter().skip(1).any(|s| s.fine.is_none() && s.seen > since);
+    Ok(store.moved(None)?.iter().filter(|m| news(m)).map(|m| json!({ "name": name(&m.ecosystem), "ecosystem": m.ecosystem, "package": m.package, "version": m.version })).collect())
+}
+
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
 fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     let waiting: Vec<_> = pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
@@ -606,7 +643,7 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     let alerts = store.query("SELECT eco, package, version, advisory, malware FROM alert WHERE at > ?1 AND done = 0", [since], |r| {
         Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? }))
     })?;
-    Ok(json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "differing": differing(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
+    Ok(json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
         "changed_outside": store.changed_outside()?.is_some_and(|t| t > since),
         // Not if a person turned it off here.
@@ -658,8 +695,19 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
             }
         }
     }
+    let moved: Vec<_> = store.moved(None)?.into_iter().filter(Moved::open).collect();
     let mut total = rows.len();
     if state == "all" {
+        // Before what is fine, so that a long list does not cut a moved version off.
+        for m in &moved {
+            let mut projects: Vec<String> = m.sights.iter().flat_map(|s| s.projects.clone()).collect();
+            projects.sort_unstable();
+            projects.dedup();
+            let listed = |r: &Value| r["ecosystem"] == m.ecosystem && r["package"] == m.package && r["version"] == m.version;
+            if fits(&m.ecosystem, &m.package, &projects) && !rows.iter().any(listed) {
+                rows.push(json!({ "ecosystem": m.ecosystem, "name": name(&m.ecosystem), "package": m.package, "version": m.version, "projects": projects, "state": "ok" }));
+            }
+        }
         let known: std::collections::HashSet<String> = rows.iter().map(|r| format!("{} {} {}", r["ecosystem"], r["package"], r["version"])).collect();
         let used = store.query(
             "SELECT eco, package, version, json_group_array(project), MAX(last), COUNT(*) OVER () FROM used
@@ -679,8 +727,15 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
     for row in &mut rows {
         let text = |k: &str| row[k].as_str().unwrap_or_default().to_owned();
         let (eco, package, version) = (text("ecosystem"), text("package"), text("version"));
-        if let Some(eco) = by_id(&eco).filter(|e| e.is_outside(&package)) {
+        let Some(eco) = by_id(&eco) else { continue };
+        if eco.outside().is_some() && eco.is_outside(&package) {
             row["check"] = json!(store.compared(eco, &package, &version)?);
+        }
+        if !eco.is_version(&version) {
+            row["unversioned"] = true.into();
+        }
+        if moved.iter().any(|m| m.ecosystem == eco.id() && m.package == package && m.version == version) {
+            row["moved"] = true.into();
         }
     }
     let count = |sql: &str| store.query(sql, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)));
@@ -710,10 +765,19 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     )?;
     let marked: Vec<_> = store.irrelevant()?.into_iter().filter(|i| i.ecosystem == eco.id() && i.package == package)
         .map(|i| json!({ "project": i.project, "advisory": i.advisory, "reason": i.reason })).collect();
-    // Downloads that went past us can be compared, but neither blocked nor made to wait.
+    // What went past us can be looked at, but neither blocked nor made to wait.
     let outside = eco.is_outside(&package);
-    let check = if outside && !version.is_empty() { Some(store.compared(eco, &package, version)?) } else { None };
-    Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
+    let check = if outside && eco.outside().is_some() && !version.is_empty() { Some(store.compared(eco, &package, version)?) } else { None };
+    let moved = store.moved(Some((eco.id(), &package, version)))?.pop().map(|m| {
+        let mut seen = json!(m);
+        for (i, later) in m.sights.iter().enumerate().skip(1) {
+            seen["sights"][i]["compare"] = eco.changes_page(&package, &m.sights[0].stands_for, &later.stands_for).into();
+        }
+        seen["open"] = m.open().into();
+        seen
+    });
+    let versioned = version.is_empty() || eco.is_version(version);
+    Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "moved": moved, "versioned": versioned, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
         "reports": all.iter().take(if version.is_empty() { 50 } else { 500 }).map(|a| report(eco, a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
 }
 
@@ -745,12 +809,18 @@ fn projects(store: &Store) -> Result<Value, Error> {
     let rows = store.query("SELECT project, json_group_array(DISTINCT eco), COUNT(*), MAX(last) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY 4 DESC LIMIT 2000", [], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
     })?;
+    let moved: Vec<_> = store.moved(None)?.into_iter().filter(Moved::open).collect();
     let mut projects = Vec::new();
     for (path, ecos, packages, last) in rows {
         let ecos: Vec<String> = serde_json::from_str(&ecos)?;
         let problems: Vec<_> = findings.iter().filter(|f| f.projects.contains(&path)).collect();
         let marked: Vec<_> = marked.iter().filter(|m| m.finding.projects.contains(&path)).collect();
-        projects.push(json!({ "path": path, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
+        let moved: Vec<_> = moved
+            .iter()
+            .filter(|m| m.sights.iter().any(|s| s.projects.contains(&path)))
+            .map(|m| json!({ "ecosystem": m.ecosystem, "name": name(&m.ecosystem), "package": m.package, "version": m.version }))
+            .collect();
+        projects.push(json!({ "path": path, "moved": moved, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
     }
     Ok(json!({ "projects": projects }))
 }
@@ -779,6 +849,7 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
     let of = |m: &HashMap<String, i64>, id: &str| *m.get(id).unwrap_or(&0);
     let ecosystems: Vec<Value> = shown(store)?
         .iter()
+        .filter(|e| e.passes_through())
         .map(|e| {
             let id = e.id();
             json!({ "id": id, "name": e.name(), "checked": of(&checked, id), "bytes": of(&bytes, id), "first": of(&first, id), "held": of(&held, id), "malware": of(&malware, id), "problems": problems.get(id).map_or(0, |p| p.len()) })
@@ -840,7 +911,7 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "off": policy.off,
         "require_https": policy.require_https,
         "signed": kinds.iter().filter_map(|e| Some((e, e.signed_by()?))).map(|(e, by)| json!({ "ecosystem": e.id(), "name": e.name(), "text": by, "on": policy.signed.iter().any(|s| s == e.id()) })).collect::<Vec<_>>(),
-        "waits": kinds.iter().map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": !policy.hasty.iter().any(|h| h == e.id()), "usual": e.waits() })).collect::<Vec<_>>(),
+        "waits": kinds.iter().filter(|e| e.passes_through()).map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": !policy.hasty.iter().any(|h| h == e.id()), "usual": e.waits() })).collect::<Vec<_>>(),
         "detailed_log": store.setting(DETAILED)?.is_some_and(|v| v != 0),
         "pin": pin::is_set(store)?,
         "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
@@ -871,6 +942,15 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     let older = store.query("SELECT version FROM used WHERE eco=?1 AND package=?2 AND version != ?3 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 20", (eco.id(), &package, version), |r| r.get::<_, String>(0))?;
     let bad = store.advisories(eco, &package)?;
     let safe = older.into_iter().filter(|v| !bad.iter().any(|a| a.affects(eco, v))).max_by(|a, b| eco.compare(a, b));
+    if !eco.passes_through() {
+        let moved = store.moved(Some((eco.id(), &package, version)))?.iter().any(Moved::open);
+        let text = if moved {
+            "This version stands for different commits in different lockfiles. Do not update to it until its authors explain that, and tell the person."
+        } else {
+            "These packages do not pass through Guardian Shield, so nothing of them is blocked or made to wait. Ask for the known problems of the project."
+        };
+        return Ok(json!({ "explanation": text, "allowed_at": null, "used_before_and_fine": safe }));
+    }
     let text = match (&waiting, &last) {
         (Some(w), _) if w.why == "other-signer" => Reason::OtherSigner { key: last.map(|l| l.1).unwrap_or_default() }.explain(eco.name(), &package, version, now),
         (Some(w), _) if !w.why.is_empty() => Reason::Unsigned.explain(eco.name(), &package, version, now),
@@ -1161,6 +1241,50 @@ mod tests {
         assert_eq!(of(&format!("{session}/b/c")), Some("/Users/me/web.shop"), "next to one that a person assigned");
         assert_eq!(of("/private/tmp/agent-1/-Users-me-web-shop/7/y"), Some("/Users/me/web.shop"), "has the project in its name");
         assert_eq!(of("/private/tmp/agent-1/s/43/x"), None, "another session");
+    }
+
+    #[test]
+    fn swift_packages_are_shown_without_a_lane_and_moved_versions_are_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let project = SHOP.as_str();
+        let pins = [["github.com/x/a", "1.0.0"], ["github.com/x/b", "branch main @ f455c29"]];
+        run(json!({ "command": "import", "ecosystem": "swift", "project": project, "at": 5, "pins": pins }));
+        let found = |commit: &str, at: i64| json!({ "project": project, "package": "https://github.com/X/a.git", "version": "1.0.0", "stands_for": commit, "at": at });
+        run(json!({ "command": "stamps", "ecosystem": "swift", "found": [found(&a, 1), found(&b, 2)] }));
+
+        let overview = run(json!({ "command": "overview" }));
+        let moved = json!([{ "ecosystem": "swift", "name": "Swift", "package": "github.com/x/a", "version": "1.0.0" }]);
+        assert_eq!(overview["moved"], moved);
+        let lanes: Vec<_> = overview["lanes"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap()).collect();
+        assert_eq!(lanes, ["maven", "npm"], "only Swift was seen, so the usual ones are shown");
+        assert_eq!(run(json!({ "command": "notices", "since": 0 }))["moved"], moved);
+        assert!(run(json!({ "command": "notices", "since": now() }))["moved"].as_array().unwrap().is_empty());
+        assert_eq!(run(json!({ "command": "projects" }))["projects"][0]["moved"], moved);
+        assert!(run(json!({ "command": "statistics", "days": 7 }))["ecosystems"].as_array().unwrap().iter().all(|e| e["id"] != "swift"));
+        assert!(run(json!({ "command": "settings" }))["waits"].as_array().unwrap().iter().all(|e| e["id"] != "swift" && e["ecosystem"] != "swift"));
+
+        let rows = run(json!({ "command": "packages", "search": "", "state": "all" }));
+        let row = |name: &str| rows["packages"].as_array().unwrap().iter().find(|r| r["package"] == name).unwrap().clone();
+        assert_eq!((&row("github.com/x/a")["moved"], &row("github.com/x/a")["check"]), (&json!(true), &Value::Null));
+        assert_eq!(row("github.com/x/b")["unversioned"], true);
+        assert!(rows["ecosystems"].as_array().unwrap().iter().any(|e| e["id"] == "swift"));
+
+        let details = run(json!({ "command": "details", "ecosystem": "swift", "package": "github.com/x/a", "version": "1.0.0" }));
+        assert_eq!((&details["outside"], &details["check"], &details["moved"]["open"]), (&json!(true), &Value::Null, &json!(true)));
+        assert_eq!(details["moved"]["sights"][1]["compare"], format!("https://github.com/x/a/compare/{a}...{b}"));
+        let explained = explain(&store, "swift", "github.com/x/a", "1.0.0").unwrap();
+        assert!(explained["explanation"].as_str().unwrap().contains("Do not update"), "{explained}");
+
+        let fine = json!({ "command": "moved-fine", "ecosystem": "swift", "package": "github.com/x/a", "version": "1.0.0", "stands_for": [b], "reason": " " });
+        assert!(answer(&store, serde_json::from_value(fine.clone()).unwrap()).is_err(), "a reason is needed");
+        let mut fine = fine;
+        fine["reason"] = "The authors wrote why".into();
+        run(fine);
+        assert!(run(json!({ "command": "overview" }))["moved"].as_array().unwrap().is_empty());
+        assert_eq!(run(json!({ "command": "details", "ecosystem": "swift", "package": "github.com/x/a", "version": "1.0.0" }))["moved"]["sights"][1]["fine"], "The authors wrote why");
     }
 
     #[test]

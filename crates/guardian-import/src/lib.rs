@@ -7,7 +7,7 @@ mod downloads;
 
 pub use downloads::{Download, Read256, downloads};
 
-use guardian_registry::{Address, Cache, Ecosystem, Pin, Read as Wanted, is_manifest};
+use guardian_registry::{Address, Cache, Ecosystem, Pin, Read as Wanted, Stamp, is_manifest};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -72,10 +72,23 @@ pub struct Repository {
     pub places: Vec<String>,
 }
 
+/// What a version stood for according to a lockfile of a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stamped {
+    pub ecosystem: &'static str,
+    pub project: String,
+    pub package: String,
+    pub version: String,
+    pub stands_for: String,
+    /// When the oldest lockfile that says so was last changed. Unix seconds.
+    pub at: i64,
+}
+
 /// What the look through project folders found.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Found {
     pub items: Vec<Item>,
+    pub stamps: Vec<Stamped>,
     pub repositories: Vec<Repository>,
 }
 
@@ -132,6 +145,7 @@ struct Folder {
 
 fn projects_in(ecosystems: &[&dyn Ecosystem], folders: &[PathBuf], stop: &AtomicBool, progress: &(dyn Fn(Progress) + Sync)) -> Found {
     let (found, places) = (Mutex::new(Pins::new()), Mutex::new(Places::new()));
+    let stamps = Mutex::new(Stamps::new());
     let (walked, lockfiles) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let told = Mutex::new(None::<Instant>);
     let tell = || {
@@ -156,7 +170,7 @@ fn projects_in(ecosystems: &[&dyn Ecosystem], folders: &[PathBuf], stop: &Atomic
         let named = |ecosystem: &dyn Ecosystem, file: &str, body: &[u8], project: &mut Option<Arc<str>>| {
             let repositories = custom(ecosystem, file, body);
             if !repositories.is_empty() {
-                let project = project.get_or_insert_with(|| folder.project());
+                let project = project.get_or_insert_with(|| folder.project(ecosystem));
                 let mut places = places.lock().unwrap();
                 for address in repositories {
                     places.entry((ecosystem.id(), address)).or_default().insert(project.to_string());
@@ -184,7 +198,12 @@ fn projects_in(ecosystems: &[&dyn Ecosystem], folders: &[PathBuf], stop: &Atomic
             for &ecosystem in ecosystems {
                 let pinning = ecosystem.lockfiles().contains(&name);
                 if pinning {
-                    let project = project.get_or_insert_with(|| folder.project());
+                    let project = project.get_or_insert_with(|| folder.project(ecosystem));
+                    for stamp in ecosystem.stamps(name, &body) {
+                        let mut stamps = stamps.lock().unwrap();
+                        let oldest = stamps.entry((ecosystem.id(), project.clone(), stamp)).or_insert(at);
+                        *oldest = at.min(*oldest);
+                    }
                     let pins = ecosystem.locked(name, &body);
                     let mut found = found.lock().unwrap();
                     pins.into_iter().for_each(|pin| add(&mut found, ecosystem.id(), project, pin, at));
@@ -218,12 +237,21 @@ fn projects_in(ecosystems: &[&dyn Ecosystem], folders: &[PathBuf], stop: &Atomic
         more
     });
     tell();
-    Found { items: items(found), repositories: repositories(places.into_inner().unwrap()) }
+    let stamped = |((ecosystem, project, s), at): ((&'static str, Arc<str>, Stamp), i64)| Stamped {
+        ecosystem,
+        project: project.to_string(),
+        package: s.package,
+        version: s.version,
+        stands_for: s.stands_for,
+        at,
+    };
+    let stamps = stamps.into_inner().unwrap().into_iter().map(stamped).collect();
+    Found { items: items(found), stamps, repositories: repositories(places.into_inner().unwrap()) }
 }
 
 impl Folder {
-    fn project(&self) -> Arc<str> {
-        self.git.clone().or_else(|| self.manifest.clone()).unwrap_or_else(|| text(&self.path))
+    fn project(&self, ecosystem: &dyn Ecosystem) -> Arc<str> {
+        self.git.clone().or_else(|| self.manifest.clone()).unwrap_or_else(|| text(ecosystem.project_folder(&self.path)))
     }
 }
 
@@ -353,6 +381,9 @@ fn caches_in(ecosystems: &[&'static dyn Ecosystem], home: &Path, stop: &AtomicBo
     });
     items(found)
 }
+
+/// Every stamp once per ecosystem and project, with the time of its oldest file.
+type Stamps = BTreeMap<(&'static str, Arc<str>, Stamp), i64>;
 
 /// Every pin once per ecosystem and project, with the time of its newest file.
 type Pins = BTreeMap<(&'static str, Arc<str>, Pin), i64>;

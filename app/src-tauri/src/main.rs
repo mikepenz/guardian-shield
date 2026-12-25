@@ -282,6 +282,11 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
     if n["containers_lost"] == true {
         out.push(("bad", json!({ "screen": "history" }), "Containers are no longer checked".into(), "Another program changed the packet filter of macOS, and Guardian Shield could not put its rules back. Restart the Mac, or that program.".into()));
     }
+    for m in list("moved").iter().take(3) {
+        let title = format!("{} {} moved", text(m, "package"), text(m, "version"));
+        let body = "The same version now stands for other code. Do not update until its authors explain it.";
+        out.push(("bad", json!({ "screen": "overview" }), title, body.into()));
+    }
     for d in list("differing").iter().take(3) {
         let title = format!("Check {} {}", text(d, "package"), text(d, "version"));
         let body = format!("The downloaded file is not the one {} lists. It was not blocked.", text(d, "name"));

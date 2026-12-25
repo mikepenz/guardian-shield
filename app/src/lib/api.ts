@@ -22,19 +22,27 @@ export interface Overview {
   problems: number; fixable: number; malware: Problem[];
   /** Files that are not the ones their source lists. An older service does not look. */
   differing?: { ecosystem: string; name: string; package: string; version: string }[];
+  /** Versions that stand for other code than before. */
+  moved?: Version[];
 }
+export interface Version { ecosystem: string; name: string; package: string; version: string }
+/** What one version stood for, such as a commit, the one that was seen first first. `fine` is why a person accepted it. */
+export interface Sight { stands_for: string; seen: number; projects: string[]; fine: string | null; compare?: string | null }
 /** How a download that did not pass through us compares with the list of its source. */
 export type Compared = 'matches' | 'differs' | 'no-checksum' | 'unchecked';
 export interface Package {
   ecosystem: string; name: string; package: string; version: string; projects: string[]; state: 'ok' | 'problem' | 'waiting' | 'blocked';
-  check?: Compared; severity?: string; malware?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string; why?: string;
+  check?: Compared; moved?: boolean; unversioned?: boolean; severity?: string; malware?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string; why?: string;
 }
 export interface Packages { total: number; packages: Package[]; ecosystems: { id: string; name: string; n: number }[]; projects: { path: string; n: number }[] }
 export interface Report { id: string; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string }
 export interface Details {
   ecosystem: string; name: string; package: string; version: string; page: string; update_to: string | null; reports: Report[];
-  /** It comes from a server that we do not cover. `check` is there for one version of it. */
+  /** It comes from a server that we do not cover. `check` is there for one version of a download that can be compared. */
   outside?: boolean; check?: Compared | null;
+  moved?: { open: boolean; sights: Sight[] } | null;
+  /** Not so for a branch or a commit, which reports of known problems cannot name. */
+  versioned?: boolean;
   /** Projects where a person marked one of the reports as not relevant. */
   not_relevant?: { project: string; advisory: string; reason: string }[];
   uses: { project: string; version: string; first: number; last: number }[];
@@ -43,7 +51,7 @@ export interface Found extends Report { ecosystem: string; name: string; package
 export interface Import { folders: string[]; usual: string[]; at: number | null; projects: number; packages: number; running: boolean }
 /** A problem that a person marked as not relevant. `from` is the project it was marked in, which also covers what belongs to it. */
 export type Marked = Problem & { reason: string; from: string };
-export interface Project { path: string; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[] }
+export interface Project { path: string; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[]; moved?: Version[] }
 export interface Statistics {
   now: number; step: 'day' | 'month'; series: { at: string; ecosystem: string; kind: 'checked' | 'waited' | 'blocked'; n: number; bytes?: number }[];
   ecosystems: { id: string; name: string; checked: number; bytes?: number; first: number; held: number; malware: number; problems: number }[];

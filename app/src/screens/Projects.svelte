@@ -31,7 +31,7 @@
   let fresh = $state(false);
   void call<Found>('import_state').then((i) => (fresh = !i?.at)).catch(() => {});
   const gone = $derived((projects ?? []).filter((p) => p.gone && !p.problems.length).length);
-  const shown = $derived((projects ?? []).filter((p) => ((p.path === kept && p.path === app.chosen) || ((removed || !p.gone || p.problems.length) && (only === 'all' || p.problems.length)))
+  const shown = $derived((projects ?? []).filter((p) => ((p.path === kept && p.path === app.chosen) || ((removed || !p.gone || p.problems.length) && (only === 'all' || p.problems.length || p.moved?.length)))
     && `${own(p.path)} ${relation(p.path)} ${p.path} ${p.ecosystems.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase())));
   /** Every project, followed by its worktrees and scratch folders. */
   const rows = $derived.by(() => {
@@ -100,6 +100,7 @@
       {#each rows as { p, inner } (p.path)}
         <button class="row" class:inner role="option" aria-selected={p === current} tabindex={p === current ? 0 : -1} onclick={() => (app.chosen = p.path)}>
           <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small><small>{p.gone ? deleted(p) : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
+          {#if p.moved?.length}<span class="st held">Moved</span>{/if}
           {#if p.problems.length}{@render fix(p.problems)}{/if}
         </button>
       {/each}
@@ -118,6 +119,16 @@
       <p class="lead path">{home(current.path)}</p>
       {#if relation(current.path)}<p class="key">{relation(current.path)}</p>{/if}
       <div class="acts" style="margin:14px 0 22px; align-items:center"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, 'package')}</button>{#if current.problems.length}{@render fix(current.problems)}{/if}</div>
+      {#if current.moved?.length}
+        <section class="sec">
+          <header><h3>Versions that moved</h3></header>
+          <div class="card">
+            {#each current.moved as m (`${m.package} ${m.version}`)}
+              <button class="row" onclick={() => { hold(); app.details = { ...m, project: current!.path }; }}><span class="m"><b>{m.package} <span class="tag">{m.version}</span></b><small>Don’t update until its authors explain it</small></span><Icon name="chev" size={14} tone="dim" /></button>
+            {/each}
+          </div>
+        </section>
+      {/if}
       <Problems project={current} marking={hold} />
     </div>{/key}
   </div>

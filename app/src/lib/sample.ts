@@ -20,6 +20,7 @@ const problems = [
   found(6, 'npm', 'drift-queue', '0.3.0', 'Unknown', null, [AGENT]),
   found(7, 'maven', 'org.quartzite:lock', '5.1.0', 'Medium', '5.2.0', ['lantern-android']),
   found(8, 'npm', 'pebble-colors', '1.3.0', 'Low', '1.4.1', [AGENT]),
+  found(9, 'swift', 'github.com/quietfold/fjord-net', '1.2.0', 'High', '1.2.4', ['lantern-ios']),
 ];
 /** What was marked as not relevant. ?marked starts with some. Kept until the page is loaded again. */
 let marks: { project: string; ecosystem: string; package: string; advisory: string; reason: string }[] = new URLSearchParams(location.search).has('marked') ? [
@@ -34,11 +35,29 @@ function judged<T extends { ecosystem: string; package: string; advisory: string
   return { problems: all.filter((v) => !mark(v)), not_relevant: all.flatMap((v) => { const m = mark(v); return m ? [{ ...v, reason: m.reason, from: m.project }] : []; }) };
 }
 const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com' });
-const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python', homebrew: 'Homebrew', rubygems: 'Ruby' };
+const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python', homebrew: 'Homebrew', rubygems: 'Ruby', swift: 'Swift' };
+/** Those with downloads that pass through, which is all but Swift. */
+const PASSING = Object.entries(NAMES).filter(([id]) => id !== 'swift');
 const flag = new URLSearchParams(location.search).get('state');
 /** Apps, which are only compared afterwards. `?state=differs` has one that is not the listed file. */
 const apps = ([['cask/tidepad', '2.4.1', 'matches'], ['cask/inkwell-studio', 'latest', 'no-checksum'], ['cask/fjord', '7.0,881', 'unchecked'], ...(flag === 'differs' ? [['cask/lanternshot', '5.3.1', 'differs'] as const] : [])] as const)
   .map(([name, version, check]) => ({ ecosystem: 'homebrew', name: 'Homebrew', package: name as string, version: version as string, projects: [] as string[], state: 'ok' as const, check }));
+/** Swift packages, which are only looked at in lockfiles. `?state=moved` has a version that stands for another commit. */
+const moved = { ecosystem: 'swift', name: 'Swift', package: 'github.com/quietfold/lantern-kit', version: '2.4.1' };
+const commits = ['4e21a09c1f0b7a35d8e2c6b9a4f1d0e7c3b58a12', 'b07f3d5e8a9c2146f0d3b7e5a1c8924d6f3e0b77'];
+let fine: string | null = null;
+const moves = () => (flag === 'moved' && !fine ? [moved] : []);
+const swift = ([[moved.package, moved.version], ['github.com/quietfold/tide-log', 'branch main @ 9c14e07']] as const)
+  .map(([name, version]) => ({ ecosystem: 'swift', name: 'Swift', package: name, version, projects: [base + 'lantern-ios'], state: 'ok' as const, moved: name === moved.package && flag === 'moved', unversioned: version.includes(' ') }));
+function swiftDetails(c: Record<string, any>) {
+  const all = problems.filter((p) => p.package === c.package).map(report);
+  return { ecosystem: 'swift', name: 'Swift', package: c.package, version: c.version, page: 'https://example.com', update_to: all[0]?.fixed_in ?? null, reports: all, not_relevant: [], outside: true, check: null,
+    versioned: !c.version.includes(' '),
+    moved: c.package === moved.package && flag === 'moved' ? { open: !fine, sights: [
+      { stands_for: commits[0], seen: now - 34 * D, projects: [base + 'lantern-ios', base + 'harbor-ios'], fine: null },
+      { stands_for: commits[1], seen: now - 2 * H, projects: [base + 'tide-ios'], fine, compare: 'https://github.com/quietfold/lantern-kit/compare/' + commits.join('...') }] } : null,
+    uses: [{ project: base + 'lantern-ios', version: c.version, first: now - 34 * D, last: now - H }] };
+}
 const overview: Overview = {
   now,
   status: { protection: flag === 'off' ? 'off' : flag === 'offline' ? 'unknown' : 'on', off: flag === 'off', paused_until: flag?.startsWith('paused') ? now + 800 : null, wait_days: 7, packages: 1204, advisories: 275484 },
@@ -61,6 +80,7 @@ const overview: Overview = {
   not_set_up: [{ tool: 'Studio > java', project: base + 'lantern-android', host: 'repo.maven.apache.org', at: now - H }],
   problems: problems.length, fixable: problems.filter((v) => v.fixed_in).length, malware: [],
   differing: apps.filter((a) => a.check === 'differs'),
+  moved: moves(),
   folders: [{ path: base + 'harbor-web-cart', name: '', part_of: base + 'harbor-web', kind: 'worktree' }, { path: '/private/tmp/agent/app', name: 'Upload test', part_of: base + 'harbor-web', kind: 'scratch' }],
 };
 const day = (i: number) => new Date((now - i * D) * 1000).toLocaleDateString('sv-SE');
@@ -154,8 +174,9 @@ export function answer(name: string, args: Record<string, any>): unknown {
     case 'repository-waits': repositories.find((x) => x.id === c.id)!.waits = c.on; return { ok: true };
     case 'set-mirror': return setMirror(c);
     case 'packages': if (new URLSearchParams(location.search).get('details') === 'long') return { total: 1, ecosystems: [], projects: [], packages: [{ ecosystem: 'maven', name: NAMES.maven, package: 'org.codehaus.plexus:plexus-utils', version: '13.0.7', projects: [], state: 'ok' }] };
-    else return { total: 1204, ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, n: [640, 402, 131, 31][i] })), projects: ['lantern-android', 'harbor-web', 'tide-cli', ...MORE].slice(0, Number(new URLSearchParams(location.search).get('picks')) || 3).map((p, i) => ({ path: base + p, n: [318, 186, 64][i] ?? 40 - i })), packages: [
+    else return { total: 1204, ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, n: [640, 402, 131, 31, 12, 4, 26][i] })), projects: ['lantern-android', 'harbor-web', 'tide-cli', ...MORE].slice(0, Number(new URLSearchParams(location.search).get('picks')) || 3).map((p, i) => ({ path: base + p, n: [318, 186, 64][i] ?? 40 - i })), packages: [
       ...problems.map((p, i) => ({ ...p, problems: i === 0 ? 2 : 1, name: NAMES[p.ecosystem], state: 'problem' })),
+      ...swift,
       { ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', projects: [base + 'harbor-web'], state: 'ok' },
       { ecosystem: 'pypi', name: 'Python', package: 'gridmason', version: '2.2.0', projects: [], state: 'ok' },
       ...apps,
@@ -164,20 +185,24 @@ export function answer(name: string, args: Record<string, any>): unknown {
       const state = new URLSearchParams(location.search).get('details');
       if (state) return sampleDetails(state, c);
       const app = apps.find((a) => a.package === c.package);
+      if (c.ecosystem === 'swift') return swiftDetails(c);
       if (app) return { ecosystem: 'homebrew', name: 'Homebrew', package: app.package, version: app.version, page: 'https://example.com', update_to: null, reports: [], outside: true, check: app.check, uses: [{ project: '/opt/homebrew', version: app.version, first: now - 9 * D, last: now - H }] };
       const all = problems.filter((p) => p.package === c.package).map(report);
       const not_relevant = marks.filter((m) => m.ecosystem === c.ecosystem && m.package === c.package).map(({ project, advisory, reason }) => ({ project, advisory, reason }));
       return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version: c.version, page: 'https://example.com', not_relevant, update_to: c.version ? (all[0]?.fixed_in ?? null) : null, reports: all, uses: [{ project: base + 'lantern-android', version: '2.14.0', first: now - 9 * D, last: now - H }, { project: base + 'ferry-api', version: '2.14.0', first: now - 9 * D, last: now - 3 * D }] };
     }
     case 'advisories': return { more: false, found: problems.filter((p) => p.package.includes(c.search)).map((p, i) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, affected: i ? [] : [p.version], used: true })) };
-    case 'projects': return { projects: ['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })).concat(many(Number(new URLSearchParams(location.search).get('projects')) || 0), flag === 'deleted' ? deleted : []).map((p) => ({ ...p, ...judged(p.path, p.problems) })) };
+    case 'projects': return { projects: [...['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })),
+      { path: base + 'lantern-ios', ecosystems: ['Swift'], packages: 26, last: now - 4 * H, problems: problems.filter((v) => v.ecosystem === 'swift'), moved: moves() },
+      ...many(Number(new URLSearchParams(location.search).get('projects')) || 0), ...(flag === 'deleted' ? deleted : [])].map((p) => ({ ...p, ...judged(p.path, p.problems) })) };
+    case 'moved-fine': fine = c.reason; overview.moved = moves(); return { ok: true };
     case 'not-relevant': {
       marks = marks.filter((m) => !(m.project === c.project && m.ecosystem === c.ecosystem && m.package === c.package && m.advisory === c.advisory));
       if (c.reason !== null) marks.push({ project: c.project, ecosystem: c.ecosystem, package: c.package, advisory: c.advisory, reason: c.reason });
       return { ok: true };
     }
     case 'statistics': return { now, step: c.days > 90 ? 'month' : 'day', series: Array.from({ length: 30 }, (_, i) => ({ at: c.days > 90 ? day(i * 30).slice(0, 7) : day(i), ecosystem: 'npm', kind: 'checked', n: i % 7 < 2 ? 12 : 200 + ((i * 97) % 260) })).concat([{ at: day(3), ecosystem: 'maven', kind: 'checked', n: 88 }, { at: day(3), ecosystem: 'npm', kind: 'waited', n: 2 }, { at: day(3), ecosystem: 'npm', kind: 'blocked', n: 1 }]),
-      ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90, 12, 0][i], bytes: [4_810_000_000, 912_000_000, 610_000_000, 74_000_000, 14_000_000, 0][i], first: [210, 96, 40, 9, 5, 0][i], held: [6, 9, 3, 1, 0, 0][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1, 0, 0][i] })), projects: [{ project: base + 'lantern-android', n: 3180, bytes: 4_810_000_000 }, { project: base + 'harbor-web', n: 1860, bytes: 912_000_000 }],
+      ecosystems: PASSING.map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90, 12, 0][i], bytes: [4_810_000_000, 912_000_000, 610_000_000, 74_000_000, 14_000_000, 0][i], first: [210, 96, 40, 9, 5, 0][i], held: [6, 9, 3, 1, 0, 0][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1, 0, 0][i] })), projects: [{ project: base + 'lantern-android', n: 3180, bytes: 4_810_000_000 }, { project: base + 'harbor-web', n: 1860, bytes: 912_000_000 }],
       traffic: { total: 6_420_000_000, again: 2_150_000_000, since: now - 12 * D, repeated: [
         { ecosystem: 'maven', name: NAMES.maven, package: 'io.kestrel:kestrel-compiler', version: '2.3.0', file: 'kestrel-compiler-2.3.0.jar', n: 14, bytes: 812_000_000, projects: [base + 'lantern-android', base + 'tide-cli', base + 'harbor-web'] },
         { ecosystem: 'npm', name: 'npm', package: 'pebble-colors', version: '4.1.0', file: 'pebble-colors-4.1.0.tgz', n: 9, bytes: 3_400_000, projects: [base + 'harbor-web'] }] } };
@@ -187,7 +212,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
       { id: 3, at: now - 900, actor: 'a person, with a fingerprint', action: 'allow', detail: 'npm mapgrid 3.0.1' },
       { id: 2, at: now - H, actor: 'zsh > claude > guardian', action: 'request', detail: 'cargo lattice-serde 0.9.3: Clears the advisory' },
       { id: 1, at: now - D, actor: 'the service', action: 'start', detail: 'version 0.0.1' }] };
-    case 'settings': return { detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: Object.entries(NAMES).map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null }], registries: [], version: '0.0.1' };
+    case 'settings': return { detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: PASSING.map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null }], registries: [], version: '0.0.1' };
   }
   return { ok: true };
 }

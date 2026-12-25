@@ -37,6 +37,8 @@ A refusal is a decision about safety, not an error to work around. Do not:
 3. Choose the lowest version that has the fix. It is the most likely to be old enough. If the fix itself is still held back, ask as described above and say that it fixes a known problem.
 4. Run the tests, then list the problems again. A version counts as gone once the lockfile no longer names it and the app has looked again, which it does every six hours.
 
+Swift packages are only listed from `Package.resolved` and never blocked. `guardian explain swift github.com/owner/name 1.2.3` says whether a version moved, which means that it now stands for another commit than before. Then do not update to it, and tell the person.
+
 If a problem cannot matter for a project, for example because the package only runs while building, explain why. The person can mark it as not relevant in the app. You cannot.
 
 ## Before adding a dependency

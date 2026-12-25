@@ -59,6 +59,8 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         "repository-waits" => Some("let new versions from a repository through without waiting".into()),
         // Hides a report in the lists. What may be downloaded stays the same, and malware cannot be hidden.
         "not-relevant" => None,
+        // The same for a warning about a moved version: nothing is let through that was held back.
+        "stamps" | "moved-fine" => None,
         "keep-waiting" | "clear-waiting" | "forget-failed" | "resume" | "revoke" | "untrust" => None,
         "protection" if c["on"] == true => None,
         "protection" => Some("turn off all protection, so packages download unchecked".into()),
@@ -138,6 +140,8 @@ mod tests {
             json!({ "command": "disallow-secret", "id": "a" }),
             json!({ "command": "dismiss-stopped", "id": "a" }),
             json!({ "command": "downloads", "ecosystem": "homebrew", "files": [] }),
+            json!({ "command": "stamps", "ecosystem": "swift", "found": [] }),
+            json!({ "command": "moved-fine", "ecosystem": "swift", "package": "a", "version": "1.0.0", "stands_for": ["b"], "reason": "c" }),
         ] {
             assert!(reason(&c, &now).is_none(), "{c}");
         }

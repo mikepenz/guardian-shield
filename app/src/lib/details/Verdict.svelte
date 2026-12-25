@@ -11,8 +11,10 @@
   const malware = $derived(open.some((r) => r.malware));
   const top = $derived(worst(open));
   const serious = $derived(top === 'malware' || top === 'critical');
-  const look = $derived(settled ? 'plain' : !n ? 'ok' : serious || top === 'high' ? 'bad' : top === 'medium' ? 'held' : top === 'low' ? 'low' : 'plain');
-  const title = $derived(malware ? 'Known malware' : settled ? `Nothing left to fix in ${where}` : !n ? 'No known problems' : `${n === 1 ? 'One known problem' : `${n} known problems`}${d.version ? '' : ' in this package'}`);
+  const look = $derived(settled || d.versioned === false ? 'plain' : !n ? 'ok' : serious || top === 'high' ? 'bad' : top === 'medium' ? 'held' : top === 'low' ? 'low' : 'plain');
+  /** A branch or a single commit, which no report can name. */
+  const unreleased = $derived(d.versioned === false);
+  const title = $derived(unreleased ? 'Not a released version' : malware ? 'Known malware' : settled ? `Nothing left to fix in ${where}` : !n ? 'No known problems' : `${n === 1 ? 'One known problem' : `${n} known problems`}${d.version ? '' : ' in this package'}`);
   const counts = $derived(n !== 1 ? split(open) : top === 'unrated' ? 'Not rated yet' : `Rated ${WORD[level(open[0])].toLowerCase()}`);
   /** No one version is free of every report, but what is left here has its fixes. */
   const apart = $derived(!d.update_to && !!marked && open.every((r) => r.fixed_in));
@@ -23,10 +25,11 @@
 
 <section class="verdict {look}" class:serious aria-label="Summary">
   <div class="say">
-    <span class="mark"><Icon name={malware ? 'stop' : n ? 'warn' : 'shieldok'} size={20} /></span>
+    <span class="mark"><Icon name={malware ? 'stop' : n || unreleased ? 'warn' : 'shieldok'} size={20} /></span>
     <div>
       <h3>{title}</h3>
-      {#if malware}<p>This was published to harm whoever installs it.</p>
+      {#if unreleased}<p>Pinned to {d.version}. Reports of known problems cannot be matched with a branch or a commit.</p>
+      {:else if malware}<p>This was published to harm whoever installs it.</p>
       {:else if settled}<p>{marked === 1 ? 'Its one known problem is' : `All ${marked} known problems are`} marked as not relevant.</p>
       {:else if n}<p>{counts}{marked ? `. ${marked} more ${marked === 1 ? 'is' : 'are'} not relevant in ${where}.` : ''}</p>
       {:else if d.version}<p>Nothing is known against version {d.version}.</p>{/if}

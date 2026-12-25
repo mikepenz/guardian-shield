@@ -13,10 +13,11 @@ mod maven;
 mod npm;
 mod pypi;
 mod ruby;
+mod swift;
 mod text;
 
 pub use address::{Address, authority};
-use std::{borrow::Cow, cmp::Ordering};
+use std::{borrow::Cow, cmp::Ordering, path::Path};
 
 /// What the rest of the app needs to know about an ecosystem.
 pub trait Ecosystem: Sync {
@@ -38,8 +39,12 @@ pub trait Ecosystem: Sync {
     fn advisory_page(&self, id: &str) -> String {
         address("https://osv.dev/vulnerability", &[id])
     }
-    /// Public hosts that serve metadata or packages.
+    /// Public hosts that serve metadata or packages. None for an ecosystem that has no registry.
     fn hosts(&self) -> &'static [&'static str];
+    /// Whether its downloads can pass through us. If not, nothing of it is blocked or made to wait, only checked afterwards.
+    fn passes_through(&self) -> bool {
+        !self.hosts().is_empty()
+    }
     /// Other names for some of these hosts, with the same content: the name, and the host it stands for.
     fn aliases(&self) -> &'static [(&'static str, &'static str)] {
         &[]
@@ -51,7 +56,7 @@ pub trait Ecosystem: Sync {
     }
     /// Host and path below which the public registry has what another repository has below its address.
     fn root(&self) -> (&'static str, &'static str) {
-        (self.hosts()[0], "/")
+        (self.hosts().first().copied().unwrap_or_default(), "/")
     }
     /// The version in the name of a package file, for repositories that keep files anywhere. The path is decoded.
     fn file_anywhere(&self, _path: &str) -> Option<Request> {
@@ -71,6 +76,10 @@ pub trait Ecosystem: Sync {
         package.to_owned()
     }
     fn compare(&self, a: &str, b: &str) -> Ordering;
+    /// Whether what a lockfile pins names a release. What does not, such as a branch, cannot be matched with known problems.
+    fn is_version(&self, _version: &str) -> bool {
+        true
+    }
 
     /// Versions that people get only when they ask for them.
     fn is_preview(&self, version: &str) -> bool {
@@ -164,6 +173,19 @@ pub trait Ecosystem: Sync {
     fn locked(&self, _file: &str, _body: &[u8]) -> Vec<Pin> {
         Vec::new()
     }
+    /// What versions stood for according to a lockfile, such as the commit behind a tag. A version is released once, so it
+    /// has to stand for the same everywhere and later.
+    fn stamps(&self, _file: &str, _body: &[u8]) -> Vec<Stamp> {
+        Vec::new()
+    }
+    /// A page that shows what changed between two of those, for a server that is known to have one.
+    fn changes_page(&self, _package: &str, _from: &str, _to: &str) -> Option<String> {
+        None
+    }
+    /// The project that a lockfile in this folder belongs to, when a tool keeps it in folders of its own.
+    fn project_folder<'a>(&self, folder: &'a Path) -> &'a Path {
+        folder
+    }
     /// Whether a file of a project can name the servers its packages come from. Lockfiles count without being named here.
     fn is_settings(&self, _file: &str) -> bool {
         false
@@ -203,9 +225,9 @@ pub trait Ecosystem: Sync {
     fn outside(&self) -> Option<&'static Outside> {
         None
     }
-    /// Whether a package is one of those.
+    /// Whether a package never passes through us.
     fn is_outside(&self, _package: &str) -> bool {
-        false
+        !self.passes_through()
     }
     /// What the list of [`Self::outside`] names.
     fn listed(&self, _body: &[u8]) -> Vec<Listed> {
@@ -254,6 +276,14 @@ pub struct Listed {
     pub version: String,
     /// What its file may be, one for each system. Empty when the list names none.
     pub sha256: Vec<String>,
+}
+
+/// What one version stood for according to a lockfile. The name is normalized.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Stamp {
+    pub package: String,
+    pub version: String,
+    pub stands_for: String,
 }
 
 /// One exact version that is on this Mac already. The name is normalized.
@@ -401,7 +431,7 @@ pub struct SigningKey {
 }
 
 /// Every supported ecosystem. This is the only list.
-pub static ALL: &[&dyn Ecosystem] = &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &homebrew::Homebrew, &ruby::Ruby];
+pub static ALL: &[&dyn Ecosystem] = &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &homebrew::Homebrew, &ruby::Ruby, &swift::Swift];
 
 /// Whose registry a host name belongs to, and the usual name of that host.
 pub fn for_host(host: &str) -> Option<(&'static dyn Ecosystem, &'static str)> {
@@ -492,7 +522,9 @@ mod tests {
         for e in ALL {
             assert!(ids.insert(e.id()), "duplicate id {}", e.id());
             assert!(!e.name().is_empty() && !e.manifests().is_empty(), "{} is incomplete", e.id());
-            assert!(!e.hosts().is_empty(), "{} has no hosts", e.id());
+            // Without a registry there is nothing to stand in for, and nothing to protect.
+            assert_eq!(e.passes_through(), e.id() != "swift", "{}", e.id());
+            assert!(e.passes_through() || (e.registries().is_empty() && e.aliases().is_empty() && e.signed_by().is_none() && e.is_outside("a")), "{}", e.id());
             for h in e.hosts() {
                 assert_eq!(*h, h.to_ascii_lowercase());
                 assert!(hosts.insert(*h), "{h} belongs to two ecosystems");
@@ -518,6 +550,7 @@ mod tests {
                 let _ = e.present(body, "text/html");
                 for file in e.lockfiles() {
                     let _ = e.locked(file, body);
+                    let _ = e.stamps(file, body);
                 }
                 for cache in e.caches().iter().chain(e.installed().iter().map(|i| &i.packages)) {
                     let _ = e.cached(cache, "a/b/c", body);

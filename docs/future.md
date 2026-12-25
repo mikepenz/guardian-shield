@@ -35,7 +35,9 @@ Save the rules of the app as one file: waiting time, trusted publishers, approva
 - **Before the install:** blocking would mean reading the servers of thousands of makers, which we do not do. It would take a step inside Homebrew.
 
 ## Swift packages
-They come from Git servers, so there is no registry to stand in front of. Start with reading `Package.resolved` in projects and reporting known problems, for which OSV has data. Holding back new versions would need a look into Git traffic, and is a later question.
+Versions and known problems are read from `Package.resolved`, and moved versions are noticed (`docs/threat-model.md` says what that covers). Left:
+- Hold back new versions. That needs a look into Git traffic, with servers that are not on our list, and is a later question.
+- Say on the command line and to agents which versions moved, not only when they ask to explain one.
 
 ## Docker and other container apps
 - First, packages downloaded inside Docker Desktop, OrbStack and Colima, as is done for Apple's `container`. Each has a network of its own that needs testing.
@@ -79,7 +81,6 @@ All of this can be matched on the Mac, without sending package names away.
 - **Used in attacks right now:** the list of CISA (about 1,900 entries, 200 KB packed). A problem on it comes first, whatever its score.
 - **Likely to be used:** the daily EPSS scores (3 MB for all CVE numbers). They sort what is left, and never hide anything.
 - **No longer looked after:** npm marks versions as deprecated, PyPI and crates.io as withdrawn (yanked), and Rust's advisories name abandoned packages. Most of it is in what we already read.
-- **Swift packages:** in OSV, matched with `Package.resolved`.
 - Not planned: services that must be asked about each package, since they learn what is used. Reports of GitHub that were reviewed are in OSV already.
 
 ## Notice bypasses and changes
