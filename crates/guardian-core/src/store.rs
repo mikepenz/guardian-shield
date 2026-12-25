@@ -584,15 +584,16 @@ impl Store {
         let _ = rx.recv_timeout(Duration::from_secs(10));
     }
 
-    /// Replaces all advisories of one ecosystem with those of an OSV archive.
+    /// Replaces all advisories of one ecosystem with those of an OSV archive, or of its list in one file.
     pub fn import_advisories(&self, eco: &dyn Ecosystem, archive: &Path) -> std::io::Result<(usize, usize)> {
         let mut rows = Vec::new();
-        let bad = advisory::read_archive(archive, |p| {
+        let mut keep = |p: Parsed| {
             rows.extend(p.entries.into_iter().filter(|e| e.eco.id() == eco.id()).map(|e| {
                 let data = serde_json::to_string(&e.advisory).unwrap_or_default();
                 (e.package, e.advisory.id, data)
             }));
-        })?;
+        };
+        let bad = if eco.advisory_file().is_some() { advisory::read_list(archive, &mut keep) } else { advisory::read_archive(archive, &mut keep) }?;
         // In key order the table is written front to back.
         rows.sort_unstable();
         let mut c = lock(&self.write);
@@ -609,6 +610,11 @@ impl Store {
         run().map_err(std::io::Error::other)?;
         self.epoch.fetch_add(1, Ordering::AcqRel);
         Ok((rows.len(), bad))
+    }
+
+    /// Whether anything of an ecosystem was ever on this Mac.
+    pub fn is_used(&self, eco: &dyn Ecosystem) -> Result<bool> {
+        lock(&self.read).prepare_cached("SELECT 1 FROM used WHERE eco=?")?.exists([eco.id()])
     }
 
     /// Another process changed the advisories.

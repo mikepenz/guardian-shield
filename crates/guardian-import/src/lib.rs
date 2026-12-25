@@ -113,7 +113,7 @@ pub fn merge(first: Vec<Repository>, second: Vec<Repository>) -> Vec<Repository>
     repositories(all)
 }
 
-/// The caches of all ecosystems below home.
+/// The caches of all ecosystems below home, and what is installed for the whole Mac.
 pub fn caches(home: &Path, stop: &AtomicBool) -> Vec<Item> {
     caches_in(guardian_registry::ALL, home, stop)
 }
@@ -294,6 +294,8 @@ struct Shelf {
     ecosystem: &'static dyn Ecosystem,
     cache: &'static Cache,
     path: PathBuf,
+    /// The place it is installed in, or empty for a cache.
+    project: Arc<str>,
     /// The path below the folder of the cache.
     below: String,
     depth: usize,
@@ -305,7 +307,10 @@ fn caches_in(ecosystems: &[&'static dyn Ecosystem], home: &Path, stop: &AtomicBo
     let roots = ecosystems
         .iter()
         .flat_map(|&ecosystem| ecosystem.caches().iter().map(move |cache| (ecosystem, cache)))
-        .map(|(ecosystem, cache)| Shelf { ecosystem, cache, path: home.join(cache.folder), below: String::new(), depth: 0 })
+        .map(|(ecosystem, cache)| (ecosystem, cache, nowhere.clone()))
+        .chain(ecosystems.iter().flat_map(|&ecosystem| ecosystem.installed().iter().map(move |i| (ecosystem, &i.packages, Arc::from(i.place)))))
+        // A whole path replaces the one of the home folder.
+        .map(|(ecosystem, cache, project)| Shelf { ecosystem, cache, project, path: home.join(cache.folder), below: String::new(), depth: 0 })
         .filter(|s| fs::symlink_metadata(&s.path).is_ok_and(|m| m.is_dir()))
         .collect();
     crawl(roots, stop, |shelf: Shelf| {
@@ -319,7 +324,7 @@ fn caches_in(ecosystems: &[&'static dyn Ecosystem], home: &Path, stop: &AtomicBo
             let below = if shelf.below.is_empty() { name.to_owned() } else { format!("{}/{name}", shelf.below) };
             if kind.is_dir() {
                 if shelf.depth < cache.depth {
-                    more.push(Shelf { ecosystem, cache, path: shelf.path.join(name), below, depth: shelf.depth + 1 });
+                    more.push(Shelf { ecosystem, cache, project: shelf.project.clone(), path: shelf.path.join(name), below, depth: shelf.depth + 1 });
                 }
             } else if kind.is_file() {
                 let wanted = match cache.read {
@@ -339,7 +344,7 @@ fn caches_in(ecosystems: &[&'static dyn Ecosystem], home: &Path, stop: &AtomicBo
             }
         }
         let mut found = found.lock().unwrap();
-        pins.into_iter().for_each(|(pin, at)| add(&mut found, ecosystem.id(), &nowhere, pin, at));
+        pins.into_iter().for_each(|(pin, at)| add(&mut found, ecosystem.id(), &shelf.project, pin, at));
         more
     });
     items(found)

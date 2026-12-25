@@ -40,4 +40,4 @@
   </div>
   {#if data.more}<p class="key">Showing the 100 closest. Type more to narrow it down.</p>{/if}
 {:else if problem}<div class="card"><p class="empty">{problem}</p></div>
-{:else}<div class="card"><p class="empty">{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} reports from OSV are stored on this Mac.</p></div>{/if}
+{:else}<div class="card"><p class="empty">{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} reports from OSV and Homebrew are stored on this Mac.</p></div>{/if}

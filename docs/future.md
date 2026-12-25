@@ -66,6 +66,25 @@ Finds secrets in the files agents keep on disk, such as transcripts, logs, shell
 - The files must stay valid, so a session can still be opened.
 - Copies can remain in backups, Time Machine snapshots and with the provider. So the advice is always to replace the secret as well.
 
+## More about known problems
+All of this can be matched on the Mac, without sending package names away.
+- **Used in attacks right now:** the list of CISA (about 1,900 entries, 200 KB packed). A problem on it comes first, whatever its score.
+- **Likely to be used:** the daily EPSS scores (3 MB for all CVE numbers). They sort what is left, and never hide anything.
+- **No longer looked after:** npm marks versions as deprecated, PyPI and crates.io as withdrawn (yanked), and Rust's advisories name abandoned packages. Most of it is in what we already read.
+- **Swift packages:** in OSV, matched with `Package.resolved`.
+- Not planned: services that must be asked about each package, since they learn what is used. Reports of GitHub that were reviewed are in OSV already.
+
+## Notice bypasses and changes
+- **In seconds, not minutes:** the extension keeps a connection to the service. When it ends, say so. Look at the rules for containers regularly too.
+- **The service checks the PIN itself** as part of the command, and refuses older versions of the app. Later, a signature made with Touch ID for each change.
+- **Straight to an address:** look at the encrypted connections of package managers only, by program instead of by name. To try: finding `node` and `java` reliably, and the cost.
+- **What came around us:** compare caches and lockfiles with the downloads we saw, from a first look on. Expect false alarms with private repositories and copied caches.
+- **Settings that lead around us:** proxies in the settings of npm, pip and others, and in macOS.
+- **A sign of life elsewhere:** the time, the number of entries and the last checksum of the history, sent to a place the person chooses. Root cannot take that back. Silence is an alert.
+- **An agent that uses `sudo`:** from the log of macOS, linked to the agent by its process.
+- **Endpoint Security** of Apple sees every start of a program and can guard our files. It needs a permission from Apple.
+- **Feed the parsers random data**, and split the service into a part without rights and a small one with them.
+
 ## Post-quantum certificates
 The key exchange is post-quantum already (X25519MLKEM768), so recorded traffic stays private. Our certificates use ECDSA P-384, which is fine until a quantum computer exists that can forge one while we are connecting.
 - Tested on 2026-12-24 with an ML-DSA-65 certificate. Accepted by Node 26 and uv 0.14. Refused by Java 17, 21, 25 and 27, Cargo and the curl of macOS, so Gradle and Cargo would stop working.

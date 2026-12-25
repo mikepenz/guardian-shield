@@ -67,7 +67,7 @@
         <dl class="facts">
           {#if b.project}<dt>Asked for by</dt><dd><Project path={b.project} /></dd>{/if}
           {@render origin(b.tool, b.at)}
-          {#if b.advisory && b.advisory !== 'checksum'}<dt>Reported in</dt><dd><button class="link" onclick={() => link(`https://osv.dev/vulnerability/${encodeURIComponent(b.advisory)}`)}>{b.advisory}<Icon name="open" size={13} /></button></dd>{/if}
+          {#if b.advisory && b.advisory !== 'checksum'}<dt>Reported in</dt><dd><button class="link" onclick={() => link(b.url ?? `https://osv.dev/vulnerability/${encodeURIComponent(b.advisory)}`)}>{b.advisory}<Icon name="open" size={13} /></button></dd>{/if}
         </dl>
         <h3 style="margin-bottom:6px">What to do</h3>
         <p style="color:var(--text-2);max-width:60ch">Find out which of your dependencies asks for it, remove that, then run the install again.</p>

@@ -361,7 +361,8 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         |r| {
             let eco: String = r.get(0)?;
             Ok(json!({ "ecosystem": eco, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "project": r.get::<_, String>(3)?,
-                "tool": r.get::<_, String>(4)?, "reason": r.get::<_, String>(5)?, "advisory": r.get::<_, String>(6)?, "at": r.get::<_, i64>(7)? }))
+                "tool": r.get::<_, String>(4)?, "reason": r.get::<_, String>(5)?, "advisory": r.get::<_, String>(6)?, "at": r.get::<_, i64>(7)?,
+                "url": by_id(&eco).map(|e| e.advisory_page(&r.get::<_, String>(6).unwrap_or_default())) }))
         },
     )?;
     find_owners(store)?;
@@ -578,8 +579,8 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
         "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n })).collect::<Vec<_>>() }))
 }
 
-fn report(a: &Advisory, fixed_in: Option<&str>) -> Value {
-    json!({ "id": a.id, "summary": a.summary, "cves": a.cves, "malware": a.malware, "severity": a.severity, "fixed_in": fixed_in, "url": format!("https://osv.dev/vulnerability/{}", a.id) })
+fn report(eco: &dyn guardian_registry::Ecosystem, a: &Advisory, fixed_in: Option<&str>) -> Value {
+    json!({ "id": a.id, "summary": a.summary, "cves": a.cves, "malware": a.malware, "severity": a.severity, "fixed_in": fixed_in, "url": eco.advisory_page(&a.id) })
 }
 
 fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Value, Error> {
@@ -598,7 +599,7 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     let marked: Vec<_> = store.irrelevant()?.into_iter().filter(|i| i.ecosystem == eco.id() && i.package == package)
         .map(|i| json!({ "project": i.project, "advisory": i.advisory, "reason": i.reason })).collect();
     Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
-        "reports": all.iter().take(if version.is_empty() { 50 } else { 500 }).map(|a| report(a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
+        "reports": all.iter().take(if version.is_empty() { 50 } else { 500 }).map(|a| report(eco, a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
 }
 
 fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, Error> {
@@ -613,7 +614,7 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
     for (id, package, a) in found {
         let Some(eco) = by_id(&id) else { continue };
         let used = store.query("SELECT DISTINCT version FROM used WHERE eco=?1 AND package=?2", (&id, &package), |r| r.get::<_, String>(0))?;
-        let mut row = report(&a, None);
+        let mut row = report(eco, &a, None);
         row["ecosystem"] = id.into();
         row["name"] = eco.name().into();
         row["package"] = package.into();

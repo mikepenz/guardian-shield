@@ -158,6 +158,12 @@ enum Outcome {
     Answer(StatusCode, HeaderMap, Bytes),
 }
 
+/// The project and the tool behind a download. What is installed for the whole Mac belongs to that place instead.
+fn asked_by(eco: &dyn guardian_registry::Ecosystem, origin: &dyn Origin) -> (String, String) {
+    let (project, tool) = origin.resolve();
+    (guardian_registry::place(eco).map_or(project, str::to_owned), tool)
+}
+
 fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -325,7 +331,7 @@ impl Engine {
             }
         };
         if let Some((version, published)) = &served.held {
-            let (project, tool) = origin.resolve();
+            let (project, tool) = asked_by(eco, origin.as_ref());
             self.store.record(Event { at: now(), eco: eco.id(), package: package.into(), version: version.clone(), result: HELD, project, tool, published: Some(*published), ..Default::default() });
         }
         if let Some(a) = checksum {
@@ -792,7 +798,7 @@ impl Engine {
             // An address with only a checksum does not say it.
             item.version.clone_from(&c.version);
         }
-        let (project, tool) = origin.resolve();
+        let (project, tool) = asked_by(eco, origin.as_ref());
         let mut event = Event { at: now(), eco: eco.id(), package: item.package.clone(), version: item.version.clone(), project, tool, ..Default::default() };
         let verdict = match &checked {
             Err(reason) => Verdict::Block(reason.clone()),

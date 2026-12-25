@@ -8,7 +8,7 @@ export interface Waiting {
   /** `unsigned` if it lacks a signature, `other-signer` if its key is new, else empty or absent. */
   why?: string;
 }
-export interface Blocked { ecosystem: string; package: string; version: string; project: string; tool: string; reason: string; advisory: string; at: number }
+export interface Blocked { ecosystem: string; package: string; version: string; project: string; tool: string; reason: string; advisory: string; url?: string; at: number }
 export interface Lane { id: string; name: string; bars: number[]; marks: { hour: number; bad: boolean }[]; projects: number }
 export interface Problem { ecosystem: string; package: string; version: string; advisory: string; malware: boolean; severity: string; fixed_in: string | null; projects: string[] }
 /** What is known about a project folder besides its path. */

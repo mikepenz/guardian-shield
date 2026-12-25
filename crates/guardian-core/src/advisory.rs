@@ -1,11 +1,16 @@
 //! OSV records, reduced to what decisions need.
 
 use guardian_registry::{ALL, Ecosystem};
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
+};
+use serde_json::value::RawValue;
 use std::{
     borrow::Cow,
+    fmt,
     fs::File,
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, BufRead, Read, Seek, SeekFrom},
     os::unix::fs::FileExt,
     path::Path,
     sync::{Arc, mpsc},
@@ -34,7 +39,7 @@ pub struct Advisory {
 }
 
 /// Goes up when more of a record is kept. Then everything is loaded once more.
-pub const FORM: &str = "2";
+pub const FORM: &str = "3";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum End {
@@ -105,12 +110,22 @@ struct Record<'a> {
     details: Option<Cow<'a, str>>,
     #[serde(default)]
     aliases: Vec<String>,
+    /// The reports that a record of a distribution, such as Homebrew, is about.
+    #[serde(default)]
+    upstream: Vec<String>,
+    #[serde(borrow, default)]
+    severity: Vec<Score<'a>>,
     #[serde(borrow)]
     withdrawn: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
     affected: Vec<Affected<'a>>,
     #[serde(default)]
     database_specific: Option<Specific>,
+}
+#[derive(Deserialize)]
+struct Score<'a> {
+    #[serde(borrow)]
+    score: Cow<'a, str>,
 }
 #[derive(Deserialize)]
 struct Affected<'a> {
@@ -166,13 +181,14 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
         Some("HIGH") => Severity::High,
         Some("MODERATE" | "MEDIUM") => Severity::Medium,
         Some("LOW") => Severity::Low,
-        _ => Severity::Unknown,
+        // The worst, when the versions of the standard disagree.
+        _ => record.severity.iter().map(|s| rated(&s.score)).max().unwrap_or_default(),
     };
     // CWE-506 is "embedded malicious code".
     let malware = id.starts_with("MAL-") || specific.and_then(|s| s.cwe_ids).is_some_and(|c| c.iter().any(|c| c == "CWE-506"));
     let line = |t: Option<Cow<str>>| t.and_then(|t| t.lines().map(|l| l.trim_matches(['#', ' '])).find(|l| !l.is_empty()).map(|l| l.chars().take(200).collect::<String>()));
     let summary = if malware { String::new() } else { line(record.summary).or_else(|| line(record.details)).unwrap_or_default() };
-    let cves: Vec<String> = if malware { Vec::new() } else { record.aliases.into_iter().filter(|a| a.starts_with("CVE-")).collect() };
+    let cves: Vec<String> = if malware { Vec::new() } else { record.aliases.into_iter().chain(record.upstream).filter(|a| a.starts_with("CVE-")).collect() };
     let mut entries: Vec<Entry> = Vec::new();
     for a in record.affected {
         let Some(package) = a.package else { continue };
@@ -190,6 +206,17 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
         }
     }
     Ok(Parsed { id, entries })
+}
+
+/// The severity that the CVSS standard gives to a rating such as `CVSS:3.1/AV:N/…`.
+fn rated(vector: &str) -> Severity {
+    match vector.parse::<cvss::Cvss>().map(|c| c.severity()) {
+        Ok(cvss::Severity::Critical) => Severity::Critical,
+        Ok(cvss::Severity::High) => Severity::High,
+        Ok(cvss::Severity::Medium) => Severity::Medium,
+        Ok(cvss::Severity::Low | cvss::Severity::None) => Severity::Low,
+        Err(_) => Severity::Unknown,
+    }
 }
 
 fn ranges(events: Vec<Event>) -> Vec<(String, End)> {
@@ -278,6 +305,55 @@ pub fn read_archive(path: &Path, mut each: impl FnMut(Parsed)) -> io::Result<usi
     })
 }
 
+/// Reads one file with all records, `{"advisories": {"package": [record, …], …}}`, one record at a time. Returns the
+/// number of records that could not be read.
+pub fn read_list(path: &Path, each: impl FnMut(Parsed)) -> io::Result<usize> {
+    let mut file = io::BufReader::with_capacity(1 << 18, File::open(path)?);
+    let packed = file.fill_buf()?.starts_with(&[0x1f, 0x8b]);
+    let text: Box<dyn Read> = if packed { Box::new(flate2::bufread::GzDecoder::new(file)) } else { Box::new(file) };
+    let mut list = List { each, bad: 0, read: 0 };
+    let mut json = serde_json::Deserializer::from_reader(io::BufReader::with_capacity(1 << 18, text));
+    list.deserialize(&mut json)?;
+    json.end()?;
+    // An empty answer must not look as if everything was fine now.
+    if list.read == 0 { Err(io::Error::other("the list has no records")) } else { Ok(list.bad) }
+}
+
+struct List<F> {
+    each: F,
+    bad: usize,
+    read: usize,
+}
+
+impl<'de, F: FnMut(Parsed)> DeserializeSeed<'de> for &mut List<F> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> { d.deserialize_any(self) }
+}
+
+/// Goes down through objects to the lists in them. Everything but the lists of records is skipped.
+impl<'de, F: FnMut(Parsed)> Visitor<'de> for &mut List<F> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("lists of records") }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "meta" { map.next_value::<IgnoredAny>()?; } else { map.next_value_seed(&mut *self)?; }
+        }
+        Ok(())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while let Some(record) = seq.next_element::<Box<RawValue>>()? {
+            match parse(record.get().as_bytes()) {
+                Ok(p) => {
+                    self.read += 1;
+                    (self.each)(p);
+                }
+                Err(_) => self.bad += 1,
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +383,30 @@ mod tests {
         assert_eq!(a.fixed_in(npm, "2.0.0"), None);
         let json = serde_json::to_string(a).unwrap();
         assert_eq!(Advisory { id: "GHSA-1".into(), ..serde_json::from_str(&json).unwrap() }, *a);
+    }
+
+    #[test]
+    fn a_list_in_one_file() {
+        let record = |id: &str, score: &str| format!(r#"{{"id":"{id}","upstream":["CVE-1"],"affected":[{{"package":{{"ecosystem":"Homebrew","name":"jq"}},"ranges":[{{"type":"ECOSYSTEM","events":[{{"introduced":"0"}},{{"fixed":"1.8_1"}}]}}]}}],"severity":[{{"type":"CVSS_V3","score":"{score}"}}]}}"#);
+        let list = format!(r#"{{"meta":{{"count":[1]}},"advisories":{{"jq":[{},{{"id":3}},{}]}}}}"#, record("A", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"), record("B", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("list");
+        let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        io::Write::write_all(&mut packed, list.as_bytes()).unwrap();
+        let packed = packed.finish().unwrap();
+        for body in [list.as_bytes(), &packed] {
+            std::fs::write(&path, body).unwrap();
+            let mut all = Vec::new();
+            assert_eq!(read_list(&path, |p| all.extend(p.entries)).unwrap(), 1, "one record is broken");
+            let (a, eco) = (&all[0].advisory, by_id("homebrew").unwrap());
+            assert_eq!((all.len(), a.severity, all[1].advisory.severity, a.cves.as_slice()), (2, Severity::Critical, Severity::High, &["CVE-1".to_owned()][..]));
+            assert!(a.affects(eco, "1.8") && !a.affects(eco, "1.8_1"));
+            // A part of the file, or none, is not a list with fewer problems.
+            for part in [&body[..body.len() / 2], b"", b"{}"] {
+                std::fs::write(&path, part).unwrap();
+                assert!(read_list(&path, |_| ()).is_err());
+            }
+        }
     }
 
     #[test]

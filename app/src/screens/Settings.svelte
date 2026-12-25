@@ -152,7 +152,7 @@
     <header><h3>Security data</h3></header>
     <div class="card">
       <div class="row">
-        <span class="m"><b>{s.advisories_checked ? `Updated ${ago(s.advisories_checked, app.data?.now ?? s.advisories_checked)}` : 'Not loaded yet'}</b><small>{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} advisories from OSV. Your package names never leave this Mac.</small></span>
+        <span class="m"><b>{s.advisories_checked ? `Updated ${ago(s.advisories_checked, app.data?.now ?? s.advisories_checked)}` : 'Not loaded yet'}</b><small>{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} advisories from OSV and Homebrew. Your package names never leave this Mac.</small></span>
         <Seg label="How often" value={s.interval} options={EVERY} pick={(v) => act('Saved', 'set', { key: 'advisory_interval', value: v })} />
       </div>
     </div>

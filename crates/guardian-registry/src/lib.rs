@@ -30,6 +30,14 @@ pub trait Ecosystem: Sync {
     }
     /// Ecosystem name in OSV data. Empty if there is none about it.
     fn osv(&self) -> &'static str;
+    /// Where all known problems are in one file, for an ecosystem that OSV itself does not have.
+    fn advisory_file(&self) -> Option<&'static str> {
+        None
+    }
+    /// The page about a known problem for people.
+    fn advisory_page(&self, id: &str) -> String {
+        address("https://osv.dev/vulnerability", &[id])
+    }
     /// Public hosts that serve metadata or packages.
     fn hosts(&self) -> &'static [&'static str];
     /// Other names for some of these hosts, with the same content: the name, and the host it stands for.
@@ -180,6 +188,10 @@ pub trait Ecosystem: Sync {
     fn caches(&self) -> &'static [Cache] {
         &[]
     }
+    /// Where packages are installed for the whole Mac instead of for a project.
+    fn installed(&self) -> &'static [Installed] {
+        &[]
+    }
     /// The version a file of a cache belongs to. `path` is relative to the folder of the cache, with `/` between its parts.
     /// `body` is empty unless [`Cache::read`] asks for it.
     fn cached(&self, _cache: &Cache, _path: &str, _body: &[u8]) -> Option<Pin> {
@@ -211,6 +223,19 @@ pub trait Ecosystem: Sync {
 pub struct Pin {
     pub package: String,
     pub version: String,
+}
+
+/// Packages that are installed in one place for everything on the Mac. That place counts as their project.
+#[derive(Debug)]
+pub struct Installed {
+    pub place: &'static str,
+    /// With the whole path as its folder.
+    pub packages: Cache,
+}
+
+/// The place where packages of an ecosystem are installed, if they are not installed for a project.
+pub fn place(eco: &dyn Ecosystem) -> Option<&'static str> {
+    eco.installed().iter().find(|i| std::path::Path::new(i.packages.folder).is_dir()).map(|i| i.place)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -456,7 +481,7 @@ mod tests {
                 for file in e.lockfiles() {
                     let _ = e.locked(file, body);
                 }
-                for cache in e.caches() {
+                for cache in e.caches().iter().chain(e.installed().iter().map(|i| &i.packages)) {
                     let _ = e.cached(cache, "a/b/c", body);
                 }
             }

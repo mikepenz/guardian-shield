@@ -4,7 +4,9 @@
 //! Homebrew always reads a manifest, which says what version has this checksum and since when it is there. The list of
 //! formulae itself is signed, and Homebrew cannot install older versions, so nothing is hidden from it.
 
-use crate::{Algorithm, Cache, Content, Ecosystem, Listing, Pin, Proof, Read, Registry, Request, text};
+mod version;
+
+use crate::{Algorithm, Cache, Content, Ecosystem, Installed, Listing, Pin, Proof, Read, Registry, Request, text};
 use serde::Deserialize;
 use std::cmp::Ordering;
 
@@ -37,6 +39,29 @@ struct Notes {
     digest: Option<String>,
 }
 
+/// On Apple's processors, and on those of Intel.
+const INSTALLED: &[Installed] = &[installed("/opt/homebrew", "/opt/homebrew/Cellar"), installed("/usr/local", "/usr/local/Cellar")];
+
+const fn installed(place: &'static str, folder: &'static str) -> Installed {
+    Installed { place, packages: Cache { folder, depth: 2, read: Read::Named("INSTALL_RECEIPT.json") } }
+}
+
+/// What Homebrew notes about each package it installed.
+#[derive(Deserialize)]
+struct Receipt {
+    source: Option<Source>,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    tap: Option<String>,
+}
+
+/// The name for a formula of a collection. Homebrew's own needs none.
+fn named(tap: &str, formula: &str) -> String {
+    if tap == "homebrew/core" { formula.to_owned() } else { format!("{tap}/{formula}") }
+}
+
 fn is_digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -44,7 +69,17 @@ fn is_digest(s: &str) -> bool {
 impl Ecosystem for Homebrew {
     fn id(&self) -> &'static str { "homebrew" }
     fn name(&self) -> &'static str { "Homebrew" }
-    fn osv(&self) -> &'static str { "" }
+    fn osv(&self) -> &'static str { "Homebrew" }
+    fn advisory_file(&self) -> Option<&'static str> { Some("https://formulae.brew.sh/api/advisories.json") }
+    /// Such as `BREW-jq-CVE-2026-1234`: what Homebrew says about a problem that was reported elsewhere.
+    fn advisory_page(&self, id: &str) -> String {
+        let from = |start: &str| id.find(&format!("-{start}")).map(|i| &id[i + 1..]);
+        match (from("CVE-"), from("GHSA-").or(from("OSV-")).or(from("HSEC-"))) {
+            (Some(cve), _) => crate::address("https://nvd.nist.gov/vuln/detail", &[cve]),
+            (_, Some(other)) => crate::address("https://osv.dev/vulnerability", &[other]),
+            _ => "https://github.com/Homebrew/advisory-database".into(),
+        }
+    }
     fn hosts(&self) -> &'static [&'static str] { &[HOST] }
     fn only_for(&self, _host: &str) -> Option<&'static str> { Some("/Homebrew/vendor/portable-ruby/") }
     fn waits(&self) -> bool { false }
@@ -59,14 +94,7 @@ impl Ecosystem for Homebrew {
         }
     }
 
-    /// Numbers count as numbers, and more parts are newer, such as the `_1` of a formula that was changed.
-    fn compare(&self, a: &str, b: &str) -> Ordering {
-        let parts = |s: &str| -> Vec<(u64, String)> {
-            let parts = s.split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty());
-            parts.map(|p| p.parse().map_or_else(|_| (0, p.to_owned()), |n| (n, String::new()))).collect()
-        };
-        parts(a).cmp(&parts(b))
-    }
+    fn compare(&self, a: &str, b: &str) -> Ordering { version::compare(a, b) }
 
     fn classify(&self, _host: &str, path: &str) -> Request {
         let parts: Vec<&str> = path[1..].split('/').collect();
@@ -76,7 +104,7 @@ impl Ecosystem for Homebrew {
         }
         // `python@3.12` is written with a slash there.
         let name = name.join("@");
-        let package = if (*owner, *tap) == ("homebrew", "core") { name } else { format!("{owner}/{tap}/{name}") };
+        let package = named(&format!("{owner}/{tap}"), &name);
         match (*kind, wanted.strip_prefix("sha256:")) {
             ("manifests", _) => Request::Contents { package },
             // The version is known once the manifest was read.
@@ -110,8 +138,16 @@ impl Ecosystem for Homebrew {
 
     fn caches(&self) -> &'static [Cache] { &[Cache { folder: "Library/Caches/Homebrew/downloads", depth: 0, read: Read::Nothing }] }
 
-    /// Such as `…--libtiff--4.7.2.arm64_tahoe.bottle.2.tar.gz`, after a checksum of the address.
-    fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> {
+    fn installed(&self) -> &'static [Installed] { INSTALLED }
+
+    /// A download, such as `…--libtiff--4.7.2.arm64_tahoe.bottle.2.tar.gz` after a checksum of the address, or an
+    /// installed version, such as `libtiff/4.7.2/INSTALL_RECEIPT.json`.
+    fn cached(&self, cache: &Cache, path: &str, body: &[u8]) -> Option<Pin> {
+        if cache.read != Read::Nothing {
+            let (formula, version) = path.strip_suffix("/INSTALL_RECEIPT.json")?.split_once('/')?;
+            let tap = serde_json::from_slice::<Receipt>(body).ok()?.source.and_then(|s| s.tap);
+            return Some(Pin { package: named(tap.as_deref().unwrap_or("homebrew/core"), formula), version: version.into() });
+        }
         let (_, name) = path.split_once("--")?;
         let (package, rest) = name.split_once("--")?;
         let (version, _system) = rest.strip_suffix(".tar.gz")?.rsplit_once(".bottle")?.0.rsplit_once('.')?;
@@ -168,8 +204,17 @@ mod tests {
         assert_eq!(cached("libtiff--4.7.2.arm64_golden_gate.bottle.2.tar.gz"), pin("libtiff", "4.7.2"));
         assert_eq!(cached("libtiff-4.7.2-2.bottle_manifest.json"), None);
         assert_eq!(cached("tart.tar.gz"), None);
-        assert_eq!(Homebrew.compare("4.1.1_2", "4.1.1"), Ordering::Greater);
-        assert_eq!(Homebrew.compare("20260817.0", "20260901.0"), Ordering::Less);
+        let installed = |path: &str, body: &str| Homebrew.cached(&INSTALLED[0].packages, path, body.as_bytes()).map(|p| (p.package, p.version));
+        assert_eq!(installed("jq/1.8.2_1/INSTALL_RECEIPT.json", r#"{"source":{"tap":"homebrew/core"},"time":1}"#), pin("jq", "1.8.2_1"));
+        assert_eq!(installed("tool/2/INSTALL_RECEIPT.json", r#"{"source":{"tap":"someone/tap"}}"#), pin("someone/tap/tool", "2"));
+        assert_eq!(installed("jq/1.8.2/README.md", ""), None);
+        for (id, page) in [
+            ("BREW-jq-CVE-2026-1", "https://nvd.nist.gov/vuln/detail/CVE-2026-1"),
+            ("BREW-mcp-GHSA-a-b-c", "https://osv.dev/vulnerability/GHSA-a-b-c"),
+            ("BREW-abcde-CPANSA-Mojolicious-2021-02", "https://github.com/Homebrew/advisory-database"),
+        ] {
+            assert_eq!(Homebrew.advisory_page(id), page);
+        }
         assert_eq!(Homebrew.page("jq", "1.8.2"), "https://formulae.brew.sh/formula/jq");
         assert_eq!(Homebrew.page("a/b/c", "1"), "https://github.com/a/homebrew-b");
     }

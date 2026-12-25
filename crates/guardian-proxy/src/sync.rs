@@ -1,6 +1,9 @@
 //! Keeps the OSV advisories current with little traffic. The first time each ecosystem is downloaded as one archive.
 //! After that only the top of the change list is read, which is sorted newest first, and then the changed records.
 //!
+//! An ecosystem that OSV does not have can name one file with all its records instead. That is loaded once a day, and
+//! only on a Mac that uses the ecosystem, since it is large.
+//!
 //! OSV states no limit for these files but marks them as valid for an hour, so we never ask more often than that.
 
 use crate::{Error, Upstream, body::Body, now};
@@ -9,6 +12,7 @@ use guardian_core::{Store, advisory, advisory::Parsed, store::Alert};
 use guardian_registry::{ALL, Ecosystem};
 use http::{Request, StatusCode, header};
 use http_body_util::{BodyExt, Limited};
+use hyper::body::Incoming;
 use std::{io::Write, path::Path, sync::Arc, time::Duration};
 
 pub const HOST: &str = "osv-vulnerabilities.storage.googleapis.com";
@@ -17,6 +21,8 @@ pub const INTERVAL: &str = "advisory_interval";
 const SHORTEST: i64 = 3600;
 /// With more changes than this, the archive is the smaller download.
 const MANY: usize = 2000;
+/// Seconds between two looks at a list that is one large file.
+const LIST_INTERVAL: i64 = 86_400;
 const PARALLEL: usize = 16;
 
 pub struct Sync {
@@ -70,7 +76,7 @@ impl Sync {
 
     pub async fn update_all(&self) -> Result<Vec<Alert>, Error> {
         let mut failed = None;
-        for eco in ALL.iter().filter(|e| !e.osv().is_empty()) {
+        for eco in ALL.iter().filter(|e| self.wanted(**e)) {
             if let Err(e) = self.update(*eco).await {
                 failed = Some(format!("{}: {e}", eco.name()));
             }
@@ -85,12 +91,19 @@ impl Sync {
         }
     }
 
+    fn wanted(&self, eco: &dyn Ecosystem) -> bool {
+        !eco.osv().is_empty() && (eco.advisory_file().is_none() || self.store.is_used(eco).unwrap_or(true))
+    }
+
     /// Whether the stored records have everything that this version reads.
     fn complete(&self, eco: &dyn Ecosystem) -> bool {
-        eco.osv().is_empty() || self.store.state(&format!("osv_form:{}", eco.id())).ok().flatten().as_deref() == Some(advisory::FORM)
+        !self.wanted(eco) || self.store.state(&format!("osv_form:{}", eco.id())).ok().flatten().as_deref() == Some(advisory::FORM)
     }
 
     pub async fn update(&self, eco: &dyn Ecosystem) -> Result<Update, Error> {
+        if let Some(url) = eco.advisory_file() {
+            return self.list(eco, url).await;
+        }
         let (key, tag_key) = (format!("osv_seen:{}", eco.id()), format!("osv_etag:{}", eco.id()));
         let seen = if self.complete(eco) { self.store.state(&key)? } else { None };
         let etag = if seen.is_some() { self.store.state(&tag_key)? } else { None };
@@ -135,10 +148,42 @@ impl Sync {
         Ok(result)
     }
 
+    /// One file with all records, which are replaced when it changed.
+    async fn list(&self, eco: &dyn Ecosystem, url: &str) -> Result<Update, Error> {
+        let (at_key, tag_key) = (format!("osv_seen:{}", eco.id()), format!("osv_etag:{}", eco.id()));
+        let mut request = Request::get(url).header(header::ACCEPT_ENCODING, "gzip");
+        if self.complete(eco) {
+            let at = self.store.state(&at_key)?.and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
+            if (at..at + LIST_INTERVAL).contains(&now()) {
+                return Ok(Update::Unchanged);
+            }
+            if let Some(tag) = self.store.state(&tag_key)?.filter(|t| !t.is_empty()) {
+                request = request.header(header::IF_NONE_MATCH, tag);
+            }
+        }
+        let r = self.upstream.send(request.body(Body::Empty)?).await?;
+        let update = if r.status() == StatusCode::NOT_MODIFIED {
+            Update::Unchanged
+        } else {
+            let tag = r.headers().get(header::ETAG).and_then(|e| e.to_str().ok()).unwrap_or_default().to_owned();
+            self.replace(eco, r).await?;
+            self.store.set_state(&format!("osv_form:{}", eco.id()), advisory::FORM)?;
+            self.store.set_state(&tag_key, &tag)?;
+            Update::Complete
+        };
+        self.store.set_state(&at_key, &now().to_string())?;
+        Ok(update)
+    }
+
     async fn archive(&self, eco: &dyn Ecosystem) -> Result<(), Error> {
-        let path = self.store.path().with_file_name(format!("osv-{}.zip", eco.id()));
+        let r = self.upstream.send(Request::get(format!("https://{HOST}/{}/all.zip", eco.osv())).body(Body::Empty)?).await?;
+        self.replace(eco, r).await
+    }
+
+    /// Replaces all records of an ecosystem with the ones in an answer.
+    async fn replace(&self, eco: &dyn Ecosystem, mut r: http::Response<Incoming>) -> Result<(), Error> {
+        let path = self.store.path().with_file_name(format!("osv-{}", eco.id()));
         let result = async {
-            let mut r = self.upstream.send(Request::get(format!("https://{HOST}/{}/all.zip", eco.osv())).body(Body::Empty)?).await?;
             if r.status() != StatusCode::OK {
                 return Err(format!("the archive answered {}", r.status()).into());
             }

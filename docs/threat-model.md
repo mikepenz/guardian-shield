@@ -157,6 +157,7 @@ The code contains no telemetry, crash reporting or update check. These are the c
 | Your mirrors | In place of a public registry, for listings and files | The same, plus the mirror login |
 | `keys.openpgp.org` and `keyserver.ubuntu.com` | Only with "Only signed packages" on for Maven: once a week for each key | Your IP address and the keys, which tell whose libraries you use |
 | `osv-vulnerabilities.storage.googleapis.com` | On a schedule, hourly by default | Your IP address and that you fetch the public advisory data; no package names of yours |
+| `formulae.brew.sh` | Once a day, only on a Mac that uses Homebrew | Your IP address and that you fetch Homebrew's public list of known problems, which Homebrew itself also reads there |
 | `registry.npmjs.org/-/guardian-shield` | The protection test | Normally answered on your Mac. If protection is off, npm sees the request |
 
 **With a mirror, private package names can still reach the public registry:** the service may ask it for publish dates, and some requests, among them publishing, go there with what your tool sent. The relayed connections of containers go wherever the container asked. The app opens web pages in your browser when you click a link.
@@ -173,7 +174,7 @@ The code contains no telemetry, crash reporting or update check. These are the c
 - When the extension ends unexpectedly, macOS starts it again. In our test, connections were refused for about a second meanwhile, and none got past.
 - When the service ends in an orderly way, such as during an update, containers reach registries directly until it runs again. After a crash they reach nothing until then.
 - A configured mirror is trusted completely.
-- **Homebrew:** its ready-made packages (bottles) are compared with their checksum, dated and recorded. New versions do not wait unless you turn that on, since Homebrew cannot install an older one. Homebrew publishes a list of known problems, which is not used yet, so none are shown. Apps (casks) and packages that are built from source come from other servers and are not checked.
+- **Homebrew:** its ready-made packages (bottles) are compared with their checksum, dated and recorded. New versions do not wait unless you turn that on, since Homebrew cannot install an older one. Known problems come from Homebrew's own list. It is new, it has no malware, and it covers only Homebrew's own formulae. It is protected by the connection alone, not signed. Apps (casks) and packages that are built from source come from other servers and are not checked.
 - **Ruby:** gems are compared with the checksum in the index and wait like other packages. The full list of versions is not changed, so `gem install` may fail on a new version instead of taking an older one. Bundler reads the index of each gem, where new versions are left out.
 - **Swift packages** come straight from Git servers and are not checked. **Container images** are not checked either, nor are packages that are downloaded inside Docker Desktop, OrbStack or Colima; only Apple's `container` is covered.
 - `ghcr.io` also serves container images. Only connections of Homebrew's own Ruby, and what it starts, are read there; all others are passed on unread. A program can avoid that check by not being Homebrew (`Ecosystem::only_for`). While the service is not running, all connections of this Mac to `ghcr.io` are refused.
