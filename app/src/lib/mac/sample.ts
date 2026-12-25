@@ -19,7 +19,7 @@ export function posture(state: string | null): Finding[] {
     touch('weak', 'sudo asks for the password only.', 'Add the line “auth sufficient pam_tid.so” to /etc/pam.d/sudo_local.')];
 }
 
-const CHANGES: Record<string, Finding['changes']> = { 'tools-npm-age': [{ file: '~/.npmrc', remove: ['min-release-age=0'], add: ['min-release-age=3'] }], 'tools-cargo-age': [{ file: '~/.cargo/config.toml [registry]', remove: [], add: ['global-min-publish-age = "3 days"'] }] };
+const CHANGES: Record<string, Finding['changes']> = { 'tools-npm-age': [{ file: '~/.npmrc', remove: ['min-release-age=0'], add: ['min-release-age=7'] }], 'tools-cargo-age': [{ file: '~/.cargo/config.toml [registry]', remove: [], add: ['global-min-publish-age = "7 days"'] }] };
 const fixed = new Set<string>();
 export const fix = (id: string) => { fixed.add(id); return checks(null).find((f) => f.id === id); };
 
@@ -32,7 +32,7 @@ export function checks(state: string | null): Finding[] {
   ];
   const lock = check('mac-lock', 'Screen lock', 'Whoever sits down at an unlocked Mac can do everything that you can.');
   const firewall = check('mac-firewall', 'Firewall', 'Development servers often accept connections from the whole network, for example in a café.');
-  const wait = 'Most harmful versions are removed within days, so waiting keeps them away even if Guardian Shield is off.';
+  const wait = 'Most harmful versions are removed within days, so waiting keeps them away even if Guardian Shield is off. The tool then also holds back a new version that you allow early.';
   const age = (id: string, name: string, fix: string) => check(`tools-${id}-age`, `New versions with ${name}`, wait)('weak', `${name} installs versions as soon as they are published.`, fix);
   const connection = check('tools-npm-connection', 'Connection of npm', 'Without an encrypted and verified connection, someone on the network can swap the packages you download.');
   const tools = [
@@ -40,9 +40,9 @@ export function checks(state: string | null): Finding[] {
     check('tools-gradle-verification', 'Dependency verification of Gradle', 'In projects that record checksums, verification stops a dependency whose file was swapped.')('good', 'Nothing of yours turns off the verification that a project asks for.'),
   ];
   all.push(...tools);
-  if (state !== 'mac-good') all.push(connection('bad', 'npm gets packages without encryption from npm.example.com.', 'Change http:// to https:// in the registry lines of ~/.npmrc or the global npmrc.'), age('npm', 'npm', 'Add the line min-release-age=3 to ~/.npmrc. It needs npm 11.10 or newer.'), age('uv', 'uv', 'Add the line exclude-newer = "3 days" to ~/.config/uv/uv.toml, above the first [section].'));
+  if (state !== 'mac-good') all.push(connection('bad', 'npm gets packages without encryption from npm.example.com.', 'Change http:// to https:// in the registry lines of ~/.npmrc or the global npmrc.'), age('npm', 'npm', 'Add the line min-release-age=7 to ~/.npmrc. It needs npm 11.10 or newer.'), age('uv', 'uv', 'Add the line exclude-newer = "7 days" to ~/.config/uv/uv.toml, above the first [section].'));
   // The app can fix these.
-  for (const f of all) if (f.id in CHANGES) Object.assign(f, fixed.has(f.id) ? { state: 'good', text: f.text.replace('versions as soon as they are published', 'a version only 3 days after it is published'), fix: '' } : { changes: CHANGES[f.id] });
+  for (const f of all) if (f.id in CHANGES) Object.assign(f, fixed.has(f.id) ? { state: 'good', text: f.text.replace('versions as soon as they are published', 'a version only 7 days after it is published'), fix: '' } : { changes: CHANGES[f.id] });
   return state === 'mac-good' ? [...all, lock('good', 'The password is needed soon after the display turns off.'), firewall('good', 'The firewall is on.')]
     : [...all, { ...lock('weak', 'The password is needed only 5 minutes after the display turns off.', 'In Lock Screen, require the password right after the display turns off, or after one minute at most.'), pane: true }, { ...firewall('weak', 'The firewall is off.', 'Turn on the firewall in System Settings, under Network.'), pane: true }];
 }

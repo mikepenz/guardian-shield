@@ -23,16 +23,16 @@ fn minutes(value: &str) -> io::Result<f64> {
 impl Check for YarnAge {
     fn id(&self) -> &'static str { "tools-yarn-age" }
     fn title(&self) -> &'static str { "New versions with Yarn" }
-    fn why(&self) -> &'static str { "Most harmful versions are removed within days, so waiting keeps them away even if Guardian Shield is off." }
+    fn why(&self) -> &'static str { wait::WHY }
     fn applies(&self, mac: &Mac) -> bool { Yarn::current(mac) }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let yarn = Yarn::read(mac)?;
-        let fix = "Add the line npmMinimalAgeGate: 4320 to ~/.yarnrc.yml. It needs Yarn 4.10 or newer.";
+        let fix = format!("Add the line npmMinimalAgeGate: {} to ~/.yarnrc.yml. It needs Yarn 4.10 or newer.", wait::minutes(mac));
         match (yarn.settings.get("npmMinimalAgeGate"), yarn.version) {
-            (Some(value), _) => wait::judge("Yarn", minutes(value)?, fix),
+            (Some(value), _) => wait::judge(mac, "Yarn", minutes(value)?, fix),
             // Its own default since version 4.15.
-            (None, Some(v)) if v >= (4, 15) => wait::judge("Yarn", 24.0 * 60.0, fix),
+            (None, Some(v)) if v >= (4, 15) => wait::judge(mac, "Yarn", 24.0 * 60.0, fix),
             (None, _) => Outcome::weak("npmMinimalAgeGate is not set, and Yarn before 4.15 takes new versions at once.", fix),
         }
     }
@@ -42,6 +42,6 @@ impl Check for YarnAge {
         if Yarn::read(mac).ok().and_then(|y| y.version).is_none_or(|v| v < (4, 10)) {
             return Vec::new();
         }
-        vec![Edit { file: FILE, form: Form::Yaml, name: "npmMinimalAgeGate", value: Some("4320") }]
+        vec![Edit { file: FILE, form: Form::Yaml, name: "npmMinimalAgeGate", value: Some(wait::minutes(mac).to_string()) }]
     }
 }

@@ -23,9 +23,9 @@ impl Check for SudoTime {
         let minutes = longest(&Sudoers::read(mac)?)?;
         let fix = "Set timestamp_timeout to 5 or less in the settings of sudo. With 0 it asks every time.";
         Ok(match minutes {
-            m if m < 0.0 => Outcome { state: State::Bad, text: "After one password, sudo asks no more until the next restart.".into(), fix },
-            0.0 => Outcome { state: State::Good, text: "sudo asks every time.".into(), fix: "" },
-            m => Outcome { state: if m > DEFAULT { State::Weak } else { State::Good }, text: format!("sudo asks again after {m} minutes."), fix: if m > DEFAULT { fix } else { "" } },
+            m if m < 0.0 => Outcome { state: State::Bad, text: "After one password, sudo asks no more until the next restart.".into(), fix: fix.into() },
+            0.0 => Outcome { state: State::Good, text: "sudo asks every time.".into(), fix: "".into() },
+            m => Outcome { state: if m > DEFAULT { State::Weak } else { State::Good }, text: format!("sudo asks again after {m} minutes."), fix: if m > DEFAULT { fix } else { "" }.into() },
         })
     }
 }

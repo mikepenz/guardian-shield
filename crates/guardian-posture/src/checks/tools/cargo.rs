@@ -29,7 +29,7 @@ fn minutes(value: &str) -> io::Result<f64> {
 impl Check for CargoAge {
     fn id(&self) -> &'static str { "tools-cargo-age" }
     fn title(&self) -> &'static str { "New versions with Cargo" }
-    fn why(&self) -> &'static str { "Crates can run code while they are built, and most harmful versions are removed within days." }
+    fn why(&self) -> &'static str { wait::WHY }
     fn applies(&self, mac: &Mac) -> bool { FILES.iter().any(|f| mac.has(f)) || mac.program("cargo").is_some() }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
@@ -40,7 +40,7 @@ impl Check for CargoAge {
             }
         }
         let settings = toml(&text.unwrap_or_default());
-        let fix = "In ~/.cargo/config.toml, add global-min-publish-age = \"3 days\" under [registry]. It needs Cargo 1.100 or newer.";
+        let fix = format!("In ~/.cargo/config.toml, add global-min-publish-age = \"{}\" under [registry]. It needs Cargo 1.100 or newer.", wait::days(mac));
         // The one for crates.io alone wins.
         let age = settings.get("registries.crates-io.min-publish-age").or_else(|| settings.get("registry.global-min-publish-age"));
         let age = age.map(minutes).transpose()?.unwrap_or(0.0);
@@ -50,14 +50,14 @@ impl Check for CargoAge {
                 "Remove the line incompatible-publish-age = \"allow\" from ~/.cargo/config.toml.",
             );
         }
-        wait::judge("Cargo", age, fix)
+        wait::judge(mac, "Cargo", age, fix)
     }
 
     fn edits(&self, mac: &Mac) -> Vec<Edit> {
         let file = FILES.into_iter().find(|f| mac.has(f)).unwrap_or(FILES[1]);
         vec![
             Edit { file, form: Form::Toml("resolver"), name: "incompatible-publish-age", value: None },
-            Edit { file, form: Form::Toml("registry"), name: "global-min-publish-age", value: Some("\"3 days\"") },
+            Edit { file, form: Form::Toml("registry"), name: "global-min-publish-age", value: Some(format!("\"{}\"", wait::days(mac))) },
         ]
     }
 }
@@ -71,17 +71,17 @@ mod tests {
         let id = "tools-cargo-age";
         for (text, wanted) in [
             ("", Weak),
-            ("[registry]\nglobal-min-publish-age = \"3 days\"\n", Good),
+            ("[registry]\nglobal-min-publish-age = \"7 days\"\n", Good),
             ("registry = { global-min-publish-age = \"1 week\" }\n", Good),
             ("[registry]\nglobal-min-publish-age = \"0\"\n", Weak),
             ("[registry]\nglobal-min-publish-age = \"2 hours\"\n", Weak),
-            ("[registry]\nglobal-min-publish-age = \"3 days\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Weak),
-            ("[registry]\nglobal-min-publish-age = \"3 days\"\n[registries.crates-io]\nmin-publish-age = \"0\"\n", Weak),
+            ("[registry]\nglobal-min-publish-age = \"7 days\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Weak),
+            ("[registry]\nglobal-min-publish-age = \"7 days\"\n[registries.crates-io]\nmin-publish-age = \"0\"\n", Weak),
             ("[registry]\nglobal-min-publish-age = \"later\"\n", Unknown),
         ] {
             assert_eq!(Person::with(&[("me/.cargo/config.toml", text)]).check(id).unwrap().0, wanted, "{text}");
         }
-        let both = Person::with(&[("me/.cargo/config", ""), ("me/.cargo/config.toml", "[registry]\nglobal-min-publish-age = \"3 days\"\n")]);
+        let both = Person::with(&[("me/.cargo/config", ""), ("me/.cargo/config.toml", "[registry]\nglobal-min-publish-age = \"7 days\"\n")]);
         assert_eq!(both.check(id).unwrap().0, Weak, "Cargo reads the older name first");
     }
 }

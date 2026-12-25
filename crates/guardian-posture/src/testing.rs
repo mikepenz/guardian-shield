@@ -35,7 +35,7 @@ impl Person {
     }
 
     pub fn mac(&self) -> Mac {
-        Mac { root: self.0.path().into(), ask: silent, home: Some("/me".into()), programs: vec!["/bin".into()], changed: Default::default() }
+        Mac { root: self.0.path().into(), ask: silent, home: Some("/me".into()), programs: vec!["/bin".into()], changed: Default::default(), wait: crate::USUAL_WAIT }
     }
 
     /// `None` if the check does not apply.
@@ -70,10 +70,10 @@ pub fn files(files: &[(&str, &str)], group: Group, id: &str) -> (State, String) 
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    state(Mac { root: dir.path().into(), ask: silent, home: None, programs: Vec::new(), changed: Default::default() }, group, id)
+    state(Mac { root: dir.path().into(), ask: silent, home: None, programs: Vec::new(), changed: Default::default(), wait: crate::USUAL_WAIT }, group, id)
 }
 
 /// The state of one check on a Mac whose programs answer like this.
 pub fn answers(ask: fn(&str, &[&str]) -> io::Result<Said>, group: Group, id: &str) -> (State, String) {
-    state(Mac { root: "/nowhere".into(), ask, home: None, programs: Vec::new(), changed: Default::default() }, group, id)
+    state(Mac { root: "/nowhere".into(), ask, home: None, programs: Vec::new(), changed: Default::default(), wait: crate::USUAL_WAIT }, group, id)
 }

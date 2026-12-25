@@ -398,27 +398,34 @@ async fn open_settings() -> Result<()> {
     bridge::call("open", "x-apple.systempreferences:com.apple.LoginItems-Settings.extension").await.map(drop)
 }
 
+/// How many days new versions wait. The fixes for the tools use the same.
+async fn chosen_wait() -> u32 {
+    let days = service::ask(json!({ "command": "settings" })).await.ok().and_then(|s| s["min_age"].as_u64()?.try_into().ok());
+    days.unwrap_or(guardian_posture::USUAL_WAIT)
+}
+
 /// How well this Mac is set up, as far as every user can read it. The service tells the rest.
 #[tauri::command]
 async fn checks() -> Result<Value> {
-    let home = home()?;
-    let all = tauri::async_runtime::spawn_blocking(move || guardian_posture::mine(&home)).await.map_err(|e| e.to_string())?;
+    let (home, wait) = (home()?, chosen_wait().await);
+    let all = tauri::async_runtime::spawn_blocking(move || guardian_posture::mine(&home, wait)).await.map_err(|e| e.to_string())?;
     serde_json::to_value(all).map_err(|e| e.to_string())
 }
 
-/// Makes the change that was shown for a check, then checks again. The window names only the check, never what to write.
+/// Makes the change that was shown for a check, then checks again. The window never says what to write, only what the
+/// person saw, and nothing else is done.
 #[tauri::command]
-fn apply_fix(id: String) -> Result<Value> {
-    let home = home()?;
-    let changes = guardian_posture::fix(&home, &id);
-    if changes.is_empty() {
+async fn apply_fix(id: String, shown: Value) -> Result<Value> {
+    let (home, wait) = (home()?, chosen_wait().await);
+    let (changes, now) = guardian_posture::fix(&home, wait, &id);
+    if changes.is_empty() || json!(now) != shown {
         return Err("This changed in the meantime. Check again.".into());
     }
     for c in changes {
         guardian_setup::replace(&c.file, c.before.as_deref(), &c.after).map_err(|e| e.to_string())?;
         guardian_log::info!(id, "a setting of a tool was fixed");
     }
-    serde_json::to_value(guardian_posture::again(&home, &id)).map_err(|e| e.to_string())
+    serde_json::to_value(guardian_posture::again(&home, wait, &id)).map_err(|e| e.to_string())
 }
 
 /// Everything that helps to find a problem of this app, without names of projects, packages or servers.

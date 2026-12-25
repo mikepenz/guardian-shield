@@ -12,7 +12,7 @@ pub struct BunAge;
 impl Check for BunAge {
     fn id(&self) -> &'static str { "tools-bun-age" }
     fn title(&self) -> &'static str { "New versions with Bun" }
-    fn why(&self) -> &'static str { "Most harmful versions are removed within days, so waiting keeps them away even if Guardian Shield is off." }
+    fn why(&self) -> &'static str { wait::WHY }
     fn applies(&self, mac: &Mac) -> bool { mac.has(FILE) || mac.program("bun").is_some() }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
@@ -20,11 +20,11 @@ impl Check for BunAge {
         // In seconds.
         let seconds = settings.get("install.minimumReleaseAge").map(|v| v.replace('_', "").parse::<f64>()).transpose();
         let seconds = seconds.map_err(|_| io::Error::other("minimumReleaseAge is not a number"))?.unwrap_or(0.0);
-        wait::judge("Bun", seconds / 60.0, "In ~/.bunfig.toml, add minimumReleaseAge = 259200 under [install]. It needs Bun 1.3 or newer.")
+        wait::judge(mac, "Bun", seconds / 60.0, format!("In ~/.bunfig.toml, add minimumReleaseAge = {} under [install]. It needs Bun 1.3 or newer.", wait::minutes(mac) * 60))
     }
 
-    fn edits(&self, _: &Mac) -> Vec<Edit> {
-        vec![Edit { file: FILE, form: Form::Toml("install"), name: "minimumReleaseAge", value: Some("259200") }]
+    fn edits(&self, mac: &Mac) -> Vec<Edit> {
+        vec![Edit { file: FILE, form: Form::Toml("install"), name: "minimumReleaseAge", value: Some((wait::minutes(mac) * 60).to_string()) }]
     }
 }
 
@@ -34,7 +34,7 @@ mod tests {
 
     #[test]
     fn finds_how_long_bun_waits() {
-        for (text, wanted) in [("", Weak), ("[install]\nminimumReleaseAge = 259_200 # 3 days\n", Good), ("install.minimumReleaseAge = 60\n", Weak), ("minimumReleaseAge = 259200\n", Weak), ("[install]\nminimumReleaseAge = \"x\"\n", Unknown)] {
+        for (text, wanted) in [("", Weak), ("[install]\nminimumReleaseAge = 604_800 # 7 days\n", Good), ("install.minimumReleaseAge = 60\n", Weak), ("minimumReleaseAge = 259200\n", Weak), ("[install]\nminimumReleaseAge = \"x\"\n", Unknown)] {
             assert_eq!(Person::with(&[("me/.bunfig.toml", text)]).check("tools-bun-age").unwrap().0, wanted, "{text}");
         }
     }

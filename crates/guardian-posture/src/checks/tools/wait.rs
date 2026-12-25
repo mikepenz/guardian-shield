@@ -1,6 +1,6 @@
 //! What a wait before new versions is worth. The same for every tool.
 
-use crate::Outcome;
+use crate::{Mac, Outcome};
 use std::io;
 
 const DAY: f64 = 24.0 * 60.0;
@@ -15,11 +15,24 @@ fn span(minutes: f64) -> String {
     format!("{count} {unit}{}", if count == 1.0 { "" } else { "s" })
 }
 
-pub fn judge(tool: &str, minutes: f64, fix: &'static str) -> io::Result<Outcome> {
-    if minutes >= DAY {
+/// The reason for this check, for every tool.
+pub const WHY: &str = "Most harmful versions are removed within days, so waiting keeps them away even if Guardian Shield is off. The tool then also holds back a new version that you allow early.";
+
+/// `3 days`, as Cargo and uv write it.
+pub fn days(mac: &Mac) -> String {
+    span(f64::from(mac.wait) * DAY)
+}
+
+pub fn minutes(mac: &Mac) -> u32 {
+    mac.wait * 24 * 60
+}
+
+/// Good if the tool waits at least as long as Guardian Shield does.
+pub fn judge(mac: &Mac, tool: &str, minutes: f64, fix: String) -> io::Result<Outcome> {
+    if minutes >= f64::from(mac.wait) * DAY {
         Outcome::good(format!("{tool} takes a version only {} after it is published.", span(minutes)))
     } else if minutes > 0.0 {
-        Outcome::weak(format!("{tool} waits only {} before it takes a new version.", span(minutes)), fix)
+        Outcome::weak(format!("{tool} waits only {} before it takes a new version, not {}.", span(minutes), days(mac)), fix)
     } else {
         Outcome::weak(format!("{tool} installs versions as soon as they are published."), fix)
     }

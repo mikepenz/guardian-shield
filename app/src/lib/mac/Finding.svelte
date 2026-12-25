@@ -21,7 +21,7 @@
   async function apply() {
     busy = true;
     try {
-      const now = await call<Finding | null>('apply_fix', { id: f.id });
+      const now = await call<Finding | null>('apply_fix', { id: f.id, shown: f.changes });
       if (now?.state === 'good') toast(`Fixed and checked again. ${now.text}`, 6000);
       else fail(`The setting was changed, but the check is still not good: ${now?.text ?? 'there is no answer'}`);
     } catch (e) { fail(e); }

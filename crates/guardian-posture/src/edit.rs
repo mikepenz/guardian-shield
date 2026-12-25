@@ -27,7 +27,7 @@ pub struct Edit {
     pub form: Form,
     pub name: &'static str,
     /// `None` takes the setting out.
-    pub value: Option<&'static str>,
+    pub value: Option<String>,
 }
 
 /// A file before and after, for whoever writes it.
@@ -125,7 +125,7 @@ impl Edit {
             }
             lines.push(line.to_owned());
         }
-        if let Some(value) = self.value {
+        if let Some(value) = &self.value {
             let mut new = format!("{}\n", self.form.line(self.name, value));
             let place = place.unwrap_or(match self.form {
                 Form::Toml("") => first.unwrap_or(lines.len()),
@@ -149,7 +149,7 @@ impl Edit {
 /// No more edits are made than it takes, so a longer wait of a person is not made shorter.
 pub fn plan(mac: &Mac, check: &dyn Check) -> (Vec<Change>, Vec<Shown>) {
     let (mut changes, mut shown): (Vec<Change>, Vec<Shown>) = Default::default();
-    let mut then = Mac { changed: HashMap::new(), root: mac.root.clone(), ask: mac.ask, home: mac.home.clone(), programs: mac.programs.clone() };
+    let mut then = Mac { changed: HashMap::new(), root: mac.root.clone(), ask: mac.ask, home: mac.home.clone(), programs: mac.programs.clone(), wait: mac.wait };
     for edit in check.edits(mac) {
         let Some(file) = mac.home(edit.file) else { break };
         let before = match fs::read_to_string(mac.path(&file)) {
@@ -164,7 +164,7 @@ pub fn plan(mac: &Mac, check: &dyn Check) -> (Vec<Change>, Vec<Shown>) {
             Form::Toml(t) if !t.is_empty() => format!(" [{t}]"),
             _ => String::new(),
         };
-        shown.push(Shown { file: format!("~/{}{table}", edit.file), remove, add: edit.value.map(|v| edit.form.line(edit.name, v)).into_iter().collect() });
+        shown.push(Shown { file: format!("~/{}{table}", edit.file), remove, add: edit.value.as_deref().map(|v| edit.form.line(edit.name, v)).into_iter().collect() });
         then.changed.insert(file.clone(), after.clone());
         match changes.iter_mut().find(|c| c.file == file) {
             Some(change) => change.after = after,
@@ -182,7 +182,7 @@ mod tests {
     use super::*;
 
     fn apply(form: Form, value: Option<&'static str>, text: &str) -> Option<String> {
-        Edit { file: "f", form, name: "wait", value }.apply(text).map(|(after, _)| after)
+        Edit { file: "f", form, name: "wait", value: value.map(Into::into) }.apply(text).map(|(after, _)| after)
     }
 
     #[test]

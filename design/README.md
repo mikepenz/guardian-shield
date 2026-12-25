@@ -122,7 +122,7 @@ A shield with a tower inside. The tower stands for the guard: it is there only w
 
 - The title is one sentence for the worst finding: easy to get, could be safer, could not be checked, or set up well. "Set up well" also says what was looked at.
 - Findings, worst first. Weak and bad ones say why it matters and what to do. Good ones are one quiet line. What could not be checked has a grey question mark and never counts as good.
-- For one setting of a package manager, **Apply fix** shows the lines, changes them and checks again. It is offered only where the check is known to be good afterwards. Everything else the person changes, and can copy the command or line. The settings of sudo are only edited with `sudo visudo`, which checks them first.
+- For one setting of a package manager, **Apply fix** shows the lines, changes them and checks again. It is offered only where the check is known to be good afterwards. The wait before new versions is the one from Settings. Everything else the person changes, and can copy the command or line. The settings of sudo are only edited with `sudo visudo`, which checks them first.
 - Agents never see the results about administrator rights. Those about macOS and the package managers they can ask for.
 - Only the first finding and those that are not safe are open. The others open with a click. Good ones are grouped by area.
 - It checks again when the window gets the focus, so coming back from Terminal shows the result.

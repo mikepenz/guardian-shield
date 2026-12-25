@@ -19,9 +19,9 @@ impl Check for SudoTouch {
         let local = rules(&main).any(|w| w[0] == "auth" && w.contains(&"include") && w.contains(&"sudo_local"));
         let on = touch(&main) || (local && mac.read("/etc/pam.d/sudo_local")?.is_some_and(|t| touch(&t)));
         Ok(if on {
-            Outcome { state: State::Good, text: "sudo asks for your fingerprint.".into(), fix: "" }
+            Outcome { state: State::Good, text: "sudo asks for your fingerprint.".into(), fix: "".into() }
         } else {
-            Outcome { state: State::Weak, text: "sudo asks for the password only.".into(), fix: "Add the line “auth sufficient pam_tid.so” to /etc/pam.d/sudo_local." }
+            Outcome { state: State::Weak, text: "sudo asks for the password only.".into(), fix: "Add the line “auth sufficient pam_tid.so” to /etc/pam.d/sudo_local.".into() }
         })
     }
 }

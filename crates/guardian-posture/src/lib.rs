@@ -16,6 +16,7 @@ mod testing;
 use edit::{Change, Edit, Shown};
 use serde::Serialize;
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
@@ -41,18 +42,18 @@ pub struct Outcome {
     pub state: State,
     pub text: String,
     /// What to do about it. Empty if nothing.
-    pub fix: &'static str,
+    pub fix: Cow<'static, str>,
 }
 
 impl Outcome {
     fn good(text: impl Into<String>) -> io::Result<Self> {
-        Ok(Self { state: State::Good, text: text.into(), fix: "" })
+        Ok(Self { state: State::Good, text: text.into(), fix: "".into() })
     }
-    fn weak(text: impl Into<String>, fix: &'static str) -> io::Result<Self> {
-        Ok(Self { state: State::Weak, text: text.into(), fix })
+    fn weak(text: impl Into<String>, fix: impl Into<Cow<'static, str>>) -> io::Result<Self> {
+        Ok(Self { state: State::Weak, text: text.into(), fix: fix.into() })
     }
-    fn bad(text: impl Into<String>, fix: &'static str) -> io::Result<Self> {
-        Ok(Self { state: State::Bad, text: text.into(), fix })
+    fn bad(text: impl Into<String>, fix: impl Into<Cow<'static, str>>) -> io::Result<Self> {
+        Ok(Self { state: State::Bad, text: text.into(), fix: fix.into() })
     }
 }
 
@@ -95,20 +96,24 @@ pub const MAC: Group = checks::mac::GROUP;
 /// How the package managers of a person are set up. Needs a `Mac` with a home folder.
 pub const TOOLS: Group = checks::tools::GROUP;
 
-/// What a person can read about their own Mac: macOS, and the package managers they use.
-pub fn mine(home: &Path) -> Vec<Finding> {
-    [look(&Mac::this(), MAC), look(&Mac::of(home), TOOLS)].into_iter().flatten().collect()
+/// The wait before new versions that tools should have, if the person chose none.
+pub const USUAL_WAIT: u32 = 7;
+
+/// What a person can read about their own Mac: macOS, and the package managers they use. `wait` is in days, the one that
+/// the person chose for Guardian Shield.
+pub fn mine(home: &Path, wait: u32) -> Vec<Finding> {
+    [look(&Mac::this(), MAC), look(&Mac::of(home, wait), TOOLS)].into_iter().flatten().collect()
 }
 
-/// What has to change in the files of a person to fix this. Empty if the app cannot do it.
-pub fn fix(home: &Path, id: &str) -> Vec<Change> {
-    let mac = Mac::of(home);
-    TOOLS.checks.iter().find(|c| c.id() == id).map(|c| edit::plan(&mac, *c).0).unwrap_or_default()
+/// What has to change in the files of a person to fix this, and how that is shown. Empty if the app cannot do it.
+pub fn fix(home: &Path, wait: u32, id: &str) -> (Vec<Change>, Vec<Shown>) {
+    let mac = Mac::of(home, wait);
+    TOOLS.checks.iter().find(|c| c.id() == id).map(|c| edit::plan(&mac, *c)).unwrap_or_default()
 }
 
 /// One check of what a person can read.
-pub fn again(home: &Path, id: &str) -> Option<Finding> {
-    let mac = Mac::of(home);
+pub fn again(home: &Path, wait: u32, id: &str) -> Option<Finding> {
+    let mac = Mac::of(home, wait);
     TOOLS.checks.iter().find(|c| c.id() == id && c.applies(&mac)).map(|c| find(&mac, TOOLS, *c))
 }
 
@@ -157,21 +162,23 @@ pub struct Mac {
     programs: Vec<PathBuf>,
     /// Files as they would be after a change, to check that before it is made.
     changed: HashMap<PathBuf, String>,
+    /// How many days a tool should wait before it takes a new version.
+    wait: u32,
 }
 
 impl Mac {
     /// The system only.
     pub fn this() -> Self {
-        Self { root: "/".into(), ask, home: None, programs: Vec::new(), changed: HashMap::new() }
+        Self { root: "/".into(), ask, home: None, programs: Vec::new(), changed: HashMap::new(), wait: USUAL_WAIT }
     }
     /// The system, and what the person with this home folder has set up.
-    pub fn of(home: &Path) -> Self {
+    pub fn of(home: &Path, wait: u32) -> Self {
         let mut programs: Vec<_> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
         programs.extend(PROGRAMS.map(PathBuf::from));
         programs.extend(OWN_PROGRAMS.map(|p| home.join(p)));
         // A relative entry would depend on the folder that we happen to be in.
         programs.retain(|p| p.is_absolute());
-        Self { home: Some(home.to_owned()), programs, ..Self::this() }
+        Self { home: Some(home.to_owned()), programs, wait: if wait == 0 { USUAL_WAIT } else { wait }, ..Self::this() }
     }
     fn path(&self, absolute: &Path) -> PathBuf {
         self.root.join(absolute.strip_prefix("/").unwrap_or(absolute))
@@ -227,7 +234,7 @@ pub struct Finding {
 }
 
 fn find(mac: &Mac, group: Group, c: &dyn Check) -> Finding {
-    let outcome = c.run(mac).unwrap_or_else(|e| Outcome { state: State::Unknown, text: format!("This could not be checked: {e}."), fix: "" });
+    let outcome = c.run(mac).unwrap_or_else(|e| Outcome { state: State::Unknown, text: format!("This could not be checked: {e}."), fix: "".into() });
     let wrong = matches!(outcome.state, State::Weak | State::Bad);
     let changes = if wrong { edit::plan(mac, c).1 } else { Vec::new() };
     Finding { id: c.id(), group: group.id, title: c.title(), why: c.why(), pane: c.pane().is_some(), changes, outcome }

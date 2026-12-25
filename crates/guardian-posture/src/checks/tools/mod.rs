@@ -95,25 +95,25 @@ mod tests {
         let new = "Library/Preferences/pnpm/config.yaml";
         // Tool, its package, the check, a file before, and the same file after. Without it, no fix is offered.
         for (tool, json, id, file, before, after) in [
-            ("npm", npm("12.2.3"), "tools-npm-age", ".npmrc", "//r/:_authToken=a\n", Some("//r/:_authToken=a\nmin-release-age=3\n")),
+            ("npm", npm("12.2.3"), "tools-npm-age", ".npmrc", "//r/:_authToken=a\n", Some("//r/:_authToken=a\nmin-release-age=7\n")),
             ("npm", npm("11.2.0"), "tools-npm-age", ".npmrc", "", None),
             ("npm", npm("12.2.3"), "tools-npm-scripts", ".npmrc", "dangerously-allow-all-scripts=true\na=b\n", Some("a=b\n")),
             ("npm", npm("12.2.3"), "tools-npm-connection", ".npmrc", "strict-ssl=false\n", Some("")),
             ("npm", npm("12.2.3"), "tools-npm-connection", ".npmrc", "strict-ssl=false\nregistry=http://r.test\n", None),
-            ("pnpm", pnpm("10.20.0"), "tools-pnpm-age", old, "", Some("minimum-release-age=4320\n")),
+            ("pnpm", pnpm("10.20.0"), "tools-pnpm-age", old, "", Some("minimum-release-age=10080\n")),
             ("pnpm", pnpm("10.2.0"), "tools-pnpm-age", old, "", None),
-            ("pnpm", pnpm("11.1.0"), "tools-pnpm-age", new, "minimumReleaseAge: 5\n", Some("minimumReleaseAge: 4320\n")),
+            ("pnpm", pnpm("11.1.0"), "tools-pnpm-age", new, "minimumReleaseAge: 5\n", Some("minimumReleaseAge: 10080\n")),
             ("pnpm", pnpm("11.1.0"), "tools-pnpm-scripts", new, "dangerouslyAllowAllBuilds: true\n", Some("")),
             ("pnpm", pnpm("10.1.0"), "tools-pnpm-scripts", old, "dangerously-allow-all-builds=true\n", Some("")),
-            ("yarn", yarn("4.12.0"), "tools-yarn-age", ".yarnrc.yml", "", Some("npmMinimalAgeGate: 4320\n")),
+            ("yarn", yarn("4.12.0"), "tools-yarn-age", ".yarnrc.yml", "", Some("npmMinimalAgeGate: 10080\n")),
             ("yarn", yarn("4.2.0"), "tools-yarn-age", ".yarnrc.yml", "", None),
             ("yarn", yarn("4.2.0"), "tools-yarn-scripts", ".yarnrc.yml", "enableScripts: true\n", Some("enableScripts: false\n")),
             ("yarn", yarn("1.22.22"), "tools-yarn-scripts", ".yarnrc", "# mine\n", Some("# mine\nignore-scripts true\n")),
-            ("bun", String::new(), "tools-bun-age", ".bunfig.toml", "[install]\nexact = true\n", Some("[install]\nminimumReleaseAge = 259200\nexact = true\n")),
-            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[net]\nretry = 2\n", Some("[net]\nretry = 2\n\n[registry]\nglobal-min-publish-age = \"3 days\"\n")),
+            ("bun", String::new(), "tools-bun-age", ".bunfig.toml", "[install]\nexact = true\n", Some("[install]\nminimumReleaseAge = 604800\nexact = true\n")),
+            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[net]\nretry = 2\n", Some("[net]\nretry = 2\n\n[registry]\nglobal-min-publish-age = \"7 days\"\n")),
             ("cargo", String::new(), "tools-cargo-age", ".cargo/config", "[registries.crates-io]\nmin-publish-age = \"0\"\n", None),
-            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[registry]\nglobal-min-publish-age = \"5 days\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Some("[registry]\nglobal-min-publish-age = \"5 days\"\n[resolver]\n")),
-            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[registry]\nglobal-min-publish-age = \"5 hours\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Some("[registry]\nglobal-min-publish-age = \"3 days\"\n[resolver]\n")),
+            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[registry]\nglobal-min-publish-age = \"8 days\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Some("[registry]\nglobal-min-publish-age = \"8 days\"\n[resolver]\n")),
+            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[registry]\nglobal-min-publish-age = \"5 hours\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Some("[registry]\nglobal-min-publish-age = \"7 days\"\n[resolver]\n")),
             ("gradle", String::new(), "tools-gradle-verification", ".gradle/gradle.properties", "a=b\norg.gradle.dependency.verification=off\n", Some("a=b\n")),
             ("uv", String::new(), "tools-uv-age", ".config/uv/uv.toml", "", None),
         ] {
@@ -138,10 +138,33 @@ mod tests {
             let settings = format!("{BLOCK}[pip]\nstrict = true\n");
             crate::testing::fixed(&[("bin/uv", "->../me/.local/bin/uv"), ("me/.local/bin/uv", ""), ("me/.config/uv/uv-receipt.json", &receipt), ("me/.config/uv/uv.toml", &settings)], "tools-uv-age")
         };
-        assert_eq!(own("0.9.17", "/me/.local/bin"), [(".config/uv/uv.toml".into(), format!("{BLOCK}exclude-newer = \"3 days\"\n[pip]\nstrict = true\n"))]);
+        assert_eq!(own("0.9.17", "/me/.local/bin"), [(".config/uv/uv.toml".into(), format!("{BLOCK}exclude-newer = \"7 days\"\n[pip]\nstrict = true\n"))]);
         assert!(own("0.9.16", "/me/.local/bin").is_empty() && own("1.0.0", "/me").len() == 1);
         assert!(own("1.0.0", "/elsewhere").is_empty());
         let brew = |v: &str| crate::testing::fixed(&[("bin/uv", &format!("->../Cellar/uv/{v}/bin/uv")), (&format!("Cellar/uv/{v}/bin/uv"), "")], "tools-uv-age").len();
         assert_eq!((brew("0.9.26"), brew("0.10.2_1"), brew("0.8.3")), (1, 1, 0));
+    }
+
+    #[test]
+    fn every_tool_gets_the_wait_that_the_person_chose() {
+        let me = Person::with(&[
+            ("bin/npm", "->../npm/bin/cli.js"), ("npm/bin/cli.js", ""), ("npm/package.json", r#"{"name":"npm","version":"12.2.3"}"#),
+            ("bin/pnpm", "->../pnpm/bin/cli.js"), ("pnpm/bin/cli.js", ""), ("pnpm/package.json", r#"{"name":"pnpm","version":"11.1.0"}"#),
+            ("bin/yarn", "->../yarn/bin/cli.js"), ("yarn/bin/cli.js", ""), ("yarn/package.json", r#"{"name":"yarn","version":"4.16.0"}"#),
+            ("bin/uv", "->../Cellar/uv/0.14.0/bin/uv"), ("Cellar/uv/0.14.0/bin/uv", ""),
+            ("bin/bun", ""), ("bin/cargo", ""),
+        ]);
+        for (days, lines) in [
+            (1, ["min-release-age=1", "", "", "exclude-newer = \"1 day\"", "minimumReleaseAge = 86400", "global-min-publish-age = \"1 day\""]),
+            (14, ["min-release-age=14", "minimumReleaseAge: 20160", "npmMinimalAgeGate: 20160", "exclude-newer = \"14 days\"", "minimumReleaseAge = 1209600", "global-min-publish-age = \"14 days\""]),
+        ] {
+            let found = look(&Mac { wait: days, ..me.mac() }, GROUP);
+            for (tool, line) in ["npm", "pnpm", "yarn", "uv", "bun", "cargo"].into_iter().zip(lines) {
+                let f = found.iter().find(|f| f.id == format!("tools-{tool}-age")).unwrap();
+                let added: Vec<_> = f.changes.iter().flat_map(|c| c.add.iter().map(String::as_str)).collect();
+                assert_eq!(added.concat(), line, "{tool} {days}");
+                assert!(f.outcome.fix.contains(line), "what is said is what is done: {}", f.outcome.fix);
+            }
+        }
     }
 }

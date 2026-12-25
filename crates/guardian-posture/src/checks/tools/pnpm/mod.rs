@@ -94,14 +94,14 @@ mod tests {
     fn finds_how_long_pnpm_waits() {
         let id = "tools-pnpm-age";
         for (version, file, text, wanted) in [
-            ("12.30.1", NEW, "", Good),
+            ("12.30.1", NEW, "", Weak),
             ("12.30.1", NEW, "minimumReleaseAge: 0\n", Weak),
             ("12.30.1", NEW, "minimumReleaseAge: 60\n", Weak),
             ("", NEW, "", Weak),
-            ("", NEW, "minimumReleaseAge: 4320\n", Good),
+            ("", NEW, "minimumReleaseAge: 10080\n", Good),
             ("10.34.0", RC, "", Weak),
-            ("10.34.0", RC, "minimum-release-age=4320\n", Good),
-            ("10.15.0", RC, "minimum-release-age=4320\n", Weak),
+            ("10.34.0", RC, "minimum-release-age=10080\n", Good),
+            ("10.15.0", RC, "minimum-release-age=10080\n", Weak),
             ("12.30.1", NEW, "minimumReleaseAge: soon\n", Unknown),
         ] {
             assert_eq!(check(version, file, text, id).0, wanted, "{version} {text}");

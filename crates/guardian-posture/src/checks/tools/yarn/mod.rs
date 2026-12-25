@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn finds_how_long_yarn_waits() {
         let id = "tools-yarn-age";
-        for (version, text, wanted) in [("4.19.0", "", Good), ("4.14.0", "", Weak), ("", "", Weak), ("", "npmMinimalAgeGate: \"3d\"\n", Good), ("", "npmMinimalAgeGate: 4320\n", Good), ("", "npmMinimalAgeGate: 2h\n", Weak), ("4.19.0", "npmMinimalAgeGate: 0\n", Weak), ("4.19.0", "npmMinimalAgeGate: soon\n", Unknown)] {
+        for (version, text, wanted) in [("4.19.0", "", Weak), ("4.14.0", "", Weak), ("", "", Weak), ("", "npmMinimalAgeGate: \"3d\"\n", Weak), ("", "npmMinimalAgeGate: \"1w\"\n", Good), ("", "npmMinimalAgeGate: 10080\n", Good), ("", "npmMinimalAgeGate: 2h\n", Weak), ("4.19.0", "npmMinimalAgeGate: 0\n", Weak), ("4.19.0", "npmMinimalAgeGate: soon\n", Unknown)] {
             assert_eq!(check(version, text, id).0, wanted, "{version} {text}");
         }
         assert_eq!(me("1.22.22", &[]).check(id), None, "version 1 cannot wait");

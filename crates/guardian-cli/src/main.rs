@@ -136,7 +136,11 @@ fn stand_in_command(on: bool) -> Result<(), Box<dyn Error>> {
 fn answer(question: &Value) -> Result<Value, Box<dyn Error>> {
     match text(question, "command") {
         // How administrator rights are given is left out on purpose: agents could use it.
-        "check" => Ok(json!({ "findings": guardian_posture::mine(&std::env::home_dir().ok_or("no home folder")?) })),
+        "check" => {
+            // The tools should wait as long as the person chose here.
+            let wait = ask(&json!({ "command": "status" })).ok().and_then(|s| s["wait_days"].as_u64()?.try_into().ok()).unwrap_or(guardian_posture::USUAL_WAIT);
+            Ok(json!({ "findings": guardian_posture::mine(&std::env::home_dir().ok_or("no home folder")?, wait) }))
+        }
         _ => ask(question),
     }
 }

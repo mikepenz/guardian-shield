@@ -93,10 +93,11 @@ mod tests {
     #[test]
     fn finds_how_long_npm_waits() {
         let id = "tools-npm-age";
-        for (user, wanted) in [("", Weak), ("min-release-age=0", Weak), ("min-release-age=null", Weak), ("min-release-age=0.5", Weak), ("min-release-age=3", Good)] {
+        for (user, wanted) in [("", Weak), ("min-release-age=0", Weak), ("min-release-age=null", Weak), ("min-release-age=0.5", Weak), ("min-release-age=3", Weak), ("min-release-age=7", Good)] {
             assert_eq!(check("12.1.0", user, id).0, wanted, "{user}");
         }
-        assert_eq!(check("12.1.0", "min-release-age=3", id).1, "npm takes a version only 3 days after it is published.");
+        assert_eq!(check("12.1.0", "min-release-age=9", id).1, "npm takes a version only 9 days after it is published.");
+        assert_eq!(check("12.1.0", "min-release-age=3", id).1, "npm waits only 3 days before it takes a new version, not 7 days.");
         let (state, text) = check("11.9.0", "min-release-age=3", id);
         assert!(state == Weak && text.contains("11.9 ignores"), "{text}");
     }
