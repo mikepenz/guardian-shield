@@ -34,7 +34,8 @@ const USAGE: &str = "guardian <command> [--json]
   setup                       shows which tools do not accept the local certificate yet
   setup --apply               changes their settings as shown
   setup --undo                removes these settings and the check before commits
-  commit-check                looks for secrets in what is staged for a commit. Git runs it, if turned on in the app
+  commit-check                looks for secrets in what is staged for a commit. Git runs it, if turned on in the app.
+                              `--named` also warns about passwords that only their name gives away
   commit-check ask <code> <reason>
                               asks the person to let something through that stopped a commit
   container ...               runs Apple's `container`, with the certificate for new containers

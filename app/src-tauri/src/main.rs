@@ -8,6 +8,7 @@ mod service;
 mod uninstall;
 
 use guardian_posture::early::{Early, Release};
+use guardian_setup::git_hook::Extras;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -461,41 +462,71 @@ async fn commit_check() -> Result<Value> {
     use guardian_setup::git_hook::{self, State};
     let places = git_hook::Places::of(&home()?);
     let folder = Path::new(guardian_setup::FOLDER);
-    let (on, strict, current, problem) = match git_hook::state(&places, folder) {
-        State::Off => (false, false, true, None),
-        State::On { strict, current } => (true, strict, current, None),
-        State::Conflict(why) => (false, false, true, Some(why)),
+    let (on, extras, current, problem) = match git_hook::state(&places, folder) {
+        State::Off => (false, Extras::default(), true, None),
+        State::On { extras, current } => (true, extras, current, None),
+        State::Conflict(why) => (false, Extras::default(), true, Some(why)),
     };
-    let preview = |strict| {
-        let (file, lines) = git_hook::preview(&places, folder, strict);
+    // Each as the file will be: what is on stays on.
+    let preview = |extras| {
+        let (file, lines) = git_hook::preview(&places, folder, extras);
         json!({ "file": file.display().to_string(), "lines": lines })
     };
     let gits = tauri::async_runtime::spawn_blocking(git_hook::gits).await.map_err(|e| e.to_string())?;
     let gits: Vec<Value> = gits.iter().map(|g| json!({ "path": g.path.display().to_string(), "version": g.version, "covered": g.covered })).collect();
     let services: Vec<Value> = guardian_secrets::forms::services().map(|(name, stops)| json!({ "name": name, "stops": stops })).collect();
-    Ok(json!({ "on": on, "strict": strict, "current": current, "problem": problem, "preview": preview(false), "strict_preview": preview(true), "gits": gits, "services": services }))
+    Ok(json!({
+        "on": on, "strict": extras.strict, "named": extras.named, "current": current, "problem": problem, "gits": gits, "services": services,
+        "preview": preview(Extras::default()), "strict_preview": preview(Extras { strict: true, ..extras }), "named_preview": preview(Extras { named: true, ..extras }),
+    }))
 }
 
 /// Changes Git's settings as shown before. Checking less needs a person.
 #[tauri::command]
-async fn set_commit_check(on: bool, strict: bool) -> Result<()> {
+async fn set_commit_check(on: bool, strict: bool, named: bool) -> Result<()> {
     use guardian_setup::git_hook::{self, State};
-    let was_strict = matches!(git_hook::state(&git_hook::Places::of(&home()?), Path::new(guardian_setup::FOLDER)), State::On { strict: true, .. });
-    let command = json!({ "command": "commit-check", "skipped": on && (strict || was_strict), "on": on && (strict || !was_strict) });
-    match service::act(command).await {
-        // It can always be turned off, like protection.
-        Err(e) if on || e != "not-running" => return Err(e),
-        _ => write_commit_check(on, strict),
+    let was = match git_hook::state(&git_hook::Places::of(&home()?), Path::new(guardian_setup::FOLDER)) {
+        State::On { extras, .. } => extras,
+        _ => Extras::default(),
+    };
+    let wanted = on.then_some(Extras { strict, named });
+    for command in commit_commands(was, wanted) {
+        match service::act(command).await {
+            // It can always be turned off, like protection.
+            Err(e) if on || e != "not-running" => return Err(e),
+            _ => {}
+        }
     }
+    write_commit_check(wanted)
 }
 
-/// Never asks the person. Turning it off leaves Git's settings as they were.
-fn write_commit_check(on: bool, strict: bool) -> Result<()> {
+/// What the service is told: one command for each switch that changes, so each is confirmed and kept in the history
+/// on its own. `None` turns the check off.
+fn commit_commands(was: Extras, wanted: Option<Extras>) -> Vec<Value> {
+    let Some(now) = wanted else { return vec![json!({ "command": "commit-check", "skipped": false, "on": false })] };
+    let mut all = Vec::new();
+    if now.strict != was.strict {
+        all.push(json!({ "command": "commit-check", "skipped": true, "on": now.strict }));
+    }
+    if now.named != was.named {
+        all.push(json!({ "command": "commit-check", "named": true, "on": now.named }));
+    }
+    if all.is_empty() {
+        all.push(json!({ "command": "commit-check", "skipped": false, "on": true }));
+    }
+    all
+}
+
+/// Never asks the person. `None` takes our lines out, which leaves Git's settings as they were.
+fn write_commit_check(wanted: Option<Extras>) -> Result<()> {
     use guardian_setup::git_hook;
     let places = git_hook::Places::of(&home()?);
-    let done = if on { git_hook::add(&places, Path::new(guardian_setup::FOLDER), strict) } else { git_hook::remove(&places).map(drop) };
+    let done = match wanted {
+        Some(extras) => git_hook::add(&places, Path::new(guardian_setup::FOLDER), extras),
+        None => git_hook::remove(&places).map(drop),
+    };
     done.map_err(|e| e.to_string())?;
-    guardian_log::info!(on, strict, "the check before commits was changed");
+    guardian_log::info!(on = wanted.is_some(), extras = format!("{wanted:?}"), "the check before commits was changed");
     Ok(())
 }
 
@@ -747,4 +778,21 @@ async fn as_admin(command: &'static str, prompt: &'static str) -> Result<()> {
 #[tauri::command]
 async fn login(on: bool) -> Result<bool> {
     bridge::call("login", if on { "on" } else { "off" }).await.map(|s| s == "on")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_switch_of_the_commit_check_asks_before_it_checks_less() {
+        let all = [false, true].into_iter().flat_map(|strict| [false, true].map(|named| Extras { strict, named }));
+        for was in all.clone() {
+            for wanted in all.clone().map(Some).chain([None]) {
+                let less = wanted.is_none_or(|now| (was.strict && !now.strict) || (was.named && !now.named));
+                let asks = commit_commands(was, wanted).iter().any(|c| guardian_consent::reason(c, &Value::Null).is_some());
+                assert_eq!(asks, less, "{was:?} to {wanted:?}");
+            }
+        }
+    }
 }

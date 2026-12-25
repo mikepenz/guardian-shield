@@ -45,6 +45,8 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         // Stops more commits, or takes something off a list of the person.
         "disallow-secret" | "dismiss-stopped" => None,
         "commit-check" if c["on"] == true => None,
+        // It only warns, but it is one more thing that is then looked for.
+        "commit-check" if c["named"] == true => Some("stop warning about passwords by name".into()),
         "commit-check" if c["skipped"] == true => Some("let commits that skip hooks through unchecked".into()),
         "commit-check" => Some("stop checking commits for secrets".into()),
         "allow-secret" if c["everywhere"] == true => Some("let a string that looks like a secret through in every commit".into()),
@@ -115,6 +117,7 @@ mod tests {
             json!({ "command": "cover-repositories", "ids": [1] }),
             json!({ "command": "commit-check", "skipped": false, "on": false }),
             json!({ "command": "commit-check", "skipped": true, "on": false }),
+            json!({ "command": "commit-check", "named": true, "on": false }),
             json!({ "command": "allow-secret", "id": "a", "everywhere": false }),
             json!({ "command": "allow-secret", "id": "a", "everywhere": true }),
             json!({ "command": "something-new" }),
@@ -137,6 +140,7 @@ mod tests {
             json!({ "command": "repository-waits", "id": 1, "on": true }),
             json!({ "command": "commits" }),
             json!({ "command": "commit-check", "skipped": true, "on": true }),
+            json!({ "command": "commit-check", "named": true, "on": true }),
             json!({ "command": "disallow-secret", "id": "a" }),
             json!({ "command": "dismiss-stopped", "id": "a" }),
             json!({ "command": "downloads", "ecosystem": "homebrew", "files": [] }),

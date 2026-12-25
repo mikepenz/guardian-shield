@@ -103,7 +103,9 @@ pub async fn logs(lines: usize) -> Result<String> {
 /// For everything that comes from a window or a notification.
 pub async fn act(mut command: Value) -> Result<Value> {
     // The service writes this into its history, so no window may set it.
-    command.as_object_mut().map(|c| c.retain(|k, _| k != "confirmed" && k != "proof"));
+    if let Some(c) = command.as_object_mut() {
+        c.retain(|k, _| k != "confirmed" && k != "proof");
+    }
     let now = match guardian_consent::compared_with(&command) {
         Some(question) => ask(json!({ "command": question })).await?,
         None => Value::Null,

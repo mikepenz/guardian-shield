@@ -12,6 +12,8 @@ const BLOCK: Block = Block { start: "# Guardian Shield commit check: start (stop
 /// In the block when the file exists only for it, so it goes away with it.
 const MADE: &str = "# This file was made for these lines.";
 const STRICT: &str = "[hook \"guardian-shield-strict\"]";
+/// In the command before commits, when it warns about secrets by their name.
+const NAMED: &str = " commit-check --named;";
 /// The first version of Git that runs hooks from its settings.
 const NEEDED: (u32, u32) = (2, 54);
 
@@ -71,25 +73,34 @@ fn in_profiles(home: &Path, name: &str) -> Option<PathBuf> {
     found
 }
 
+/// What can be turned on besides the check itself, each on its own.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Extras {
+    /// Also stops commits that skip hooks.
+    pub strict: bool,
+    /// Also warns about passwords and keys that only their name gives away.
+    pub named: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
     Off,
     /// `current` is false when the lines are of an older version.
-    On { strict: bool, current: bool },
+    On { extras: Extras, current: bool },
     /// Changing the file could break it. Says why.
     Conflict(String),
 }
 
 /// A command for Git's settings. It ends well whenever the check itself cannot run, so nobody is locked out of
 /// committing: only the answer "secrets found" (3) stops anything.
-fn command(folder: &Path, strict: bool) -> String {
+fn command(folder: &Path, strict: bool, named: bool) -> String {
     let guardian = folder.join("bin/guardian");
     let guardian = guardian.display();
     let (only, argument, missing) = if strict {
         // Told of every change of a branch, so it stays quiet where the other one has already spoken.
         (r#"[ "$1" = prepared ] || return 0; "#, " refs", "")
     } else {
-        ("", "", "echo 'Guardian Shield is missing, so this commit was not checked for secrets.' >&2; ")
+        ("", if named { " --named" } else { "" }, "echo 'Guardian Shield is missing, so this commit was not checked for secrets.' >&2; ")
     };
     let shell = format!(
         r#"f() {{ {only}g='{guardian}'; [ -x "$g" ] || {{ {missing}return 0; }}; "$g" commit-check{argument}; s=$?; [ $s = 3 ] && return 1; [ $s = 0 ] || echo 'Guardian Shield could not check this commit for secrets.' >&2; return 0; }}; f"#
@@ -98,18 +109,19 @@ fn command(folder: &Path, strict: bool) -> String {
 }
 
 /// What goes into the file, between the marks.
-fn lines(folder: &Path, strict: bool) -> Vec<String> {
-    let mut lines = vec!["[hook \"guardian-shield\"]".to_owned(), "\tevent = pre-commit".to_owned(), format!("\tcommand = {}", command(folder, false))];
-    if strict {
-        lines.extend([STRICT.to_owned(), "\tevent = reference-transaction".to_owned(), format!("\tcommand = {}", command(folder, true))]);
+fn lines(folder: &Path, extras: Extras) -> Vec<String> {
+    let mut lines = vec!["[hook \"guardian-shield\"]".to_owned(), "\tevent = pre-commit".to_owned(), format!("\tcommand = {}", command(folder, false, extras.named))];
+    if extras.strict {
+        // It only stops, so it has no use for what only warns.
+        lines.extend([STRICT.to_owned(), "\tevent = reference-transaction".to_owned(), format!("\tcommand = {}", command(folder, true, false))]);
     }
     lines
 }
 
 /// The file and the lines that turning it on adds to it, to be shown before.
-pub fn preview(places: &Places, folder: &Path, strict: bool) -> (PathBuf, Vec<String>) {
+pub fn preview(places: &Places, folder: &Path, extras: Extras) -> (PathBuf, Vec<String>) {
     let mut all = vec![BLOCK.start.to_owned()];
-    all.extend(lines(folder, strict));
+    all.extend(lines(folder, extras));
     all.push(BLOCK.end.to_owned());
     (places.target(), all)
 }
@@ -135,8 +147,8 @@ pub fn state(places: &Places, folder: &Path) -> State {
         let Ok(Some(text)) = read(&file) else { continue };
         let Some(own) = BLOCK.remove(&text) else { return State::Conflict(format!("Only a part of our lines is left in {}. Remove it by hand.", file.display())) };
         if own != text {
-            let strict = text.contains(STRICT);
-            return State::On { strict, current: text.contains(&lines(folder, strict).join("\n")) };
+            let extras = Extras { strict: text.contains(STRICT), named: text.contains(NAMED) };
+            return State::On { extras, current: text.contains(&lines(folder, extras).join("\n")) };
         }
     }
     unsafe_to_add(&places.target()).map_or(State::Off, State::Conflict)
@@ -157,8 +169,8 @@ pub fn remove(places: &Places) -> io::Result<Vec<PathBuf>> {
     Ok(changed)
 }
 
-/// Turns the check on, or changes whether it is the stricter one.
-pub fn add(places: &Places, folder: &Path, strict: bool) -> io::Result<()> {
+/// Turns the check on, or changes what is on with it.
+pub fn add(places: &Places, folder: &Path, extras: Extras) -> io::Result<()> {
     if let State::Conflict(why) = state(places, folder) {
         return Err(io::Error::other(why));
     }
@@ -168,7 +180,7 @@ pub fn add(places: &Places, folder: &Path, strict: bool) -> io::Result<()> {
         return Err(io::Error::other(why));
     }
     let text = read(&file)?;
-    let mut lines = lines(folder, strict);
+    let mut lines = lines(folder, extras);
     if text.is_none() {
         lines.insert(0, MADE.to_owned());
     }
@@ -205,6 +217,9 @@ pub fn gits() -> Vec<Installed> {
 mod tests {
     use super::*;
 
+    const PLAIN: Extras = Extras { strict: false, named: false };
+    const STRICTER: Extras = Extras { strict: true, named: false };
+
     fn places(home: &Path) -> Places {
         Places { home: home.to_owned(), ..Places::default() }
     }
@@ -216,29 +231,49 @@ mod tests {
             let (places, folder, file) = (places(home.path()), Path::new("/t"), home.path().join(".gitconfig"));
             fs::write(&file, before).unwrap();
             assert_eq!(state(&places, folder), State::Off);
-            add(&places, folder, false).unwrap();
-            assert_eq!(state(&places, folder), State::On { strict: false, current: true });
+            add(&places, folder, PLAIN).unwrap();
+            assert_eq!(state(&places, folder), State::On { extras: PLAIN, current: true });
             assert!(fs::read_to_string(&file).unwrap().starts_with(before));
-            add(&places, folder, true).unwrap();
-            assert_eq!(state(&places, folder), State::On { strict: true, current: true });
-            assert_eq!(state(&places, Path::new("/elsewhere")), State::On { strict: true, current: false });
+            add(&places, folder, STRICTER).unwrap();
+            assert_eq!(state(&places, folder), State::On { extras: STRICTER, current: true });
+            assert_eq!(state(&places, Path::new("/elsewhere")), State::On { extras: STRICTER, current: false });
             assert_eq!(remove(&places).unwrap(), std::slice::from_ref(&file));
             assert_eq!(fs::read_to_string(&file).unwrap(), before, "{before:?}");
         }
     }
 
     #[test]
+    fn each_switch_is_told_apart_and_lines_from_before_stay_current() {
+        let home = tempfile::tempdir().unwrap();
+        let (places, folder) = (places(home.path()), Path::new("/t"));
+        for strict in [false, true] {
+            for named in [false, true] {
+                let extras = Extras { strict, named };
+                add(&places, folder, extras).unwrap();
+                assert_eq!(state(&places, folder), State::On { extras, current: true });
+                let (_, lines) = preview(&places, folder, extras);
+                // Only the check before the commit warns by name.
+                assert_eq!(lines.iter().filter(|l| l.contains("--named")).count(), usize::from(named));
+                assert!(!lines.iter().any(|l| l.contains("refs --named")));
+            }
+        }
+        // As written before there was anything to warn about by name.
+        let before = r#"command = "f() { g='/t/bin/guardian'; [ -x \"$g\" ] || { echo 'Guardian Shield is missing, so this commit was not checked for secrets.' >&2; return 0; }; \"$g\" commit-check; s=$?; [ $s = 3 ] && return 1; [ $s = 0 ] || echo 'Guardian Shield could not check this commit for secrets.' >&2; return 0; }; f""#;
+        assert_eq!(preview(&places, folder, PLAIN).1[3].trim_start(), before);
+    }
+
+    #[test]
     fn a_file_made_for_it_goes_with_it_and_a_linked_one_stays_linked() {
         let home = tempfile::tempdir().unwrap();
         let (places, file) = (places(home.path()), home.path().join(".gitconfig"));
-        add(&places, Path::new("/t"), false).unwrap();
+        add(&places, Path::new("/t"), PLAIN).unwrap();
         assert!(file.exists());
-        add(&places, Path::new("/t"), true).unwrap();
+        add(&places, Path::new("/t"), STRICTER).unwrap();
         remove(&places).unwrap();
         assert!(!file.exists());
         fs::write(home.path().join("kept"), "[a]\n\tb = c\n").unwrap();
         std::os::unix::fs::symlink(home.path().join("kept"), &file).unwrap();
-        add(&places, Path::new("/t"), false).unwrap();
+        add(&places, Path::new("/t"), PLAIN).unwrap();
         assert!(fs::symlink_metadata(&file).unwrap().is_symlink());
         assert!(fs::read_to_string(home.path().join("kept")).unwrap().contains(BLOCK.start));
         remove(&places).unwrap();
@@ -256,7 +291,7 @@ mod tests {
         fs::write(home.path().join(".zshrc"), "export GIT_CONFIG_GLOBAL=\"$HOME/dots/git\"\nXDG_CONFIG_HOME=~/conf\n").unwrap();
         assert_eq!(in_profiles(home.path(), "XDG_CONFIG_HOME"), Some(home.path().join("conf")));
         places.global = in_profiles(home.path(), "GIT_CONFIG_GLOBAL");
-        add(&places, Path::new("/t"), false).unwrap();
+        add(&places, Path::new("/t"), PLAIN).unwrap();
         assert!(home.path().join("dots/git").exists());
         assert_eq!(fs::read_to_string(home.path().join(".config/git/config")).unwrap(), "");
         remove(&places).unwrap();
@@ -270,7 +305,7 @@ mod tests {
         for text in [format!("{}\n[a]\n", BLOCK.start), "[a]\n\tb = c \\\n".to_owned()] {
             fs::write(&file, &text).unwrap();
             assert!(matches!(state(&places, Path::new("/t")), State::Conflict(_)));
-            assert!(add(&places, Path::new("/t"), false).is_err());
+            assert!(add(&places, Path::new("/t"), PLAIN).is_err());
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
         }
         fs::remove_file(&file).unwrap();

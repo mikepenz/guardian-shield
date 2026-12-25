@@ -44,11 +44,12 @@ fn is_up(folder: &Path) -> bool {
 
 pub fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     let json = args.iter().any(|a| a == "--json");
-    let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--json").collect();
+    let by_name = args.iter().any(|a| a == "--named");
+    let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| !matches!(*a, "--json" | "--named")).collect();
     let folder = folder();
     let git = Git::new(std::env::current_dir()?);
     let check = match args[..] {
-        [] => guardian_commit::staged(&git)?,
+        [] => guardian_commit::staged(&git, by_name)?,
         ["refs"] => {
             let mut updates = String::new();
             io::stdin().take(1 << 20).read_to_string(&mut updates)?;
@@ -60,7 +61,7 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
             println!("Asked. It is not allowed yet: a person decides in Guardian Shield.");
             return Ok(());
         }
-        _ => return Err("guardian commit-check [refs | ask <code> <reason>]".into()),
+        _ => return Err("guardian commit-check [--named] | refs | ask <code> <reason>".into()),
     };
     if report(&git, &folder, check, json)? {
         std::process::exit(STOP);

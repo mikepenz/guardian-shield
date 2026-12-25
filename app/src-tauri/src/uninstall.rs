@@ -40,13 +40,13 @@ pub async fn uninstall() -> Result<Value> {
     let connected = tools()?.iter().any(|t| t.state == State::Ready);
     let stands_in = container()? == Some(true);
     let hooked = match git_hook::state(&git_hook::Places::of(&home()?), Path::new(guardian_setup::FOLDER)) {
-        git_hook::State::On { strict, .. } => Some(strict),
+        git_hook::State::On { extras, .. } => Some(extras),
         _ => None,
     };
     // Asks the person. While the extension runs without the service, no registry can be reached at all.
     switch(false).await?;
     GONE.store(true, Ordering::Release);
-    let removed = match write_commit_check(false, false).and_then(|()| setup_undo()) {
+    let removed = match write_commit_check(None).and_then(|()| setup_undo()) {
         Ok(()) if service::is_installed() => as_admin("service remove without-person", "Guardian Shield removes its background service, with its history and settings.").await,
         done => done,
     };
@@ -58,7 +58,7 @@ pub async fn uninstall() -> Result<Value> {
             if connected && let Err(e) = setup_apply(None) {
                 guardian_log::error!("the tools could not be connected again: {e}");
             }
-            if let Some(strict) = hooked && let Err(e) = write_commit_check(true, strict) {
+            if hooked.is_some() && let Err(e) = write_commit_check(hooked) {
                 guardian_log::error!("the check before commits could not be turned on again: {e}");
             }
             if stands_in && let Err(e) = install_container() {

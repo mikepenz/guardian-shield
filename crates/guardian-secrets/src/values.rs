@@ -55,7 +55,7 @@ fn url_password(value: &str) -> Option<&str> {
 }
 
 /// The words of `SIGNING_KEY`, `signing.key` or `signingKey`.
-fn words(name: &str) -> Vec<String> {
+pub(crate) fn words(name: &str) -> Vec<String> {
     let mut words = vec![String::new()];
     let mut lower = false;
     for c in name.chars() {
@@ -71,11 +71,12 @@ fn words(name: &str) -> Vec<String> {
     words
 }
 
+/// Last words of names that say where a secret is or what it is called, not the secret.
+pub(crate) const ABOUT: &[&str] = &["id", "file", "path", "dir", "url", "uri", "name", "alias", "ttl", "expiry", "expires", "timeout", "type", "length", "sock", "endpoint", "regex", "prefix", "header"];
+
 /// What a name says is in it.
 fn kind_by_name(name: &str) -> Option<Kind> {
     let words = words(name);
-    // Where a secret is or what it is called, not the secret.
-    const ABOUT: &[&str] = &["id", "file", "path", "dir", "url", "uri", "name", "alias", "ttl", "expiry", "expires", "timeout", "type", "length", "sock", "endpoint", "regex", "prefix", "header"];
     if words.last().is_none_or(|w| ABOUT.contains(&w.as_str())) || matches!(name, "PWD" | "OLDPWD") {
         return None;
     }

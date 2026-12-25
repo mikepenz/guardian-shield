@@ -115,8 +115,9 @@ export interface Secrets { findings: Secret[]; unread: { file: string; why: stri
 
 /** The check for secrets before commits: Git's settings, and which Git on this Mac runs it. */
 export interface CommitCheck {
-  on: boolean; strict: boolean; current: boolean; problem: string | null;
-  preview: { file: string; lines: string[] }; strict_preview: { file: string; lines: string[] };
+  /** `strict` also stops commits that skip hooks, `named` also warns about passwords by their name. */
+  on: boolean; strict: boolean; named: boolean; current: boolean; problem: string | null;
+  preview: { file: string; lines: string[] }; strict_preview: { file: string; lines: string[] }; named_preview: { file: string; lines: string[] };
   gits: { path: string; version: string; covered: boolean }[];
   /** Whose tokens are known, and whether one can stop a commit. */
   services: { name: string; stops: boolean }[];

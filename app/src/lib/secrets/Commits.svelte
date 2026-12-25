@@ -1,6 +1,7 @@
 <script lang="ts">
   // Whether commits are checked for secrets, what that stopped, and what a person let through.
   import { ask, call, explain, type CommitCheck, type Commits, type Stopped } from '../api';
+  type Extras = Pick<CommitCheck, 'strict' | 'named'>;
   import { act, app, fail, toast } from '../state.svelte';
   import { ago, folder, home, plural } from '../text';
   import * as store from './store';
@@ -16,20 +17,20 @@
   // The service tells when something was stopped or allowed.
   $effect(() => { void app.version; void load(); });
 
-  async function set(on: boolean, strict: boolean) {
+  // What is on besides the check. A change names only its own switch, so the others stay.
+  async function set(on: boolean, change: Partial<Extras>, said: string) {
     try {
-      await call('set_commit_check', { on, strict });
+      await call('set_commit_check', { on, strict: check!.strict, named: check!.named, ...change });
       store.rememberOffer();
-      toast(!on ? 'Commits are no longer checked' : strict ? 'Commits that skip hooks are stopped too' : 'Commits are checked');
+      toast(said);
     } catch (e) { fail(e); }
     await load();
   }
-  function turnOn(strict: boolean) {
-    const p = strict ? check!.strict_preview : check!.preview;
+  function turnOn(title: string, p: CommitCheck['preview'], change: Partial<Extras>, said: string) {
     app.sheet = {
-      title: strict ? 'Also stop commits that skip hooks?' : 'Check commits for secrets?', button: 'Turn on',
+      title, button: 'Turn on',
       text: 'These lines are added to your Git settings. No repository is changed. Turning it off takes them out again and leaves the rest as it was.',
-      lines: [{ file: home(p.file), add: p.lines }], done: () => set(true, strict),
+      lines: [{ file: home(p.file), add: p.lines }], done: () => set(true, change, said),
     };
   }
 
@@ -59,15 +60,23 @@
     <div class="card">
       <div class="row">
         <span class="m"><b>Check commits for secrets</b><small>In all repositories of this account. Adds a few lines to {home(check.preview.file)}, shown before they are written.</small></span>
-        {@render toggle(check.on, 'Check commits for secrets', !!check.problem || (!check.on && !covered.length), () => (check!.on ? set(false, false) : turnOn(false)))}
+        {@render toggle(check.on, 'Check commits for secrets', !!check.problem || (!check.on && !covered.length), () => (check!.on ? set(false, {}, 'Commits are no longer checked') : turnOn('Check commits for secrets?', check!.preview, { strict: false, named: false }, 'Commits are checked')))}
       </div>
       <div class="row">
         <span class="m"><b>Also stop commits that skip hooks</b><small>Catches --no-verify, rebase and cherry-pick. Each commit takes a moment longer.</small></span>
-        {@render toggle(check.strict, 'Also stop commits that skip hooks', !check.on, () => (check!.strict ? set(true, false) : turnOn(true)))}
+        {@render toggle(check.strict, 'Also stop commits that skip hooks', !check.on, () => (check!.strict
+          ? set(true, { strict: false }, 'Commits that skip hooks are no longer stopped')
+          : turnOn('Also stop commits that skip hooks?', check!.strict_preview, { strict: true }, 'Commits that skip hooks are stopped too')))}
+      </div>
+      <div class="row">
+        <span class="m"><b>Also warn about passwords by name</b><small>Looks for lines such as password = "…". It guesses, so expect false alarms. It never stops a commit.</small></span>
+        {@render toggle(check.named, 'Also warn about passwords by name', !check.on, () => (check!.named
+          ? set(true, { named: false }, 'Passwords by name are no longer warned about')
+          : turnOn('Also warn about passwords by name?', check!.named_preview, { named: true }, 'Passwords by name are warned about')))}
       </div>
     </div>
     {#if check.problem}<div class="callout held">{check.problem}</div>{/if}
-    {#if check.on && !check.current}<div class="callout held"><span class="m">The lines in your Git settings are from another version.</span><button class="btn sm" onclick={() => set(true, check!.strict)}>Update them</button></div>{/if}
+    {#if check.on && !check.current}<div class="callout held"><span class="m">The lines in your Git settings are from another version.</span><button class="btn sm" onclick={() => set(true, {}, 'Commits are checked')}>Update them</button></div>{/if}
     {#if uncovered.length}<div class="callout held">Not checked: commits made with {uncovered.map((g) => `${gitName(g.path)} ${g.version.split(' ')[0]}`).join(' and ')}. That needs Git 2.54 or newer.</div>
     {:else if !covered.length}<div class="callout held">No Git that can do this was found. It needs Git 2.54 or newer.</div>{/if}
   </section>
@@ -113,8 +122,8 @@
     <header><h3>What it catches</h3></header>
     <div class="card">
       <div class="row"><span class="m"><b>Stops a commit</b><small>Private keys, and tokens of {stops.length} services, among them {few(stops.slice(0, 5))}</small></span></div>
-      <div class="row"><span class="m"><b>Only warns</b><small>Passwords in connection addresses, signed web tokens, Google API keys, Stripe test keys, added .env files, and tokens of {warns.length} more services, among them {few(warns.slice(0, 3))}</small></span></div>
-      <div class="row"><span class="m"><b>What it can’t do</b><small>It prevents accidents, not intent: a program that runs as you can get around it. Some apps bring their own Git and may never call it. Changes made on the web are not checked. A secret without a form of its own is not recognised, such as a password in a setting. Only what a commit adds is looked at, and no provider is asked whether a token is real.</small></span></div>
+      <div class="row"><span class="m"><b>Only warns</b><small>{check.named ? 'Passwords, tokens and keys that only their name gives away, passwords' : 'Passwords'} in connection addresses, signed web tokens, Google API keys, Stripe test keys, added .env files, and tokens of {warns.length} more services, among them {few(warns.slice(0, 3))}</small></span></div>
+      <div class="row"><span class="m"><b>What it can’t do</b><small>It prevents accidents, not intent: a program that runs as you can get around it. Some apps bring their own Git and may never call it. Changes made on the web are not checked. {check.named ? 'A secret without a form of its own is only guessed at from its name, so some are missed.' : 'A secret without a form of its own, such as a password in a setting, is only looked for if you turn on the warning by name.'} Only what a commit adds is looked at, and no provider is asked whether a token is real.</small></span></div>
       <details>
         <summary>All services</summary>
         <div class="row"><span class="m"><b>Stops a commit</b><small>{stops.join(', ')}</small></span></div>

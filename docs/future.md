@@ -55,7 +55,6 @@ The check before commits is in place (`docs/threat-model.md` says what it covers
 - Try which apps with their own Git run it: Xcode, Fork, Tower, GitHub Desktop, IDEs.
 - Older Git, among them Apple's before 2.54, has no hooks from its settings. Not planned: replacing the hooks folder of every repository would break what projects set up.
 - Run the same check on a build server.
-- Secrets that only their name gives away, such as `password = "…"`, are not looked for: it takes a guess, and a wrong one stops a commit. To be decided.
 - Look at pushes too, so commits from tools without hooks are seen before they leave.
 
 ### Allowed strings

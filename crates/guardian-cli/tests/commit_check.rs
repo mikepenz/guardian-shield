@@ -1,7 +1,7 @@
 //! The check before commits with a real `git`, in folders made for each test. The settings of the person are never read:
 //! `HOME` and `GIT_CONFIG_GLOBAL` lead into the test folder, and a stand-in answers for the service.
 
-use guardian_setup::git_hook::{self, Places};
+use guardian_setup::git_hook::{self, Extras, Places};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -17,6 +17,9 @@ fn token() -> String {
     format!("{}{}", concat!("gh", "p_"), "zQWBuTSOoRi4A9spHcVY5ncnsDkxkJ0mLq17")
 }
 
+const PLAIN: Extras = Extras { strict: false, named: false };
+const STRICT: Extras = Extras { strict: true, named: false };
+
 struct Lab {
     dir: tempfile::TempDir,
     asked: Arc<Mutex<Vec<Value>>>,
@@ -29,7 +32,7 @@ struct Done {
 
 impl Lab {
     /// `None` where Git is too old to run such hooks.
-    fn new(strict: bool) -> Option<Self> {
+    fn new(extras: Extras) -> Option<Self> {
         let version = String::from_utf8(Command::new("git").arg("--version").output().ok()?.stdout).ok()?;
         let mut numbers = version.split(['.', ' ']).filter_map(|n| n.parse::<u32>().ok());
         if (numbers.next()?, numbers.next()?) < (2, 54) {
@@ -44,7 +47,7 @@ impl Lab {
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_guardian"), folder.join("bin/guardian")).unwrap();
         lab.publish(&[]);
         lab.serve();
-        git_hook::add(&Places { home, ..Places::default() }, &folder, strict).unwrap();
+        git_hook::add(&Places { home, ..Places::default() }, &folder, extras).unwrap();
         lab.sh("", &["init", "-q", "repo"]);
         lab.write("repo/a", "one\n");
         lab.commit("repo", "first");
@@ -129,7 +132,7 @@ fn stopped(done: &Done, at: &str) {
 
 #[test]
 fn stops_a_secret_and_lets_the_rest_through() {
-    let Some(lab) = Lab::new(false) else { return };
+    let Some(lab) = Lab::new(PLAIN) else { return };
     let hook = lab.path("repo/.git/hooks/pre-commit");
     fs::write(&hook, "#!/bin/sh\necho ran >> \"$PWD/.git/own-hook\"\n").unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
@@ -167,7 +170,7 @@ fn stops_a_secret_and_lets_the_rest_through() {
 
 #[test]
 fn warnings_and_what_is_already_there_do_not_stop() {
-    let Some(lab) = Lab::new(false) else { return };
+    let Some(lab) = Lab::new(PLAIN) else { return };
     lab.write("repo/.env", "NAME=value\n");
     lab.write("repo/map.js", &format!("const k = \"{}{}\";\n", concat!("AI", "za"), "Qz7vK9mWp2Rt4Yb8Nc3Hd6Jf1Ls5Xg0TeVw"));
     lab.sh("repo", &["add", "-f", "-A"]);
@@ -186,7 +189,7 @@ fn warnings_and_what_is_already_there_do_not_stop() {
 
 #[test]
 fn never_locks_a_person_out() {
-    let Some(lab) = Lab::new(true) else { return };
+    let Some(lab) = Lab::new(STRICT) else { return };
     let change = |n: u32| {
         lab.write("repo/s", &format!("{n}\n{}\n", token()));
         lab.sh("repo", &["add", "-A"]);
@@ -212,7 +215,7 @@ fn never_locks_a_person_out() {
 
 #[test]
 fn the_stricter_check_catches_commits_that_skip_hooks() {
-    let Some(lab) = Lab::new(true) else { return };
+    let Some(lab) = Lab::new(STRICT) else { return };
     let before = lab.head("repo");
     lab.write("repo/s", &token());
     lab.sh("repo", &["add", "-A"]);
@@ -231,7 +234,7 @@ fn the_stricter_check_catches_commits_that_skip_hooks() {
 /// Git moves branches for many things besides new commits, with secrets that are in the history already.
 #[test]
 fn the_stricter_check_blocks_nothing_else() {
-    let Some(lab) = Lab::new(true) else { return };
+    let Some(lab) = Lab::new(STRICT) else { return };
     lab.sh("", &["clone", "-q", "repo", "other"]);
     lab.commit_unchecked("repo", "secret", "has a secret");
     lab.write("repo/b", "two\n");
@@ -277,7 +280,7 @@ fn the_stricter_check_blocks_nothing_else() {
 
 #[test]
 fn a_merge_with_a_conflict_is_not_held_up_by_the_other_side() {
-    let Some(lab) = Lab::new(true) else { return };
+    let Some(lab) = Lab::new(STRICT) else { return };
     lab.sh("repo", &["checkout", "-q", "-b", "theirs"]);
     lab.commit_unchecked("repo", "secret", "has a secret");
     lab.write("repo/a", "theirs\n");
@@ -290,4 +293,23 @@ fn a_merge_with_a_conflict_is_not_held_up_by_the_other_side() {
     lab.sh("repo", &["add", "-A"]);
     let done = lab.git("repo", &["commit", "-q", "--no-edit"]);
     assert!(done.ok, "{}", done.said);
+}
+
+#[test]
+fn warns_about_a_password_by_its_name_only_when_asked_to_and_never_stops() {
+    let password = ["Zq7", "!mPx", "2vK"].concat();
+    for named in [false, true] {
+        let Some(lab) = Lab::new(Extras { strict: false, named }) else { return };
+        lab.write("repo/app.properties", &format!("a=1\ndb.password={password}\n"));
+        lab.write("repo/b.py", &format!("token = \"{}\"\n", token()));
+        lab.sh("repo", &["add", "app.properties"]);
+        let done = lab.git("repo", &["commit", "-q", "-m", "x"]);
+        assert!(done.ok && !done.said.contains(&password) && !done.said.contains("mPx"), "{}", done.said);
+        assert_eq!(done.said.contains("app.properties:2  possible password  db.password"), named, "{}", done.said);
+        // A known form is told by the form, once.
+        lab.sh("repo", &["add", "b.py"]);
+        let done = lab.git("repo", &["commit", "-q", "-m", "y"]);
+        stopped(&done, "b.py:1  GitHub token");
+        assert!(!done.said.contains("possible"), "{}", done.said);
+    }
 }

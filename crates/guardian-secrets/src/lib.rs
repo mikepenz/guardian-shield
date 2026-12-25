@@ -6,6 +6,7 @@
 
 mod files;
 pub mod forms;
+pub mod named;
 mod parse;
 mod plan;
 mod sources;

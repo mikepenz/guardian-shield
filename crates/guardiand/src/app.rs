@@ -74,9 +74,16 @@ enum Command {
     Rule { kind: String, ecosystem: String, pattern: String, on: bool },
     Set { key: String, value: i64 },
     Protection { on: bool },
-    /// The check for secrets before commits, or the one of commits that skip hooks. The app changes the settings of Git,
-    /// which are the person's. This checks who agreed and keeps it in the history.
-    CommitCheck { skipped: bool, on: bool },
+    /// The check for secrets before commits, the one of commits that skip hooks (`skipped`), or its warnings about
+    /// passwords by name (`named`). The app changes the settings of Git, which are the person's. This checks who agreed
+    /// and keeps it in the history.
+    CommitCheck {
+        #[serde(default)]
+        skipped: bool,
+        #[serde(default)]
+        named: bool,
+        on: bool,
+    },
     /// The fingerprints known to macOS, if only those may confirm. Without them, the password of the Mac counts as well.
     /// With a PIN, only that one counts.
     ConfirmWith { fingerprints: Option<String>, pin: Option<String> },
@@ -398,9 +405,13 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.set_rule(FINGERPRINTS, fingerprints.as_deref().unwrap_or_default(), "confirm-with", how)?;
             done
         }
-        Command::CommitCheck { skipped, on } => {
-            let what = if skipped { "commits that skip hooks" } else { "commits" };
-            store.audit("commit-check", &format!("{what} are {}", if on { "checked" } else { "not checked" }))?;
+        Command::CommitCheck { skipped, named, on } => {
+            let (what, how) = match (named, skipped) {
+                (true, _) => ("passwords by name", "warned about"),
+                (false, true) => ("commits that skip hooks", "checked"),
+                (false, false) => ("commits", "checked"),
+            };
+            store.audit("commit-check", &format!("{what} are {}{how}", if on { "" } else { "not " }))?;
             done
         }
         Command::Protection { on } => {

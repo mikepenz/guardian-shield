@@ -19,7 +19,7 @@ pub struct Finding {
     /// Counted from 1, or 0 for the file as a whole.
     pub line: usize,
     pub kind: &'static str,
-    /// The public start of a token and its end, to know which one is meant.
+    /// The public start of a token and its end, or the name of a setting, to know which one is meant.
     pub hint: String,
     /// Stops the commit. Otherwise it is only a warning.
     pub stop: bool,
@@ -42,10 +42,10 @@ pub struct Check {
 /// While these exist, a commit takes over what others made.
 const COMING_IN: [&str; 3] = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"];
 
-/// What is staged for the next commit.
-pub fn staged(git: &Git) -> io::Result<Check> {
+/// What is staged for the next commit. `by_name` also warns about what only the name of a setting gives away.
+pub fn staged(git: &Git, by_name: bool) -> io::Result<Check> {
     let change = diff::read(git, &["diff", "--cached"])?;
-    let mut findings = scan::files(&change.files);
+    let mut findings = scan::files(&change.files, by_name);
     if findings.iter().any(|f| f.stop) {
         // What the other side of a merge brings in is not new.
         let known = history::holds(git, &COMING_IN, &findings)?;
@@ -107,7 +107,7 @@ pub fn updates(git: &Git, updates: &str, now: i64) -> io::Result<Check> {
             Some(parent) => diff::read(git, &["diff-tree", "-r", parent, commit[0]])?,
             None => diff::read(git, &["diff-tree", "-r", "--root", "--no-commit-id", commit[0]])?,
         };
-        let mut findings = scan::files(&change.files);
+        let mut findings = scan::files(&change.files, false);
         findings.retain(|f| f.stop);
         if !findings.is_empty() {
             let mut from = vec!["--all", "--reflog", "ORIG_HEAD", "FETCH_HEAD"];

@@ -1,12 +1,12 @@
-// Invented data for the preview build. ?commits=off, strict, empty, oldgit, nogit, conflict or old.
+// Invented data for the preview build. ?commits=off, strict, named, empty, oldgit, nogit, conflict or old.
 import type { CommitCheck, Commits } from '../api';
 
 const now = Math.floor(Date.now() / 1000), H = 3600, D = 24 * H, base = '/Users/me/Development/';
 const flag = new URLSearchParams(location.search).get('commits');
-let on = flag !== 'off' && flag !== 'nogit' && flag !== 'conflict', strict = flag === 'strict';
-const lines = (more: boolean) => ({ file: '/Users/me/.gitconfig', lines: [
+let on = flag !== 'off' && flag !== 'nogit' && flag !== 'conflict', strict = flag === 'strict', named = flag === 'named';
+const lines = (more: boolean, byName: boolean) => ({ file: '/Users/me/.gitconfig', lines: [
   '# Guardian Shield commit check: start (stops commits that contain secrets)',
-  '[hook "guardian-shield"]', '\tevent = pre-commit', '\tcommand = "f() { … commit-check … }; f"',
+  '[hook "guardian-shield"]', '\tevent = pre-commit', `\tcommand = "f() { … commit-check${byName ? ' --named' : ''} … }; f"`,
   ...(more ? ['[hook "guardian-shield-strict"]', '\tevent = reference-transaction', '\tcommand = "f() { … commit-check refs … }; f"'] : []),
   '# Guardian Shield commit check: end'] });
 const apple = { path: '/Library/Developer/CommandLineTools/usr/bin/git', version: '2.39.5 (Apple Git-154)', covered: false };
@@ -16,12 +16,12 @@ const brew = { path: '/opt/homebrew/bin/git', version: '2.56.1', covered: true }
 const services = ['GitHub', 'AWS', 'OpenAI', 'Anthropic', 'Google', 'Slack', 'Telegram', 'Twilio', 'Mailgun'].map((name, i) => ({ name, stops: i < 6 }));
 
 export const check = (): CommitCheck => ({
-  on, strict, current: true, problem: flag === 'conflict' ? '/Users/me/.gitconfig ends in the middle of a setting.' : null,
-  preview: lines(false), strict_preview: lines(true),
+  on, strict, named, current: true, problem: flag === 'conflict' ? '/Users/me/.gitconfig ends in the middle of a setting.' : null,
+  preview: lines(false, false), strict_preview: lines(true, named), named_preview: lines(strict, true),
   gits: flag === 'oldgit' ? [brew, apple] : flag === 'nogit' ? [apple] : [brew],
   services,
 });
-export const set = (to: { on: boolean; strict: boolean }) => { on = to.on; strict = to.strict; };
+export const set = (to: { on: boolean; strict: boolean; named: boolean }) => { on = to.on; strict = to.on && to.strict; named = to.on && to.named; };
 
 const data: Commits = flag === 'empty' || flag === 'off' ? { now, stopped: [], allowed: [] } : {
   now,
