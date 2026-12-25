@@ -22,7 +22,7 @@ tauri = { version = "=2.13.0", features = ["custom-protocol", "image-png", "maco
 tokio = { version = "1", features = ["sync", "time"] }
 
 [build-dependencies]
-tauri-build = "=2.8.0"
+tauri-build = "=2.8.1"
 
 [features]
 # Only for tests: lets GUARDIAN_FOLDER name another service.
