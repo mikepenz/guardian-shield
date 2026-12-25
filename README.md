@@ -4,6 +4,8 @@
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-b14e1b"></a>
   <a href="https://mikepenz.github.io/guardian-shield/install.html"><img alt="macOS 15 or later, Apple silicon" src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-444"></a>
   <a href="docs/threat-model.md"><img alt="Threat model" src="https://img.shields.io/badge/threat%20model-published-444"></a>
+  <a href="https://github.com/mikepenz/guardian-shield/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mikepenz/guardian-shield/actions/workflows/ci.yml/badge.svg?event=schedule"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/mikepenz/guardian-shield/badge"></a>
 </p>
 
 <p align="center">
@@ -28,6 +30,7 @@
 | 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
 | 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |
 | 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. |
+| 🔎 **Releases you can check** | One public workflow builds, signs and notarizes every release. Each file has a signed build attestation, and the repository is graded in public by the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield). [How to verify](docs/releasing.md#verify-a-release). |
 
 > [!WARNING]
 > **Early software, version 0.0.1.** Signed and notarized packages will come with the first release; until then you build and sign it yourself. It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
