@@ -69,7 +69,7 @@ export interface Settings {
   trusted: { ecosystem: string; name: string; pattern: string }[];
   /** Missing while an older service runs. */
   denied?: { ecosystem: string; name: string; pattern: string }[]; unsigned?: { ecosystem: string; name: string; pattern: string }[];
-  approvals: { id: number; name: string | null; package: string | null; version: string | null; expires: number | null }[];
+  approvals: { id: number; ecosystem: string | null; name: string | null; package: string | null; version: string | null; expires: number | null }[];
   registries: { ecosystem: string; name: string; host: string }[]; version: string;
   /** Whether repositories without encryption are refused. Absent from an older service. */
   require_https?: boolean;
@@ -96,6 +96,8 @@ export interface Setup {
 }
 
 /** One thing about how well this Mac is set up. `fix` is empty if there is nothing to do. */
+/** How a tool with a wait of its own takes a version that was allowed early: a command, or lines for a file of the project. */
+export interface Early { tool: string; file: string | null; code: string; note: string }
 export interface Finding { id: string; title: string; why: string; state: 'good' | 'weak' | 'bad' | 'unknown'; text: string; fix: string; /** System Settings has a page for it. */ pane?: boolean; /** What the app can change to fix it. */ changes?: { file: string; remove: string[]; add: string[] }[] }
 
 /** A secret in plain text. It never holds the secret, only where it is and what kind it is. */

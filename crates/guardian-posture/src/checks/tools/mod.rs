@@ -115,7 +115,6 @@ mod tests {
             ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[registry]\nglobal-min-publish-age = \"8 days\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Some("[registry]\nglobal-min-publish-age = \"8 days\"\n[resolver]\n")),
             ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[registry]\nglobal-min-publish-age = \"5 hours\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Some("[registry]\nglobal-min-publish-age = \"7 days\"\n[resolver]\n")),
             ("gradle", String::new(), "tools-gradle-verification", ".gradle/gradle.properties", "a=b\norg.gradle.dependency.verification=off\n", Some("a=b\n")),
-            ("uv", String::new(), "tools-uv-age", ".config/uv/uv.toml", "", None),
         ] {
             let mut files = if json.is_empty() { vec![(format!("bin/{tool}"), "")] } else { package(tool, &json).to_vec() };
             if !json.is_empty() {
@@ -131,35 +130,19 @@ mod tests {
     }
 
     #[test]
-    fn uv_gets_a_wait_only_if_it_can_read_it() {
-        const BLOCK: &str = "# ours: start\nsystem-certs = true\n# ours: end\n";
-        let own = |version: &str, prefix: &str| {
-            let receipt = format!(r#"{{"install_prefix":"{prefix}","version":"{version}"}}"#);
-            let settings = format!("{BLOCK}[pip]\nstrict = true\n");
-            crate::testing::fixed(&[("bin/uv", "->../me/.local/bin/uv"), ("me/.local/bin/uv", ""), ("me/.config/uv/uv-receipt.json", &receipt), ("me/.config/uv/uv.toml", &settings)], "tools-uv-age")
-        };
-        assert_eq!(own("0.9.17", "/me/.local/bin"), [(".config/uv/uv.toml".into(), format!("{BLOCK}exclude-newer = \"7 days\"\n[pip]\nstrict = true\n"))]);
-        assert!(own("0.9.16", "/me/.local/bin").is_empty() && own("1.0.0", "/me").len() == 1);
-        assert!(own("1.0.0", "/elsewhere").is_empty());
-        let brew = |v: &str| crate::testing::fixed(&[("bin/uv", &format!("->../Cellar/uv/{v}/bin/uv")), (&format!("Cellar/uv/{v}/bin/uv"), "")], "tools-uv-age").len();
-        assert_eq!((brew("0.9.26"), brew("0.10.2_1"), brew("0.8.3")), (1, 1, 0));
-    }
-
-    #[test]
     fn every_tool_gets_the_wait_that_the_person_chose() {
         let me = Person::with(&[
             ("bin/npm", "->../npm/bin/cli.js"), ("npm/bin/cli.js", ""), ("npm/package.json", r#"{"name":"npm","version":"12.2.3"}"#),
             ("bin/pnpm", "->../pnpm/bin/cli.js"), ("pnpm/bin/cli.js", ""), ("pnpm/package.json", r#"{"name":"pnpm","version":"11.1.0"}"#),
             ("bin/yarn", "->../yarn/bin/cli.js"), ("yarn/bin/cli.js", ""), ("yarn/package.json", r#"{"name":"yarn","version":"4.16.0"}"#),
-            ("bin/uv", "->../Cellar/uv/0.14.0/bin/uv"), ("Cellar/uv/0.14.0/bin/uv", ""),
             ("bin/bun", ""), ("bin/cargo", ""),
         ]);
         for (days, lines) in [
-            (1, ["min-release-age=1", "", "", "exclude-newer = \"1 day\"", "minimumReleaseAge = 86400", "global-min-publish-age = \"1 day\""]),
-            (14, ["min-release-age=14", "minimumReleaseAge: 20160", "npmMinimalAgeGate: 20160", "exclude-newer = \"14 days\"", "minimumReleaseAge = 1209600", "global-min-publish-age = \"14 days\""]),
+            (1, ["min-release-age=1", "", "", "minimumReleaseAge = 86400", "global-min-publish-age = \"1 day\""]),
+            (14, ["min-release-age=14", "minimumReleaseAge: 20160", "npmMinimalAgeGate: 20160", "minimumReleaseAge = 1209600", "global-min-publish-age = \"14 days\""]),
         ] {
             let found = look(&Mac { wait: days, ..me.mac() }, GROUP);
-            for (tool, line) in ["npm", "pnpm", "yarn", "uv", "bun", "cargo"].into_iter().zip(lines) {
+            for (tool, line) in ["npm", "pnpm", "yarn", "bun", "cargo"].into_iter().zip(lines) {
                 let f = found.iter().find(|f| f.id == format!("tools-{tool}-age")).unwrap();
                 let added: Vec<_> = f.changes.iter().flat_map(|c| c.add.iter().map(String::as_str)).collect();
                 assert_eq!(added.concat(), line, "{tool} {days}");

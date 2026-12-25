@@ -7,6 +7,7 @@ mod report;
 mod service;
 mod uninstall;
 
+use guardian_posture::early::{Early, Release};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -41,7 +42,7 @@ fn main() {
     }
     let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ask, checks, apply_fix, open_pane, report, secrets, commit_check, set_commit_check, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, install_container, remove_container, setup_undo, uninstall::uninstall, uninstall::leave, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop, check_repositories])
+        .invoke_handler(tauri::generate_handler![ask, checks, apply_fix, early, open_pane, report, secrets, commit_check, set_commit_check, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, install_container, remove_container, setup_undo, uninstall::uninstall, uninstall::leave, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop, check_repositories])
         .menu(menus::for_app)
         .on_menu_event(|app, event| menus::chosen(app, event.id().as_ref()))
         .on_window_event(|window, event| match event {
@@ -426,6 +427,13 @@ async fn apply_fix(id: String, shown: Value) -> Result<Value> {
         guardian_log::info!(id, "a setting of a tool was fixed");
     }
     serde_json::to_value(guardian_posture::again(&home, wait, &id)).map_err(|e| e.to_string())
+}
+
+/// How to use a version that a person just allowed, in tools with a wait of their own.
+#[tauri::command]
+async fn early(ecosystem: String, package: String, version: String, asked: String) -> Result<Vec<Early>> {
+    let release = Release { ecosystem: &ecosystem, package: &package, version: &version };
+    Ok(guardian_posture::early::early(&home()?, &release, &asked))
 }
 
 /// Everything that helps to find a problem of this app, without names of projects, packages or servers.

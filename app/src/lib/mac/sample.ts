@@ -40,7 +40,7 @@ export function checks(state: string | null): Finding[] {
     check('tools-gradle-verification', 'Dependency verification of Gradle', 'In projects that record checksums, verification stops a dependency whose file was swapped.')('good', 'Nothing of yours turns off the verification that a project asks for.'),
   ];
   all.push(...tools);
-  if (state !== 'mac-good') all.push(connection('bad', 'npm gets packages without encryption from npm.example.com.', 'Change http:// to https:// in the registry lines of ~/.npmrc or the global npmrc.'), age('npm', 'npm', 'Add the line min-release-age=7 to ~/.npmrc. It needs npm 11.10 or newer.'), age('uv', 'uv', 'Add the line exclude-newer = "7 days" to ~/.config/uv/uv.toml, above the first [section].'));
+  if (state !== 'mac-good') all.push(connection('bad', 'npm gets packages without encryption from npm.example.com.', 'Change http:// to https:// in the registry lines of ~/.npmrc or the global npmrc.'), age('npm', 'npm', 'Add the line min-release-age=7 to ~/.npmrc. It needs npm 11.10 or newer.'), age('bun', 'Bun', 'In ~/.bunfig.toml, add minimumReleaseAge = 604800 under [install]. It needs Bun 1.3 or newer.'));
   // The app can fix these.
   for (const f of all) if (f.id in CHANGES) Object.assign(f, fixed.has(f.id) ? { state: 'good', text: f.text.replace('versions as soon as they are published', 'a version only 7 days after it is published'), fix: '' } : { changes: CHANGES[f.id] });
   return state === 'mac-good' ? [...all, lock('good', 'The password is needed soon after the display turns off.'), firewall('good', 'The firewall is on.')]

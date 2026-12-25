@@ -115,6 +115,7 @@ While containers run, the service compares the packet filter with its rules ever
 
 - **Stops it:** for networks of Apple's `container` tool, the service redirects IPv4 TCP port 443 to itself and applies the same rules to the registry hosts (`crates/guardiand/src/containers.rs`). While https is required, port 80 and the ports of refused repositories are redirected too, and requests for packages there are refused. `extension.sock` is not reachable from the network.
 - **Remains:** other traffic is not redirected. Other HTTPS connections from containers are relayed, unread, by the root service. It connects to the server a container names only if that is on the internet, and otherwise to the address the container was calling, so a name cannot lead to services of this Mac. A container that does not trust the certificate cannot download from the registry hosts. When the service is stopped normally, containers reach registries directly. Do not assume other container tools or virtual machines are covered.
+- **Other virtual machines** that share the network of the Mac through macOS, such as those of Tart, are redirected as well, because their network looks like that of containers. They do not have the certificate, so their downloads from the registry hosts fail. Nothing gets past unchecked, but it is not intended.
 
 ### A malicious project folder or lockfile
 

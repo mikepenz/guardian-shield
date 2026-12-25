@@ -5,7 +5,7 @@ use std::io;
 
 const DAY: f64 = 24.0 * 60.0;
 
-fn span(minutes: f64) -> String {
+pub fn span(minutes: f64) -> String {
     let (count, unit) = match minutes {
         m if m >= DAY => (m / DAY, "day"),
         m if m >= 60.0 => (m / 60.0, "hour"),
@@ -16,7 +16,10 @@ fn span(minutes: f64) -> String {
 }
 
 /// The reason for this check, for every tool.
-pub const WHY: &str = "Most harmful versions are removed within days, so waiting keeps them away even if Guardian Shield is off. The tool then also holds back a new version that you allow early.";
+pub const WHY: &str = "Most harmful versions are removed within days, so waiting keeps them away even if Guardian Shield is off. If you allow a new version early, the app shows how to get it past this wait too.";
+
+/// What tools for JavaScript do when they are told to install one version.
+pub const DIRECT: &str = "It becomes a direct dependency of the project.";
 
 /// `3 days`, as Cargo and uv write it.
 pub fn days(mac: &Mac) -> String {

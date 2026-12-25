@@ -1,10 +1,12 @@
-import { ask, call, explain, on, type Overview, type Setup, type Waiting } from './api';
+import { ask, call, explain, on, type Early, type Overview, type Setup, type Waiting } from './api';
 
 export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'agents' | 'settings' | 'setup' | 'history' | 'repositories';
 export interface Sheet {
   title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; remove?: string[]; add: string[] }[]; done: (days: number) => unknown;
   /** What a person does, in order, and a command for it. */
   steps?: string[]; code?: string;
+  /** What to run or to add to a file, for each tool. */
+  ways?: Early[];
   /** The word for the other button. Empty if there is none, as for a sheet that only tells. */
   cancel?: string;
 }
@@ -135,7 +137,18 @@ export const allowAll = () => (app.sheet = {
   text: 'Every new version comes through without the wait, in every project and container, also for tools and agents that run in the background. Known malware is still blocked. To get one package, allow only that one.',
   done: () => act('New versions come through for 1 hour', 'allow-all', { minutes: 60 }),
 });
-export const allow = (w: Waiting) => act(`Allowed ${w.package} ${w.version}. Run the install again.`, 'allow', { ecosystem: w.ecosystem, package: w.package, version: w.version });
+type Release = Pick<Waiting, 'ecosystem' | 'package' | 'version'> & { tool?: string };
+/** Tools with a wait of their own refuse a version that was allowed early. This shows the way past that, if there is one. */
+export async function showEarly(w: Release) {
+  const ways = await call<Early[]>('early', { ecosystem: w.ecosystem, package: w.package, version: w.version, asked: w.tool ?? '' }).catch(() => []);
+  if (ways.length) app.sheet = { title: `${w.package} ${w.version} is allowed`, text: 'New versions also wait in the settings of your package manager. To use this one now, do this in the project:', ways, button: 'Done', cancel: '', done: () => {} };
+  return ways.length > 0;
+}
+/** The menu bar window is too small for more, so it only tells where that is. */
+export async function allow(w: Waiting, small = false) {
+  if (!(await act(`Allowed ${w.package} ${w.version}. Run the install again.`, 'allow', { ecosystem: w.ecosystem, package: w.package, version: w.version }))) return;
+  if (!small) await showEarly(w);
+}
 export const clearWaiting = () => act('Cleared. Nothing was allowed, and it comes back when it’s asked for again.', 'clear-waiting');
 export const wait = (w: Waiting) => act('It stays in the list until it is old enough', 'keep-waiting', { ecosystem: w.ecosystem, package: w.package, version: w.version });
 export const pause = () => (app.data?.status.paused_until ? act('New versions wait again', 'resume') : act('New versions come through for 15 minutes', 'allow-all', { minutes: 15 }));

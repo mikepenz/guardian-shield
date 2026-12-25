@@ -47,7 +47,7 @@
     <div class="one">
       {#if first.published && !first.why}<Age published={first.published} />{/if}
       {#if first.note}<p class="key" style="margin:0 0 12px">An agent wrote: “{first.note}”</p>{/if}
-      <button class="btn primary" onclick={() => allow(first)}>Allow this version</button>
+      <button class="btn primary" onclick={() => allow(first, true)}>Allow this version</button>
       <button class="btn" onclick={() => wait(first)}>Keep waiting{first.used ? `, use ${first.used}` : ''}</button>
     </div>
     {#if asking().length > 1}<div class="blk tag" style="font-size:13px">{asking().length - 1} more waiting after this</div>{/if}

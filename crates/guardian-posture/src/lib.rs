@@ -9,10 +9,12 @@ mod checks {
     pub mod sudo;
     pub mod tools;
 }
+pub mod early;
 pub mod edit;
 #[cfg(test)]
 mod testing;
 
+use early::{Early, Release};
 use edit::{Change, Edit, Shown};
 use serde::Serialize;
 use std::{
@@ -79,6 +81,10 @@ pub trait Check: Sync {
     /// What the app can change to fix it. Only for a setting that a person can take back without harm.
     fn edits(&self, _: &Mac) -> Vec<Edit> {
         Vec::new()
+    }
+    /// How to use this version although the tool still waits. `None` if it does not, or gets its packages elsewhere.
+    fn early(&self, _: &Mac, _: &Release) -> io::Result<Option<Early>> {
+        Ok(None)
     }
 }
 

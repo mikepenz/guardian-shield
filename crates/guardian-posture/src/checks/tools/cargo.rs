@@ -1,8 +1,8 @@
 //! Cargo. Build scripts always run there, so the wait before new versions is what helps.
 
 use super::wait;
-use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
-use guardian_format::toml;
+use crate::{Check, Mac, Outcome, early::{Early, Release}, edit::{Edit, Form}};
+use guardian_format::{Settings, toml};
 use std::io;
 
 /// Cargo takes the first of them that is there.
@@ -26,6 +26,23 @@ fn minutes(value: &str) -> io::Result<f64> {
     count.parse::<f64>().ok().zip(factor).map(|(c, f)| c * f).ok_or_else(|| io::Error::other("the minimum publish age is not a length of time"))
 }
 
+fn settings(mac: &Mac) -> io::Result<Settings> {
+    let mut text = None;
+    for file in FILES {
+        if text.is_none() {
+            text = mac.read_home(file)?;
+        }
+    }
+    Ok(toml(&text.unwrap_or_default()))
+}
+
+/// The wait in minutes.
+fn age(settings: &Settings) -> io::Result<f64> {
+    // The one for crates.io alone wins.
+    let age = settings.get("registries.crates-io.min-publish-age").or_else(|| settings.get("registry.global-min-publish-age"));
+    Ok(age.map(minutes).transpose()?.unwrap_or(0.0))
+}
+
 impl Check for CargoAge {
     fn id(&self) -> &'static str { "tools-cargo-age" }
     fn title(&self) -> &'static str { "New versions with Cargo" }
@@ -33,17 +50,9 @@ impl Check for CargoAge {
     fn applies(&self, mac: &Mac) -> bool { FILES.iter().any(|f| mac.has(f)) || mac.program("cargo").is_some() }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
-        let mut text = None;
-        for file in FILES {
-            if text.is_none() {
-                text = mac.read_home(file)?;
-            }
-        }
-        let settings = toml(&text.unwrap_or_default());
+        let settings = settings(mac)?;
         let fix = format!("In ~/.cargo/config.toml, add global-min-publish-age = \"{}\" under [registry]. It needs Cargo 1.100 or newer.", wait::days(mac));
-        // The one for crates.io alone wins.
-        let age = settings.get("registries.crates-io.min-publish-age").or_else(|| settings.get("registry.global-min-publish-age"));
-        let age = age.map(minutes).transpose()?.unwrap_or(0.0);
+        let age = age(&settings)?;
         if age > 0.0 && settings.get("resolver.incompatible-publish-age") == Some("allow") {
             return Outcome::weak(
                 "Cargo takes new versions in spite of the minimum age (incompatible-publish-age).",
@@ -51,6 +60,12 @@ impl Check for CargoAge {
             );
         }
         wait::judge(mac, "Cargo", age, fix)
+    }
+
+    fn early(&self, mac: &Mac, r: &Release) -> io::Result<Option<Early>> {
+        let code = format!("CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update {} --precise {}", r.package, r.version);
+        let note = "A later cargo update without a name goes back to the older version until the wait is over.";
+        Ok((r.ecosystem == "cargo" && age(&settings(mac)?)? > 0.0).then(|| Early::command("Cargo", code, note)))
     }
 
     fn edits(&self, mac: &Mac) -> Vec<Edit> {

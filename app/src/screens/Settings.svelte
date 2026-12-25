@@ -11,7 +11,7 @@
   import Report from '../lib/settings/Report.svelte';
   import { accent, ACCENTS, setAccent } from '../lib/accent.svelte';
   import { glide } from '../lib/motion';
-  import { act, app, fail, go, inspect, isOff, outdated, refresh, toast, trust, turnOn, update } from '../lib/state.svelte';
+  import { act, app, fail, go, inspect, isOff, outdated, refresh, showEarly, toast, trust, turnOn, update } from '../lib/state.svelte';
   import { ago, clock } from '../lib/text';
 
   let s = $state<Settings | null>(null);
@@ -23,6 +23,9 @@
     void ask<Settings>('settings').then((a) => (s = a)).catch(() => (failed = true));
   });
 
+  const how = async (a: Settings['approvals'][number]) => {
+    if (!(await showEarly({ ecosystem: a.ecosystem!, package: a.package!, version: a.version! }))) toast('Run the install again. None of your package managers waits on its own.');
+  };
   const AGES = [3, 7, 14];
   const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
   // -1 stands for a number of days of one's own.
@@ -133,7 +136,7 @@
           <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, needs no signature</small></span><button class="btn sm" onclick={() => act('Signatures are needed again', 'rule', { kind: 'unsigned', ecosystem: t.ecosystem, pattern: t.pattern, on: false })}>Remove</button></div>
         {/each}
         {#each s.approvals as a (a.id)}
-          <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, a.expires ? `until ${clock(a.expires)}` : ''].filter(Boolean).join(', ')}</small></span><button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>
+          <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, a.expires ? `until ${clock(a.expires)}` : ''].filter(Boolean).join(', ')}</small></span>{#if a.ecosystem && a.package && a.version}<button class="btn sm ghost" onclick={() => how(a)}>How to install</button>{/if}<button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>
         {/each}
       </div>
     </section>

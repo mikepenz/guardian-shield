@@ -155,6 +155,8 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'uninstall') return { left: flag === 'left' ? ['certificate', 'extension', 'login', 'skill'] : [] };
   if (name === 'checks') return checks(flag);
   if (name === 'apply_fix') return fix(args.id);
+  if (name === 'early') return args.ecosystem === 'cargo' ? [{ tool: 'Cargo', file: null, code: `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update ${args.package} --precise ${args.version}`, note: 'A later cargo update without a name goes back to the older version until the wait is over.' }]
+    : args.ecosystem === 'npm' ? [{ tool: 'npm', file: null, code: `npm install ${args.package}@${args.version} --min-release-age-exclude=${args.package}`, note: 'It becomes a direct dependency of the project.' }, { tool: 'pnpm', file: 'pnpm-workspace.yaml', code: `minimumReleaseAgeExclude:\n  - '${args.package}@${args.version}'`, note: 'Then add or update it as usual. It is only about this version, so it can stay.' }] : [];
   if (name === 'secrets') return secrets(flag);
   if (name === 'commit_check') return commitCheck.check();
   if (name === 'set_commit_check') return commitCheck.set(args as { on: boolean; strict: boolean });
@@ -177,7 +179,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
     else return { total: 1204, ecosystems: Object.entries(NAMES).map(([id, name], i) => ({ id, name, n: [640, 402, 131, 31, 12, 4, 26][i] })), projects: ['lantern-android', 'harbor-web', 'tide-cli', ...MORE].slice(0, Number(new URLSearchParams(location.search).get('picks')) || 3).map((p, i) => ({ path: base + p, n: [318, 186, 64][i] ?? 40 - i })), packages: [
       ...problems.map((p, i) => ({ ...p, problems: i === 0 ? 2 : 1, name: NAMES[p.ecosystem], state: 'problem' })),
       ...swift,
-      { ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', projects: [base + 'harbor-web'], state: 'ok' },
+      { ecosystem: 'npm', ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', projects: [base + 'harbor-web'], state: 'ok' },
       { ecosystem: 'pypi', name: 'Python', package: 'gridmason', version: '2.2.0', projects: [], state: 'ok' },
       ...apps,
     ].filter((p) => (!c.ecosystem || p.ecosystem === c.ecosystem) && (!c.project || p.projects.includes(c.project)) && (c.state === 'all' || p.state === c.state) && p.package.includes(c.search)) };
@@ -205,14 +207,14 @@ export function answer(name: string, args: Record<string, any>): unknown {
       ecosystems: PASSING.map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90, 12, 0][i], bytes: [4_810_000_000, 912_000_000, 610_000_000, 74_000_000, 14_000_000, 0][i], first: [210, 96, 40, 9, 5, 0][i], held: [6, 9, 3, 1, 0, 0][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1, 0, 0][i] })), projects: [{ project: base + 'lantern-android', n: 3180, bytes: 4_810_000_000 }, { project: base + 'harbor-web', n: 1860, bytes: 912_000_000 }],
       traffic: { total: 6_420_000_000, again: 2_150_000_000, since: now - 12 * D, repeated: [
         { ecosystem: 'maven', name: NAMES.maven, package: 'io.kestrel:kestrel-compiler', version: '2.3.0', file: 'kestrel-compiler-2.3.0.jar', n: 14, bytes: 812_000_000, projects: [base + 'lantern-android', base + 'tide-cli', base + 'harbor-web'] },
-        { ecosystem: 'npm', name: 'npm', package: 'pebble-colors', version: '4.1.0', file: 'pebble-colors-4.1.0.tgz', n: 9, bytes: 3_400_000, projects: [base + 'harbor-web'] }] } };
+        { ecosystem: 'npm', ecosystem: 'npm', name: 'npm', package: 'pebble-colors', version: '4.1.0', file: 'pebble-colors-4.1.0.tgz', n: 9, bytes: 3_400_000, projects: [base + 'harbor-web'] }] } };
     case 'history': return { now, changed_at: null, entries: [
       { id: 5, at: now - 300, actor: 'a person', action: 'relevant-again', detail: 'GHSA-xxxx-sample-5 for pebble-colors in /Users/me/Development/harbor-web' },
       { id: 4, at: now - 600, actor: 'a person', action: 'not-relevant', detail: 'GHSA-xxxx-sample-5 for pebble-colors in /Users/me/Development/harbor-web: Only used while building' },
       { id: 3, at: now - 900, actor: 'a person, with a fingerprint', action: 'allow', detail: 'npm mapgrid 3.0.1' },
       { id: 2, at: now - H, actor: 'zsh > claude > guardian', action: 'request', detail: 'cargo lattice-serde 0.9.3: Clears the advisory' },
       { id: 1, at: now - D, actor: 'the service', action: 'start', detail: 'version 0.0.1' }] };
-    case 'settings': return { detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: PASSING.map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null }], registries: [], version: '0.0.1' };
+    case 'settings': return { detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: PASSING.map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null }], registries: [], version: '0.0.1' };
   }
   return { ok: true };
 }

@@ -13,7 +13,7 @@ use crate::{
 use guardian_core::{
     DAY, Reason, Store,
     advisory::{Advisory, update_to},
-    policy::{Approval, Trust},
+    policy::{Approval, Date, Trust},
     store::RULES_FOR,
     store::{Download, Finding, Moved, Stamped, Waiting, acting},
 };
@@ -969,7 +969,9 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
         },
         (None, None) => "Nobody asked for this version yet, so there is no decision about it.".into(),
     };
-    Ok(json!({ "explanation": text, "allowed_at": waiting.and_then(|w| w.allowed_at), "used_before_and_fine": safe }))
+    // Without a known date, only a decision of a person lets it through. A tool with a wait of its own may still refuse it.
+    let early = waiting.is_none() && !store.policy().evaluate(eco, &package, version, Date::Unknown, &bad, now).is_block();
+    Ok(json!({ "explanation": text, "allowed_at": waiting.and_then(|w| w.allowed_at), "allowed_early": early, "used_before_and_fine": safe }))
 }
 
 #[cfg(test)]
@@ -1241,6 +1243,19 @@ mod tests {
         assert_eq!(of(&format!("{session}/b/c")), Some("/Users/me/web.shop"), "next to one that a person assigned");
         assert_eq!(of("/private/tmp/agent-1/-Users-me-web-shop/7/y"), Some("/Users/me/web.shop"), "has the project in its name");
         assert_eq!(of("/private/tmp/agent-1/s/43/x"), None, "another session");
+    }
+
+    #[test]
+    fn only_a_version_that_a_person_allowed_counts_as_allowed_early() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let early = |package: &str| explain(&store, "npm", package, "1.0.0").unwrap()["allowed_early"].clone();
+        store.record(event("fresh", "1.0.0", "too-new", Some(now() - 3600)));
+        assert_eq!((early("fresh"), early("never-seen")), (json!(false), json!(false)));
+        answer(&store, serde_json::from_value(json!({ "command": "allow", "ecosystem": "npm", "package": "fresh", "version": "1.0.0" })).unwrap()).unwrap();
+        assert_eq!((early("fresh"), early("never-seen")), (json!(true), json!(false)));
+        answer(&store, serde_json::from_value(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": "fresh", "on": true })).unwrap()).unwrap();
+        assert_eq!(early("fresh"), false, "never allowed wins");
     }
 
     #[test]

@@ -18,6 +18,7 @@ A refused download answers with 403 and the reason. A version that is too new is
 1. Ask why: `guardian explain npm some-package 1.2.3`
 2. Use an older version. The answer names one that was used here before without known problems. A range such as `^1.2.0` picks an allowed version by itself.
 3. If only this version will do, ask the person: `guardian ask npm some-package 1.2.3 "Fixes the crash we are working on"`. This allows nothing. Tell the person that a request waits in Guardian Shield, and go on with something else or stop.
+4. Once the person allowed it, the package manager may still refuse it, because it has a wait of its own. Ask with `guardian explain` again: it then names the command for this one version. Use exactly that, and never change or remove the wait in a settings file.
 
 Known malware is never allowed. Do not install it another way. If it was used before, tell the person at once, since it may have run already.
 

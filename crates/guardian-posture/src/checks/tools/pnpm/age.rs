@@ -1,5 +1,5 @@
 use super::{super::wait, NEW, OLD, Pnpm};
-use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
+use crate::{Check, Mac, Outcome, early::{Early, Release}, edit::{Edit, Form}};
 use std::io;
 
 pub struct PnpmAge;
@@ -28,6 +28,16 @@ impl Check for PnpmAge {
             (None, None) => Outcome::weak("minimumReleaseAge is not set, and the version of pnpm could not be read.", fix),
             (None, _) => wait::judge(mac, "pnpm", 0.0, fix),
         }
+    }
+
+    fn early(&self, mac: &Mac, r: &Release) -> io::Result<Option<Early>> {
+        let pnpm = Pnpm::read(mac)?;
+        // Without the setting, version 11 waits as well.
+        let waits = pnpm.settings.get("minimumReleaseAge").map_or(!pnpm.old(), |v| v != "0");
+        // It looks at the whole lockfile each time, so a command would help only once.
+        let code = format!("minimumReleaseAgeExclude:\n  - '{}@{}'", r.package, r.version);
+        let way = Early { tool: "pnpm", file: Some("pnpm-workspace.yaml"), code, note: "Then add or update it as usual. It is only about this version, so it can stay." };
+        Ok((r.ecosystem == "npm" && waits).then_some(way))
     }
 
     fn edits(&self, mac: &Mac) -> Vec<Edit> {

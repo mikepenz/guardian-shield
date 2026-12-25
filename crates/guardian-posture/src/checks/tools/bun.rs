@@ -1,13 +1,19 @@
 //! Bun. Install scripts of dependencies are off unless a project trusts them, so only the wait is checked.
 
 use super::wait;
-use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
+use crate::{Check, Mac, Outcome, early::{Early, Release}, edit::{Edit, Form}};
 use guardian_format::toml;
 use std::io;
 
 const FILE: &str = ".bunfig.toml";
 
 pub struct BunAge;
+
+fn seconds(mac: &Mac) -> io::Result<f64> {
+    let settings = toml(&mac.read_home(FILE)?.unwrap_or_default());
+    let seconds = settings.get("install.minimumReleaseAge").map(|v| v.replace('_', "").parse::<f64>()).transpose();
+    Ok(seconds.map_err(|_| io::Error::other("minimumReleaseAge is not a number"))?.unwrap_or(0.0))
+}
 
 impl Check for BunAge {
     fn id(&self) -> &'static str { "tools-bun-age" }
@@ -16,11 +22,13 @@ impl Check for BunAge {
     fn applies(&self, mac: &Mac) -> bool { mac.has(FILE) || mac.program("bun").is_some() }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
-        let settings = toml(&mac.read_home(FILE)?.unwrap_or_default());
-        // In seconds.
-        let seconds = settings.get("install.minimumReleaseAge").map(|v| v.replace('_', "").parse::<f64>()).transpose();
-        let seconds = seconds.map_err(|_| io::Error::other("minimumReleaseAge is not a number"))?.unwrap_or(0.0);
+        let seconds = seconds(mac)?;
         wait::judge(mac, "Bun", seconds / 60.0, format!("In ~/.bunfig.toml, add minimumReleaseAge = {} under [install]. It needs Bun 1.3 or newer.", wait::minutes(mac) * 60))
+    }
+
+    fn early(&self, mac: &Mac, r: &Release) -> io::Result<Option<Early>> {
+        let code = format!("bun add {}@{} --minimum-release-age=0", r.package, r.version);
+        Ok((r.ecosystem == "npm" && seconds(mac)? > 0.0).then(|| Early::command("Bun", code, wait::DIRECT)))
     }
 
     fn edits(&self, mac: &Mac) -> Vec<Edit> {

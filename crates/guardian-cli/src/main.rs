@@ -3,6 +3,7 @@
 mod commit_check;
 mod mcp;
 
+use guardian_posture::early::Release;
 use guardian_setup::stand_in;
 use serde_json::{Value, json};
 use std::{
@@ -140,6 +141,18 @@ fn answer(question: &Value) -> Result<Value, Box<dyn Error>> {
             // The tools should wait as long as the person chose here.
             let wait = ask(&json!({ "command": "status" })).ok().and_then(|s| s["wait_days"].as_u64()?.try_into().ok()).unwrap_or(guardian_posture::USUAL_WAIT);
             Ok(json!({ "findings": guardian_posture::mine(&std::env::home_dir().ok_or("no home folder")?, wait) }))
+        }
+        "explain" => {
+            let mut told = ask(question)?;
+            let of = |k| text(question, k);
+            // Only once a person allowed it. The tool that asks may have a wait of its own.
+            if told["allowed_early"] == true
+                && let Some(home) = std::env::home_dir()
+            {
+                let release = Release { ecosystem: of("ecosystem"), package: of("package"), version: of("version") };
+                told["if_the_tool_still_waits"] = json!(guardian_posture::early::early(&home, &release, ""));
+            }
+            Ok(told)
         }
         _ => ask(question),
     }
@@ -315,6 +328,12 @@ fn print(question: &Value, a: &Value) {
         "reset-confirmation" => println!("The password of this Mac can confirm again."),
         "explain" => {
             println!("{}", text(a, "explanation"));
+            for e in list(a, "if_the_tool_still_waits") {
+                match e["file"].as_str() {
+                    Some(file) => println!("If {} still refuses it, add this to {file}:\n{}", text(e, "tool"), text(e, "code")),
+                    None => println!("If {} still refuses it: {}", text(e, "tool"), text(e, "code")),
+                }
+            }
             if let Some(v) = a["used_before_and_fine"].as_str() {
                 println!("Used before, without known problems: {v}");
             }

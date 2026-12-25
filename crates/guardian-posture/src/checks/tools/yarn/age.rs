@@ -1,5 +1,5 @@
 use super::{super::wait, FILE, Yarn};
-use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
+use crate::{Check, Mac, Outcome, early::{Early, Release}, edit::{Edit, Form}};
 use std::io;
 
 pub struct YarnAge;
@@ -35,6 +35,16 @@ impl Check for YarnAge {
             (None, Some(v)) if v >= (4, 15) => wait::judge(mac, "Yarn", 24.0 * 60.0, fix),
             (None, _) => Outcome::weak("npmMinimalAgeGate is not set, and Yarn before 4.15 takes new versions at once.", fix),
         }
+    }
+
+    fn early(&self, mac: &Mac, r: &Release) -> io::Result<Option<Early>> {
+        let yarn = Yarn::read(mac)?;
+        let waits = match yarn.settings.get("npmMinimalAgeGate") {
+            Some(value) => minutes(value)? > 0.0,
+            None => yarn.version.is_some_and(|v| v >= (4, 15)),
+        };
+        let code = format!("YARN_NPM_PREAPPROVED_PACKAGES={0} yarn add {0}@{1}", r.package, r.version);
+        Ok((r.ecosystem == "npm" && waits).then(|| Early::command("Yarn", code, wait::DIRECT)))
     }
 
     fn edits(&self, mac: &Mac) -> Vec<Edit> {

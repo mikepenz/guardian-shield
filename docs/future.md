@@ -110,3 +110,7 @@ When a version is refused, the error says which version to use instead, so a per
 - The same answer goes to `guardian` and the MCP server in a form that programs can read.
 - Built only from our own words and version numbers. Text from a registry could carry instructions for an agent.
 - To check: which tools show the text of a refusal. Gradle does. For the others, the agent needs to know to ask `guardian`.
+
+## Virtual machines
+
+The redirect for containers also catches other virtual machines on a network of macOS, such as Tart's, where registry downloads then fail. Either these machines get past it, which needs a sure way to tell them from containers, or the app explains it and offers the certificate for them.
