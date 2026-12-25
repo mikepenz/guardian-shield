@@ -10,12 +10,14 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
+guardian-commit = { path = "crates/guardian-commit" }
 guardian-consent = { path = "crates/guardian-consent" }
 guardian-core = { path = "crates/guardian-core" }
 guardian-format = { path = "crates/guardian-format" }
 guardian-log = { path = "crates/guardian-log" }
 guardian-proxy = { path = "crates/guardian-proxy" }
 guardian-posture = { path = "crates/guardian-posture" }
+guardian-secrets = { path = "crates/guardian-secrets" }
 guardian-setup = { path = "crates/guardian-setup" }
 guardian-registry = { path = "crates/guardian-registry" }
 

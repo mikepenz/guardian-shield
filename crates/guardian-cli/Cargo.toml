@@ -10,6 +10,10 @@ name = "guardian"
 path = "src/main.rs"
 
 [dependencies]
+guardian-commit.workspace = true
 guardian-posture.workspace = true
 guardian-setup.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -2,7 +2,7 @@
 //! The app asks for Touch ID before it sends such a command.
 
 use crate::{
-    control,
+    commits, control,
     health::{Health, STATE},
     mirrors::{Login, Mirrors},
     peer::App,
@@ -86,6 +86,12 @@ enum Command {
     AllowRepository { id: i64, on: bool },
     /// Whether new versions of one have to wait.
     RepositoryWaits { id: i64, on: bool },
+    /// What stopped commits, and what a person let through.
+    Commits,
+    /// Lets what stopped a commit through, in its file or everywhere.
+    AllowSecret { id: String, everywhere: bool },
+    DisallowSecret { id: String },
+    DismissStopped { id: String },
 }
 
 /// State: empty when the password may confirm too.
@@ -216,6 +222,21 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         Command::Watch | Command::Mirrors | Command::SetMirror { .. } => unreachable!("answered by the caller"),
         Command::Repositories | Command::FoundRepositories { .. } | Command::PrepareRepositories { .. } | Command::CoverRepositories { .. } => unreachable!("answered by the caller"),
         Command::AllowRepository { .. } | Command::RepositoryWaits { .. } => unreachable!("answered by the caller"),
+        Command::Commits => commits::list(store, now),
+        Command::AllowSecret { id, everywhere } => {
+            store.let_through(&id, everywhere, now).map_err(|_| "This is not in the list any more. Commit again, then allow it.")?;
+            commits::publish(store)?;
+            done
+        }
+        Command::DisallowSecret { id } => {
+            store.no_longer_let_through(&id)?;
+            commits::publish(store)?;
+            done
+        }
+        Command::DismissStopped { id } => {
+            store.dismiss_stopped(&id)?;
+            done
+        }
         Command::Overview => overview(store, now),
         Command::Notices { since } => notices(store, since, now),
         Command::Packages { search, ecosystem, project, state } => packages(store, &search, ecosystem.as_deref(), project.as_deref(), &state, now),

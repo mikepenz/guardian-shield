@@ -361,9 +361,22 @@ dependencies = [
 name = "guardian-cli"
 version = "0.0.1"
 dependencies = [
+ "guardian-commit",
  "guardian-posture",
  "guardian-setup",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "guardian-commit"
+version = "0.0.1"
+dependencies = [
+ "aws-lc-rs",
+ "guardian-secrets",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -17,3 +17,6 @@ export function hidden(): string[] {
   } catch { return []; }
 }
 export const rememberHidden = (ids: string[]) => set('secrets-hidden', JSON.stringify(ids));
+/** The check before commits is offered once. */
+export const offered = () => get('commits-offer') === 'done';
+export const rememberOffer = () => set('commits-offer', 'done');

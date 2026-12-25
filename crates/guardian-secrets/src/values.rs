@@ -44,6 +44,16 @@ pub fn is_real(value: &str) -> bool {
     !value.trim().is_empty() && !is_reference(value) && !is_placeholder(value)
 }
 
+/// Long and mixed enough that finding it elsewhere is no chance.
+pub fn is_telling(secret: &str) -> bool {
+    let has = |f: fn(char) -> bool| secret.chars().any(f);
+    (12..=512).contains(&secret.len())
+        && !secret.contains(char::is_whitespace)
+        && !secret.starts_with(['/', '.', '~'])
+        && has(|c| c.is_alphabetic())
+        && has(|c| !c.is_alphabetic() && !matches!(c, '-' | '_' | '.'))
+}
+
 /// The password in `scheme://user:password@host`.
 fn url_password(value: &str) -> Option<&str> {
     let (_, after) = value.split_once("://")?;

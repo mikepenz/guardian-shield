@@ -39,9 +39,13 @@ fn covers_more(c: &Value, now: &Value) -> bool {
 pub fn reason(c: &Value, now: &Value) -> Option<String> {
     let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
     match c["command"].as_str().unwrap_or_default() {
-        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" | "mirrors" | "posture" | "repositories" => None,
+        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" | "mirrors" | "posture" | "repositories" | "commits" => None,
         // Names and lists allow nothing.
         "name-project" | "import" | "imported" | "found-repositories" => None,
+        // Stops more commits, or takes something off a list of the person.
+        "disallow-secret" | "dismiss-stopped" => None,
+        "allow-secret" if c["everywhere"] == true => Some("let a string that looks like a secret through in every commit".into()),
+        "allow-secret" => Some("let a file be committed with what looks like a secret".into()),
         // Only makes a certificate that nobody trusts yet.
         "prepare-repositories" => None,
         "cover-repositories" if covers_more(c, now) => None,
@@ -104,6 +108,8 @@ mod tests {
             json!({ "command": "allow-repository", "id": 1 }),
             json!({ "command": "repository-waits", "id": 1, "on": false }),
             json!({ "command": "cover-repositories", "ids": [1] }),
+            json!({ "command": "allow-secret", "id": "a", "everywhere": false }),
+            json!({ "command": "allow-secret", "id": "a", "everywhere": true }),
             json!({ "command": "something-new" }),
             json!({}),
         ] {
@@ -122,6 +128,9 @@ mod tests {
             json!({ "command": "set", "key": "signed:npm", "value": 1 }),
             json!({ "command": "allow-repository", "id": 1, "on": false }),
             json!({ "command": "repository-waits", "id": 1, "on": true }),
+            json!({ "command": "commits" }),
+            json!({ "command": "disallow-secret", "id": "a" }),
+            json!({ "command": "dismiss-stopped", "id": "a" }),
         ] {
             assert!(reason(&c, &now).is_none(), "{c}");
         }

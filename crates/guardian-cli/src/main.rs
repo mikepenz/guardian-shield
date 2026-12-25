@@ -1,5 +1,6 @@
 //! `guardian`: shows what the daemon knows. It cannot weaken protection.
 
+mod commit_check;
 mod mcp;
 
 use guardian_setup::stand_in;
@@ -29,7 +30,10 @@ const USAGE: &str = "guardian <command> [--json]
   skill install               tells them, or updates what they know. `skill remove` takes it back, `skill show` prints it
   setup                       shows which tools do not accept the local certificate yet
   setup --apply               changes their settings as shown
-  setup --undo                removes these settings again
+  setup --undo                removes these settings and the check before commits
+  commit-check                looks for secrets in what is staged for a commit. Git runs it, if turned on in the app
+  commit-check ask <code> <reason>
+                              asks the person to let something through that stopped a commit
   container ...               runs Apple's `container`, with the certificate for new containers
   service                     shows whether the background service runs
   command install             makes `guardian` available in every terminal. `command remove` takes it back
@@ -48,6 +52,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         && command == "container"
     {
         return container(rest);
+    }
+    if let [command, rest @ ..] = &all[..]
+        && command == "commit-check"
+    {
+        return commit_check::run(rest);
     }
     let (flags, args): (Vec<String>, Vec<String>) = all.into_iter().partition(|a| a.starts_with("--"));
     // These change files of the person. As root, a link among them could lead to a file of the system.
@@ -225,7 +234,8 @@ fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
     use guardian_setup::{CERTIFICATE, FOLDER, JAVA, State, apply, check, undo};
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
     if flags.iter().any(|f| f == "--undo") {
-        for file in undo(&home)? {
+        let hook = guardian_setup::git_hook::remove(&guardian_setup::git_hook::Places::of(&home))?;
+        for file in undo(&home)?.into_iter().chain(hook) {
             println!("Restored {}", file.display());
         }
         return Ok(());

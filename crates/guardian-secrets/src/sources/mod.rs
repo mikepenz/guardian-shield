@@ -15,6 +15,8 @@ mod ssh;
 
 use crate::{Finding, Kind, plan::{Step, Vault}, values};
 
+pub use dotenv::is_env_file;
+
 pub enum Place {
     /// A file, below the home folder.
     File(&'static str),
@@ -24,8 +26,10 @@ pub enum Place {
     InProjects(fn(&str) -> bool),
 }
 
-/// A secret in a text, without the secret.
+/// A secret in a text.
 pub struct Hit {
+    /// Only for [`crate::known`]. It is never part of a [`Finding`].
+    pub secret: String,
     pub line: usize,
     pub key: String,
     pub kind: Kind,
@@ -34,7 +38,7 @@ pub struct Hit {
 
 impl Hit {
     pub fn new(line: usize, key: impl Into<String>, kind: Kind, secret: &str) -> Self {
-        Self { line, key: safe_key(key.into(), secret), kind, hint: values::hint(secret) }
+        Self { secret: secret.to_owned(), line, key: safe_key(key.into(), secret), kind, hint: values::hint(secret) }
     }
 }
 

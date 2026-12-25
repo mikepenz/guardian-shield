@@ -3,6 +3,7 @@ import type { Overview } from './api';
 import { start } from './start/sample';
 import { checks, posture } from './mac/sample';
 import { secrets } from './secrets/sample';
+import * as commitCheck from './secrets/commits-sample';
 const now = Math.floor(Date.now() / 1000), H = 3600, D = 24 * H, base = '/Users/me/Development/';
 const held = (ecosystem: string, name: string, version: string, age: number, project: string, more = {}) => ({
   ecosystem, package: name, version, project: base + project, tool: 'zsh > node', at: now - H, published: now - age, allowed_at: now - age + 7 * D,
@@ -130,6 +131,8 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'uninstall') return { left: flag === 'left' ? ['certificate', 'extension', 'login', 'skill'] : [] };
   if (name === 'checks') return checks(flag);
   if (name === 'secrets') return secrets(flag);
+  if (name === 'commit_check') return commitCheck.check();
+  if (name === 'set_commit_check') return commitCheck.set(args as { on: boolean; strict: boolean });
   if (name === 'skill_state') return (flag === 'no-agents' ? [] : [['Claude Code', '.claude'], ['Codex', '.agents']]).map(([agent, f]) => ({ agent, file: `/Users/me/${f}/skills/guardian-shield/SKILL.md`, state: flag === 'new' ? 'missing' : 'ready' }));
   if (name === 'import_state') return { folders: [], usual: ['/Users/me/Development', '/Users/me/Projects'], at: flag === 'new' ? null : now - 3 * H, projects: 41, packages: 8210, running: false };
   if (name === 'theme') return args.name ?? 'system';
@@ -137,6 +140,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
   const c = args.command;
   switch (c.command) {
     case 'overview': return overview;
+    case 'commits': case 'allow-secret': case 'disallow-secret': case 'dismiss-stopped': return commitCheck.commits(c.command, c);
     case 'posture': return posture(flag);
     case 'mirrors': return mirrors.map((m) => ({ ...m }));
     case 'repositories': if (flag === 'old') throw 'unknown variant `repositories`';

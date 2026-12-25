@@ -1,7 +1,9 @@
 //! The local database. Reads are single indexed lookups; writes that happen on every download are batched by one thread.
 
+mod commits;
 mod repositories;
 
+pub use commits::{Passed, Stopped};
 pub use repositories::{Decision, Repository};
 
 use crate::{
@@ -218,6 +220,7 @@ impl Store {
         let write = open(path)?;
         write.execute_batch(SCHEMA)?;
         write.execute_batch(repositories::SCHEMA)?;
+        write.execute_batch(commits::SCHEMA)?;
         // A project had the version once and its lockfile has another one now. Newer than the first databases.
         if write.prepare("SELECT gone FROM used").is_err() {
             write.execute_batch("ALTER TABLE used ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")?;
@@ -909,7 +912,9 @@ fn rules(c: &Connection) -> Result<String> {
         [],
         |r| r.get(0),
     )?;
-    Ok(digest(&all))
+    // Added only when there are any, so the checksum of a database from before stays the same.
+    let secrets: Option<String> = c.query_row("SELECT group_concat(json_array(id, everywhere), ',') FROM (SELECT * FROM commit_allowed ORDER BY id)", [], |r| r.get(0))?;
+    Ok(digest(&(all + &secrets.unwrap_or_default())))
 }
 
 fn state(c: &Connection, key: &str) -> Result<Option<String>> {

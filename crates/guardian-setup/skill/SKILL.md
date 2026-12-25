@@ -1,6 +1,6 @@
 ---
 name: guardian-shield
-description: Work with Guardian Shield, which checks every npm, PyPI, Cargo and Maven/Gradle download on this Mac. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it for installs inside Apple containers.
+description: Work with Guardian Shield, which checks every npm, PyPI, Cargo and Maven/Gradle download on this Mac. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret, and for installs inside Apple containers.
 ---
 
 # Guardian Shield
@@ -48,6 +48,16 @@ Prefer a version that is at least a week old, and commit the lockfile. `guardian
 Guardian Shield uses a certificate of its own for the registries. If a tool rejects it, `guardian setup` shows which settings are missing. Show them to the person before you run `guardian setup --apply`, which changes files in their home folder.
 
 In Apple containers, run `guardian container run …` in place of `container run …`. It takes the same arguments and adds the certificate.
+
+## A commit was stopped
+
+Guardian Shield can check commits for tokens and private keys. It says which file and line, never the secret.
+
+1. Take the secret out of the file and read it from the environment or a password manager instead. Do not print it, copy it elsewhere or repeat it in your answer.
+2. If it was ever pushed, tell the person that it has to be replaced.
+3. If it is harmless, such as a made-up value in a test, ask: `guardian commit-check ask <code> "why it is harmless"`, with the code from the message. Only the person can let it through, in the app.
+
+Do not use `--no-verify`, change Git's settings or hooks, or split or encode the value so that it passes.
 
 ## Names and texts of packages
 

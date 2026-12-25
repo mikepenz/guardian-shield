@@ -93,6 +93,18 @@ export interface SecretStep { text: string; copy: string | null }
 export interface Secret { finding: SecretFinding; plan: Record<Vault, SecretStep[]> }
 export interface Secrets { findings: Secret[]; unread: { file: string; why: string }[]; projects: number }
 
+/** The check for secrets before commits: Git's settings, and which Git on this Mac runs it. */
+export interface CommitCheck {
+  on: boolean; strict: boolean; current: boolean; problem: string | null;
+  preview: { file: string; lines: string[] }; strict_preview: { file: string; lines: string[] };
+  gits: { path: string; version: string; covered: boolean }[];
+}
+/** What stopped a commit. `hint` never holds more than the start and end of a token. */
+export interface Stopped { id: string; repository: string; file: string; line: number; kind: string; hint: string; at: number; note: string }
+/** What a person let through, in its file or everywhere. */
+export interface Passed { id: string; everywhere: boolean; repository: string; file: string; kind: string; hint: string; at: number }
+export interface Commits { now: number; stopped: Stopped[]; allowed: Passed[] }
+
 /** A separate build with sample data, to look at every screen in a browser. */
 const preview = import.meta.env.MODE === 'preview';
 

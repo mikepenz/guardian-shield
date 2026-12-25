@@ -43,14 +43,17 @@ When something already on the Mac turns out to be malware or has a serious vulne
 - Removal does not undo what malware already did. The alert has to say so, and list the secrets that were within reach and should be replaced.
 
 ## More protection for secrets
-### Git hook
-Stops a commit that contains a token, password or private key. Uses the rules of the secret scan, looks only at added lines, and has to be fast enough to go unnoticed.
-- Set up for all repositories through `core.hooksPath`, but it must still run the hooks a project already has.
-- Hooks can be skipped with `--no-verify`, so this prevents accidents, not intent. The build service tool can run the same check.
+### Checking commits
+The check before commits is in place (`docs/threat-model.md` says what it covers). Left:
+- Try which apps with their own Git run it: Xcode, Fork, Tower, GitHub Desktop, IDEs.
+- Older Git, among them Apple's before 2.54, has no hooks from its settings. Not planned: replacing the hooks folder of every repository would break what projects set up.
+- Run the same check on a build server.
+- Look at pushes too, so commits from tools without hooks are seen before they leave.
 
 ### Allowed strings
-Mark a string as harmless, such as a dummy password in a test. Valid for one file, one project or everywhere. Stored as a fingerprint, and part of the policy export.
-- Agents may suggest one, only the user can accept it. Otherwise an agent could wave a real secret through.
+Commits can be let through per file or everywhere, stored as fingerprints. Left:
+- Per project, and part of the policy export.
+- The same list for the secret scan.
 
 ### Mark a secret as at risk
 `guardian secret at-risk`, also for agents: "I have seen this", "this was leaked". The app then lists it with the reason, where it is used and how to replace it, until that is done.

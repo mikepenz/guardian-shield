@@ -1,14 +1,16 @@
 <script lang="ts">
   // Nothing is read until a person asks once. What is found lives only as long as this screen.
   import { tick } from 'svelte';
-  import { call, explain, type Secret, type Secrets, type Vault } from '../lib/api';
+  import { call, explain, type CommitCheck, type Secret, type Secrets, type Vault } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Aside from '../lib/secrets/Aside.svelte';
+  import Commits from '../lib/secrets/Commits.svelte';
   import Detail from '../lib/secrets/Detail.svelte';
   import FirstLook from '../lib/secrets/FirstLook.svelte';
   import List from '../lib/secrets/List.svelte';
   import { groups, matches, missing, verdict } from '../lib/secrets/list';
   import * as store from '../lib/secrets/store';
+  import Seg from '../lib/Seg.svelte';
   import { app, toast } from '../lib/state.svelte';
   import { split } from '../lib/text';
 
@@ -16,6 +18,15 @@
   let data = $state.raw<Secrets | null>(null), gone = $state.raw<Secret[]>([]);
   let error = $state(''), busy = $state(false), search = $state('');
   let vault = $state(store.vault()), hidden = $state.raw(store.hidden());
+  let offer = $state(false);
+  // The other half of this screen. It reads none of the files here.
+  const commits = $derived(app.chosen === 'commits');
+  if (!store.offered()) call<CommitCheck>('commit_check').then((c) => { offer = !c.on && !c.problem && c.gits.some((g) => g.covered); }).catch(() => {});
+  function answer(show: boolean) {
+    store.rememberOffer();
+    offer = false;
+    if (show) app.chosen = 'commits';
+  }
   let list: ReturnType<typeof List> | undefined = $state();
   let again: HTMLButtonElement | undefined = $state();
 
@@ -35,7 +46,7 @@
 
   async function load(asked = false) {
     // A finding that is being worked on stays chosen, also once it is gone from its file.
-    if (current) app.chosen = current.finding.id;
+    if (current && !commits) app.chosen = current.finding.id;
     busy = true;
     try {
       const next = await call<Secrets>('secrets');
@@ -86,7 +97,19 @@
   }
 </script>
 
-{#if !looked}
+<div class="which"><Seg label="What to look at" value={commits} options={[[false, 'In files'], [true, 'Commits']]} pick={(on) => (app.chosen = on ? 'commits' : '')} /></div>
+
+{#if offer && !commits}
+  <div class="callout">
+    <span class="m"><b>Stop secrets before they are committed?</b> Commits that would add a token or private key are stopped on this Mac.</span>
+    <button class="btn sm primary" onclick={() => answer(true)}>Show me</button>
+    <button class="btn sm ghost" onclick={() => answer(false)}>No thanks</button>
+  </div>
+{/if}
+
+{#if commits}
+  <Commits />
+{:else if !looked}
   <FirstLook look={first} />
 {:else}
   <div class="head">
@@ -117,4 +140,7 @@
 
 <style>
   .words { flex: 1 1 380px; min-width: 0; }
+  .which { margin-bottom: 18px; }
+  .callout { flex-wrap: wrap; align-items: center; margin: 0 0 18px; }
+  .callout .m { flex: 1 1 260px; }
 </style>

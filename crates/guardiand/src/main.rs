@@ -2,6 +2,7 @@
 //! extension, redirected from containers, or through an explicit proxy for tests.
 
 mod app;
+mod commits;
 mod containers;
 mod control;
 mod exceptions;
@@ -37,6 +38,8 @@ static ALLOCATOR: guardian_proxy::allocator::Allocator = guardian_proxy::allocat
 
 /// In the data folder.
 const LOG: &str = "service.log";
+/// The group of the administrators of a Mac.
+const ADMIN: u32 = 80;
 
 const USAGE: &str = "guardiand --data <folder> [--extension <socket>] [--containers] [--proxy <address>] [--offline]
 guardiand import <database> <ecosystem> <archive>";
@@ -78,6 +81,9 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&database)?;
     let store = Arc::new(Store::open(&database)?);
     let authority = Authority::open(&dir, "Guardian Shield", &server::hosts())?;
+    if let Err(e) = commits::publish(&store) {
+        guardian_log::warn!("the check before commits gets no list: {e}");
+    }
     let upstream = Upstream::new()?;
     guardian_log::detailed(store.setting(app::DETAILED)?.is_some_and(|v| v != 0));
     let engine = Engine::new(store.clone(), upstream.clone());
@@ -176,7 +182,6 @@ fn bind(path: &Path, people: bool) -> std::io::Result<UnixListener> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     // SAFETY: this call has no conditions.
     if people && unsafe { libc::geteuid() } == 0 {
-        const ADMIN: u32 = 80;
         std::os::unix::fs::chown(path, None, Some(ADMIN))?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o660))?;
     }

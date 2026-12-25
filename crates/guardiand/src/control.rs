@@ -3,10 +3,10 @@
 //! Nothing here can approve, trust or switch anything off. Any program can run the command, also a malicious one.
 
 use crate::{
-    exceptions,
+    commits, exceptions,
     health::{Health, STATE},
 };
-use guardian_core::{DAY, Store, store::acting};
+use guardian_core::{DAY, Store, store::{Stopped, acting}};
 use guardian_proxy::{Error, now, sync::INTERVAL};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,6 +33,10 @@ enum Question {
     Logs { lines: usize },
     /// Only for root.
     ResetConfirmation,
+    /// What the check before a commit stopped, for the person to see.
+    CommitStopped { repository: String, findings: Vec<Stopped> },
+    /// Asks the person to let something through that stopped a commit. Only the person can.
+    AskCommit { id: String, reason: String },
 }
 
 pub async fn serve(listener: UnixListener, health: Arc<Health>) {
@@ -64,6 +68,15 @@ async fn talk(stream: UnixStream, health: Arc<Health>) -> std::io::Result<()> {
         let answer = answer.unwrap_or_else(|e| json!({ "error": e.to_string() }));
         stream.write_all(format!("{answer}\n").as_bytes()).await?;
         line.clear();
+    }
+    Ok(())
+}
+
+/// So that nobody is worn down by questions, or the history filled up.
+fn asked_lately(store: &Store) -> Result<(), Error> {
+    let lately: i64 = store.query("SELECT COUNT(*) FROM audit WHERE action = 'request' AND at > ?1", [now() - 3600], |r| r.get(0))?[0];
+    if lately >= 30 {
+        return Err("Too many questions in the last hour. Tell the person instead.".into());
     }
     Ok(())
 }
@@ -131,13 +144,19 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
             json!({ "file": file, "lines": guardian_log::tail(&file, lines.min(10_000))? })
         }
         Question::ResetConfirmation => crate::app::reset_confirmation(store)?,
+        Question::CommitStopped { repository, findings } => {
+            commits::stopped(store, &repository, findings, now())?;
+            json!({ "ok": true })
+        }
+        Question::AskCommit { id, reason } => {
+            asked_lately(store)?;
+            commits::ask(store, &id, &reason)?;
+            store.audit("request", &format!("a commit with {id}: {}", reason.chars().filter(|c| !c.is_control()).take(200).collect::<String>()))?;
+            json!({ "asked": true, "next": "A person has to allow it in Guardian Shield under Secrets > Commits. Do not try to get around the check." })
+        }
         Question::Explain { ecosystem, package, version } => crate::app::explain(store, &ecosystem, &package, &version)?,
         Question::RequestApproval { ecosystem, package, version, reason } => {
-            // So that nobody is worn down by questions, or the history filled up.
-            let lately: i64 = store.query("SELECT COUNT(*) FROM audit WHERE action = 'request' AND at > ?1", [now() - 3600], |r| r.get(0))?[0];
-            if lately >= 30 {
-                return Err("Too many questions in the last hour. Tell the person instead.".into());
-            }
+            asked_lately(store)?;
             // Shown as the words of an agent. One line, so it cannot look like a part of the app.
             let reason: String = reason.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect();
             let package = guardian_registry::by_id(&ecosystem).ok_or("unknown ecosystem")?.normalize(&package);

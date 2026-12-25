@@ -4,6 +4,7 @@
 //! never repeated, and removing it leaves the file as it was, including edits made in the meantime.
 
 mod block;
+pub mod git_hook;
 pub mod service;
 pub mod session;
 pub mod skill;
@@ -21,6 +22,8 @@ pub const CERTIFICATE: &str = "ca.pem";
 /// The one of them that macOS has to trust, and the folder with the one for added repositories.
 pub const ROOT: &str = "root.pem";
 pub const ADDED: &str = "added";
+/// Fingerprints of what a person let through the check before commits.
+pub const COMMITS: &str = "commits.json";
 /// All public certificates and ours, for Java, which reads only one list.
 pub const JAVA: &str = "java-trust.jks";
 

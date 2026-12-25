@@ -41,7 +41,7 @@ fn main() {
     }
     let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ask, checks, open_pane, report, secrets, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, install_container, remove_container, setup_undo, uninstall::uninstall, uninstall::leave, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop, check_repositories])
+        .invoke_handler(tauri::generate_handler![ask, checks, open_pane, report, secrets, commit_check, set_commit_check, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, install_container, remove_container, setup_undo, uninstall::uninstall, uninstall::leave, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop, check_repositories])
         .menu(menus::for_app)
         .on_menu_event(|app, event| menus::chosen(app, event.id().as_ref()))
         .on_window_event(|window, event| match event {
@@ -413,6 +413,46 @@ async fn secrets() -> Result<Value> {
     let (count, report) = (folders.len(), tauri::async_runtime::spawn_blocking(move || guardian_secrets::scan(&home, &folders)).await.map_err(|e| e.to_string())?);
     let findings: Vec<Value> = report.findings.iter().map(|f| json!({ "finding": f, "plan": guardian_secrets::plan(f) })).collect();
     Ok(json!({ "findings": findings, "unread": report.unread, "projects": count }))
+}
+
+/// The check for secrets before commits: whether it is on, what turning it on writes, and which Git runs it.
+#[tauri::command]
+async fn commit_check() -> Result<Value> {
+    use guardian_setup::git_hook::{self, State};
+    let places = git_hook::Places::of(&home()?);
+    let folder = Path::new(guardian_setup::FOLDER);
+    let (on, strict, current, problem) = match git_hook::state(&places, folder) {
+        State::Off => (false, false, true, None),
+        State::On { strict, current } => (true, strict, current, None),
+        State::Conflict(why) => (false, false, true, Some(why)),
+    };
+    let preview = |strict| {
+        let (file, lines) = git_hook::preview(&places, folder, strict);
+        json!({ "file": file.display().to_string(), "lines": lines })
+    };
+    let gits = tauri::async_runtime::spawn_blocking(git_hook::gits).await.map_err(|e| e.to_string())?;
+    let gits: Vec<Value> = gits.iter().map(|g| json!({ "path": g.path.display().to_string(), "version": g.version, "covered": g.covered })).collect();
+    Ok(json!({ "on": on, "strict": strict, "current": current, "problem": problem, "preview": preview(false), "strict_preview": preview(true), "gits": gits }))
+}
+
+/// Changes Git's settings as shown before. Turning it off leaves them as they were.
+#[tauri::command]
+fn set_commit_check(on: bool, strict: bool) -> Result<()> {
+    use guardian_setup::git_hook;
+    let places = git_hook::Places::of(&home()?);
+    let folder = Path::new(guardian_setup::FOLDER);
+    let done = if on {
+        // The service that came before this check does not publish this file.
+        if !folder.join(guardian_setup::COMMITS).exists() {
+            return Err("This needs the new background service. Update it first.".into());
+        }
+        git_hook::add(&places, folder, strict)
+    } else {
+        git_hook::remove(&places).map(drop)
+    };
+    done.map_err(|e| e.to_string())?;
+    guardian_log::info!(on, strict, "the check before commits was changed");
+    Ok(())
 }
 
 /// The page of System Settings where a person can change what a check found.

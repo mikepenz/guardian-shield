@@ -44,7 +44,7 @@ It does not:
 - The app talks to `app.sock`. Only this socket accepts changes to what is allowed. The service requires the connecting program to be in the `admin` group and to pass a code signature check for this app. It then tells the app a random word that must come back with every command, and checks each time that macOS names the same running program as the last one that used the connection. So a program cannot write a command and then turn itself into the app, or use the app's connection (`crates/guardiand/src/peer.rs`).
 - **The app asks you to confirm, with Touch ID, your password, or a separate PIN. With a PIN, the service checks it together with each change that loosens protection.** Without the right one it refuses, whoever asks. For a fingerprint or the password there is no proof that the service could check. There it relies on knowing that the app itself sent the command. Both decide with the same rules what needs a person (`crates/guardian-consent`).
 - The service accepts only our app as macOS runs it with the hardened runtime, with no debugger let in, and not older than a build it knows to be safe (`crates/guardiand/src/peer.rs`). So an old copy of the app with a known gap is of no use.
-- The CLI and MCP server use `control.sock`. It can read, and it can put a request to allow a version in front of you. It cannot approve, trust or turn protection off. The one change it offers, resetting the confirmation method, needs root (`crates/guardiand/src/control.rs`).
+- The CLI and MCP server use `control.sock`. It can read, and it can put a request in front of you: to allow a version, or to let through something that stopped a commit. It cannot approve, trust or turn protection off. The one change it offers, resetting the confirmation method, needs root (`crates/guardiand/src/control.rs`).
 - The app window is a web view with a restrictive content security policy (`app/src-tauri/tauri.conf.json`). It cannot read the PIN, which is typed into a macOS window (`app/src-tauri/bridge.swift`).
 - Installing and removing run `guardian` with administrator rights. From the app, both programs are first copied to a folder that only root can use, their signatures are checked there, and only then do they run. The installer checks both again before it replaces the old ones (`crates/guardian-setup/src/service.rs`).
 
@@ -136,6 +136,20 @@ While containers run, the service compares the packet filter with its rules ever
 - Someone who is root can make macOS trust any certificate of their own. No app can prevent that, with or without Guardian Shield.
 - Removal takes back the trust, deletes the certificate from the keychain and deletes the folder with the key. Some steps can fail or need your consent in a macOS window; check in Keychain Access that no "Guardian Shield" certificate is left.
 
+## The check before commits
+
+Off until you turn it on. It then adds a marked block to your own Git settings, which Git 2.54 or newer runs before each commit, next to the hooks of a repository (`crates/guardian-setup/src/git_hook.rs`). It looks at the lines a commit adds for tokens with a known form, private keys, and secrets that are in your usual settings files or the `.env` files of the repository at that moment (`crates/guardian-commit`, `crates/guardian-secrets`). It stops the commit and says where and what, never the secret.
+
+**It prevents accidents, not intent.**
+
+- A program running as you can get around it: `--no-verify`, one setting that switches the hook off, other Git settings, or removing our lines. The stricter check, a second switch, also catches `--no-verify`, rebase and cherry-pick, but it is switched off the same way.
+- It lets the commit through, with a warning where it can, when it cannot work: the program is missing or crashes, the service is down, or the list of what you allowed cannot be read. So it never locks you out of committing.
+- **Not covered:** Git older than 2.54. Apps that bring their own Git may not run it; Xcode, Fork and others were not tried. Commits made on a server, such as on the web. Secrets that are in the history already, in files over 2 MB, inside archives or binary files, or added to a file that Git takes for binary, also by a setting of the repository (new files of that kind are looked at). Encoded or split secrets, and formats it does not know.
+- The stricter check looks only at commits that the branch you are on gets, that exist nowhere else, carry your address and are from the last ten minutes. A commit dated by hand passes. So does everything when Git moves branches in ways it cannot tell apart. A rebase that moves a secret, which was committed unchecked, into a renamed file can be stopped.
+- A token is told by its form, and no provider is asked whether it is real. Expect to miss some and to be stopped by a made-up one now and then.
+- **Only you can let something through**, in the app, with the same confirmation as other loosening. The service keeps fingerprints with a key made on this Mac, never the text, and publishes them in a file that only root can write (`commits.json`, readable by the `admin` group). Whoever can read it could test guesses of an allowed string against it, so allow strings only if they are harmless.
+- Any program of an `admin` account can add entries to the list of what was stopped, and reasons written by agents are shown to you. Treat both as untrusted.
+
 ## Data
 
 | Stored | Where | Who can read it |
@@ -146,7 +160,8 @@ While containers run, the service compares the packet filter with its rules ever
 | App log and app settings | your home folder | you and root |
 
 - Download events are pruned after 365 days. The record of which packages your projects used is not pruned by age. Logs rotate.
-- The secret scan runs only when you ask, as you. It shows where secrets are, not their values, and sends nothing (`crates/guardian-secrets`).
+- The secret scan runs only when you ask, as you. It shows where secrets are, not their values, and sends nothing (`crates/guardian-secrets`). With the check before commits on, the usual settings files are also read at each commit, to recognise their secrets; nothing of them is stored.
+- Of what stopped a commit, the repository, file, line, kind, a masked hint and fingerprints are kept for 30 days.
 - The problem report is text for you to read and copy. It filters log lines, and is not sent (`app/src-tauri/src/report.rs`). Read it before you post it.
 - Removal deletes `/Library/GuardianShield`, including the history, and the mirror logins. It restores tool settings only for the user who removes it.
 

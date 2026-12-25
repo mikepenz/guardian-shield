@@ -4,7 +4,7 @@ use crate::{Finding, parse, plan::{Step, Vault}, values};
 pub struct Dotenv;
 
 /// `.env` and `.env.something`, but not the files that show what to fill in.
-fn is_env_file(name: &str) -> bool {
+pub fn is_env_file(name: &str) -> bool {
     name.strip_prefix(".env").is_some_and(|rest| (rest.is_empty() || rest.starts_with('.')) && !rest.split('.').any(|part| matches!(part, "example" | "sample" | "template")))
 }
 
