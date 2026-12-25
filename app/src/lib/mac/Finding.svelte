@@ -3,11 +3,11 @@
   import Code from '../Code.svelte';
   import Icon from '../Icon.svelte';
   import { call } from '../api';
-  import { copy, fail } from '../state.svelte';
+  import { app, copy, fail, toast } from '../state.svelte';
   import { GUIDES } from './guides';
 
   /** `first` is open from the start, as is everything that is not safe. */
-  let { finding: f, first = false }: { finding: Finding; first?: boolean } = $props();
+  let { finding: f, first = false, again }: { finding: Finding; first?: boolean; again: () => Promise<void> } = $props();
   const uid = $props.id();
   const issue = $derived(f.state === 'bad' || f.state === 'weak');
   let chosen = $state<boolean | null>(null);
@@ -16,6 +16,23 @@
   const LOOK = { good: ['check', 'ok', 'Good'], weak: ['warn', 'held', 'Could be safer'], bad: ['stop', 'bad', 'Not safe'], unknown: ['unknown', 'dim', 'Not checked'] } as const;
   const look = $derived(LOOK[f.state] ?? LOOK.unknown);
   const put = (text: string, what: string) => copy(text, what).catch((e) => fail(e));
+
+  let busy = $state(false);
+  async function apply() {
+    busy = true;
+    try {
+      const now = await call<Finding | null>('apply_fix', { id: f.id });
+      if (now?.state === 'good') toast(`Fixed and checked again. ${now.text}`, 6000);
+      else fail(`The setting was changed, but the check is still not good: ${now?.text ?? 'there is no answer'}`);
+    } catch (e) { fail(e); }
+    await again();
+    busy = false;
+  }
+  const show = () => (app.sheet = {
+    title: `Fix “${f.title}”?`, button: 'Apply fix', done: apply,
+    text: `Only this changes, and then it is checked again. Settings of single projects can still say something else.${f.fix.includes('It needs') ? ` ${f.fix.slice(f.fix.indexOf('It needs'))}` : ''}`,
+    lines: f.changes,
+  });
 </script>
 
 <article class="finding" class:issue class:open aria-labelledby={uid}>
@@ -48,7 +65,7 @@
         {:else if f.pane}
           <div class="acts"><button class="btn sm" onclick={() => call('open_pane', { id: f.id }).catch((e) => fail(e))}><Icon name="open" size={14} />Open System Settings</button></div>
         {:else}
-          <div class="acts"><button class="btn sm" onclick={() => put(f.fix, 'Fix')}><Icon name="copy" size={14} />Copy fix</button></div>
+          <div class="acts">{#if f.changes?.length}<button class="btn sm primary" disabled={busy} aria-busy={busy} onclick={show}>{busy ? 'Applying…' : 'Apply fix…'}</button>{/if}<button class="btn sm" onclick={() => put(f.fix, 'Fix')}><Icon name="copy" size={14} />Copy fix</button></div>
         {/if}
       {/if}
     {/if}
@@ -85,5 +102,5 @@
   /* A line to be typed exactly is not shown broken in two: the button moves below it instead. */
   .copyable :global(.code) { flex: 1 0 auto; max-width: 100%; margin: 0; }
   .note { margin-top: 12px; color: var(--text-3); font-size: 12.5px; }
-  .acts { margin-top: 10px; }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 </style>

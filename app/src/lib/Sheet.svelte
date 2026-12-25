@@ -25,7 +25,7 @@
     <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="sheet" tabindex="-1" bind:this={box}>
       <h2 id="sheet">{s.title}</h2>
       <p>{s.text}</p>
-      {#each s.lines ?? [] as l}<div class="diff" style="margin-bottom:10px"><header>{l.file}</header>{#each l.add as a}<div class="a">+ {a}</div>{/each}</div>{/each}
+      {#each s.lines ?? [] as l}<div class="diff" style="margin-bottom:10px"><header>{l.file}</header>{#each l.remove ?? [] as r}<div class="d">− {r}</div>{/each}{#each l.add as a}<div class="a">+ {a}</div>{/each}</div>{/each}
       {#if s.steps}<ol class="steps">{#each s.steps as step}<li>{step}</li>{/each}</ol>{/if}
       {#if s.code}<code class="code">{s.code}</code>{/if}
       {#if s.days !== undefined}<label class="confirm"><span>Days, from 1 to 90</span><input type="number" min="1" max="90" bind:value={days} onkeydown={(e) => e.key === 'Enter' && fits && go()} /></label>{/if}

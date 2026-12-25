@@ -35,13 +35,31 @@ impl Person {
     }
 
     pub fn mac(&self) -> Mac {
-        Mac { root: self.0.path().into(), ask: silent, home: Some("/me".into()), programs: vec!["/bin".into()] }
+        Mac { root: self.0.path().into(), ask: silent, home: Some("/me".into()), programs: vec!["/bin".into()], changed: Default::default() }
     }
 
     /// `None` if the check does not apply.
     pub fn check(&self, id: &str) -> Option<(State, String)> {
         finding(&self.mac(), crate::TOOLS, id)
     }
+}
+
+/// Makes the changes that are offered for a check. The files that changed, once the check is good with them.
+pub fn fixed(files: &[(&str, &str)], id: &str) -> Vec<(String, String)> {
+    let person = Person::with(files);
+    let mac = person.mac();
+    let check = crate::TOOLS.checks.iter().find(|c| c.id() == id).unwrap();
+    let changes = crate::edit::plan(&mac, *check).0;
+    let mut all = Vec::new();
+    for change in &changes {
+        let file = mac.path(&change.file);
+        assert_eq!(fs::read_to_string(&file).ok(), change.before);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, &change.after).unwrap();
+        all.push((change.file.strip_prefix("/me").unwrap().display().to_string(), change.after.clone()));
+    }
+    assert!(all.is_empty() || person.check(id).unwrap().0 == State::Good, "{id}");
+    all
 }
 
 /// The state of one check on a Mac with these files.
@@ -52,10 +70,10 @@ pub fn files(files: &[(&str, &str)], group: Group, id: &str) -> (State, String) 
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    state(Mac { root: dir.path().into(), ask: silent, home: None, programs: Vec::new() }, group, id)
+    state(Mac { root: dir.path().into(), ask: silent, home: None, programs: Vec::new(), changed: Default::default() }, group, id)
 }
 
 /// The state of one check on a Mac whose programs answer like this.
 pub fn answers(ask: fn(&str, &[&str]) -> io::Result<Said>, group: Group, id: &str) -> (State, String) {
-    state(Mac { root: "/nowhere".into(), ask, home: None, programs: Vec::new() }, group, id)
+    state(Mac { root: "/nowhere".into(), ask, home: None, programs: Vec::new(), changed: Default::default() }, group, id)
 }

@@ -88,7 +88,7 @@ export interface Setup {
 }
 
 /** One thing about how well this Mac is set up. `fix` is empty if there is nothing to do. */
-export interface Finding { id: string; title: string; why: string; state: 'good' | 'weak' | 'bad' | 'unknown'; text: string; fix: string; /** System Settings has a page for it. */ pane?: boolean }
+export interface Finding { id: string; title: string; why: string; state: 'good' | 'weak' | 'bad' | 'unknown'; text: string; fix: string; /** System Settings has a page for it. */ pane?: boolean; /** What the app can change to fix it. */ changes?: { file: string; remove: string[]; add: string[] }[] }
 
 /** A secret in plain text. It never holds the secret, only where it is and what kind it is. */
 export interface SecretFinding {

@@ -1,7 +1,7 @@
 // Invented data for the preview build. None of it describes a real package.
 import type { Overview } from './api';
 import { start } from './start/sample';
-import { checks, posture } from './mac/sample';
+import { checks, fix, posture } from './mac/sample';
 import { secrets } from './secrets/sample';
 import * as commitCheck from './secrets/commits-sample';
 const now = Math.floor(Date.now() / 1000), H = 3600, D = 24 * H, base = '/Users/me/Development/';
@@ -134,6 +134,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'report') return 'Guardian Shield 0.0.1\nmacOS 27.2, aarch64\n\nSetup\n  service: true\n  extension: on\n  Gradle: ready\n\nService log\n  2026-12-24T14:13:49 WARN guardian_proxy::engine: a request failed: could not use registry.npmjs.org: the registry did not answer ecosystem="npm"';
   if (name === 'uninstall') return { left: flag === 'left' ? ['certificate', 'extension', 'login', 'skill'] : [] };
   if (name === 'checks') return checks(flag);
+  if (name === 'apply_fix') return fix(args.id);
   if (name === 'secrets') return secrets(flag);
   if (name === 'commit_check') return commitCheck.check();
   if (name === 'set_commit_check') return commitCheck.set(args as { on: boolean; strict: boolean });

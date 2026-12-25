@@ -1,5 +1,5 @@
 use super::{super::wait, Npm};
-use crate::{Check, Mac, Outcome};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use std::io;
 
 pub struct NpmAge;
@@ -20,5 +20,9 @@ impl Check for NpmAge {
             }
             _ => wait::judge("npm", days * 24.0 * 60.0, "Add the line min-release-age=3 to ~/.npmrc. It needs npm 11.10 or newer."),
         }
+    }
+
+    fn edits(&self, _: &Mac) -> Vec<Edit> {
+        vec![Edit { file: ".npmrc", form: Form::Npmrc, name: "min-release-age", value: Some("3") }]
     }
 }

@@ -1,5 +1,5 @@
-use super::Yarn;
-use crate::{Check, Mac, Outcome};
+use super::{FILE, Yarn};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use std::io;
 
 pub struct YarnScripts;
@@ -33,6 +33,15 @@ impl Check for YarnScripts {
             // Its own default since version 4.14.
             (_, Some(v)) if v >= (4, 14) => Outcome::good("Yarn runs no install scripts of dependencies."),
             _ => Outcome::weak("enableScripts is not set, and Yarn before 4.14 runs install scripts.", "Add the line enableScripts: false to ~/.yarnrc.yml."),
+        }
+    }
+
+    fn edits(&self, mac: &Mac) -> Vec<Edit> {
+        match Yarn::read(mac) {
+            Ok(y) if y.version.is_some_and(|v| v.0 == 1) && y.settings.get("enableScripts") != Some("true") => {
+                vec![Edit { file: ".yarnrc", form: Form::Words, name: "ignore-scripts", value: Some("true") }]
+            }
+            _ => vec![Edit { file: FILE, form: Form::Yaml, name: "enableScripts", value: Some("false") }],
         }
     }
 }

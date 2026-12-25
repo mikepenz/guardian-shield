@@ -36,7 +36,7 @@
 
   const sorted = $derived(worstFirst(findings ?? []));
   const groups = $derived([
-    { title: 'To change', hint: 'You make these changes. The app changes nothing yet.', of: sorted.filter((f) => f.state === 'bad' || f.state === 'weak') },
+    { title: 'To change', hint: 'Nothing changes until you apply a fix', of: sorted.filter((f) => f.state === 'bad' || f.state === 'weak') },
     { title: 'Not checked', hint: '', of: sorted.filter((f) => f.state === 'unknown') },
     { title: 'Good', hint: '', of: sorted.filter((f) => f.state === 'good') },
   ]);
@@ -55,11 +55,11 @@
   <section class="sec">
     <header><h3>{g.title}</h3>{#if g.hint}<span>{g.hint}</span>{/if}</header>
     {#if g.title === 'To change'}
-      {#each g.of as f, i (f.id)}<div class="card one-finding"><Row finding={f} first={i === 0} /></div>{/each}
+      {#each g.of as f, i (f.id)}<div class="card one-finding"><Row finding={f} first={i === 0} again={load} /></div>{/each}
     {:else}
       {#each byArea(g.of) as a (a.title)}
         <h4 class="about">{a.title}</h4>
-        <div class="card list">{#each a.of as f (f.id)}<Row finding={f} />{/each}</div>
+        <div class="card list">{#each a.of as f (f.id)}<Row finding={f} again={load} />{/each}</div>
       {/each}
     {/if}
   </section>

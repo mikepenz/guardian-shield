@@ -11,7 +11,9 @@ pub mod skill;
 pub mod stand_in;
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write as _},
+    os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
 };
 
@@ -209,10 +211,15 @@ fn conflict(r: &Rule, text: &str) -> Option<String> {
 /// Makes the change that was shown. Fails if the file is different by now.
 pub fn apply(tool: &Tool) -> io::Result<()> {
     let State::Change { before, after } = &tool.state else { return Ok(()) };
-    if read(&tool.file)? != *before {
-        return Err(io::Error::other(format!("{} was changed in the meantime", tool.file.display())));
+    replace(&tool.file, before.as_deref(), after)
+}
+
+/// Writes a file that was looked at before. Fails if it is different by now.
+pub fn replace(file: &Path, before: Option<&str>, after: &str) -> io::Result<()> {
+    if read(file)?.as_deref() != before {
+        return Err(io::Error::other(format!("{} was changed in the meantime", file.display())));
     }
-    write(&tool.file, after)
+    write(file, after)
 }
 
 /// Removes our blocks, for every tool, whether in use or not, and the `container` command. Returns the changed files.
@@ -259,10 +266,11 @@ fn write(file: &Path, text: &str) -> io::Result<()> {
     let real = fs::canonicalize(file).unwrap_or_else(|_| file.to_owned());
     let mut temp = real.clone().into_os_string();
     temp.push(".guardian-new");
-    fs::write(&temp, text)?;
-    if let Ok(m) = fs::metadata(&real) {
-        fs::set_permissions(&temp, m.permissions())?;
-    }
+    let _ = fs::remove_file(&temp);
+    // Such a file can hold passwords, so nobody else may read it at any moment.
+    let mode = fs::metadata(&real).map_or(0o644, |m| m.permissions().mode());
+    fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?.write_all(text.as_bytes())?;
+    fs::set_permissions(&temp, fs::Permissions::from_mode(mode))?;
     fs::rename(temp, real)
 }
 

@@ -1,5 +1,5 @@
 use super::Npm;
-use crate::{Check, Mac, Outcome};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use std::io;
 
 pub struct NpmScripts;
@@ -22,5 +22,9 @@ impl Check for NpmScripts {
         } else {
             Outcome::good("No setting lets every install script run.")
         }
+    }
+
+    fn edits(&self, _: &Mac) -> Vec<Edit> {
+        vec![Edit { file: ".npmrc", form: Form::Npmrc, name: "dangerously-allow-all-scripts", value: None }]
     }
 }

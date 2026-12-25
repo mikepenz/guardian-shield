@@ -2,7 +2,7 @@ import { ask, call, explain, on, type Overview, type Setup, type Waiting } from 
 
 export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'agents' | 'settings' | 'setup' | 'history' | 'repositories';
 export interface Sheet {
-  title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; add: string[] }[]; done: (days: number) => unknown;
+  title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; remove?: string[]; add: string[] }[]; done: (days: number) => unknown;
   /** What a person does, in order, and a command for it. */
   steps?: string[]; code?: string;
   /** The word for the other button. Empty if there is none, as for a sheet that only tells. */

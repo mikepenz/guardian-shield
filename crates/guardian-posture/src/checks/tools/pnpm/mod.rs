@@ -8,6 +8,10 @@ use crate::Mac;
 use guardian_format::{Settings, npmrc, yaml};
 use std::io;
 
+/// Its own file, until version 10 and since.
+const OLD: &str = "Library/Preferences/pnpm/rc";
+const NEW: &str = "Library/Preferences/pnpm/config.yaml";
+
 pub struct Pnpm {
     /// `None` if it could not be read.
     pub version: Option<(u32, u32)>,
@@ -24,14 +28,14 @@ impl Pnpm {
         let version = mac.program("pnpm").and_then(|p| package::of(&p, "pnpm")).map(|p| p.version);
         let settings = if version.is_some_and(|v| v.0 <= 10) {
             let mut all = Vec::new();
-            for file in [".npmrc", "Library/Preferences/pnpm/rc"] {
+            for file in [".npmrc", OLD] {
                 if let Some(text) = mac.read_home(file)? {
                     all.extend(npmrc(&text).map(|(n, v)| (camel(&n), v)));
                 }
             }
             Settings(all)
         } else {
-            mac.read_home("Library/Preferences/pnpm/config.yaml")?.map_or_else(Settings::default, |t| yaml(&t))
+            mac.read_home(NEW)?.map_or_else(Settings::default, |t| yaml(&t))
         };
         Ok(Self { version, settings })
     }

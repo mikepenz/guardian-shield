@@ -1,7 +1,7 @@
 //! Cargo. Build scripts always run there, so the wait before new versions is what helps.
 
 use super::wait;
-use crate::{Check, Mac, Outcome};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use guardian_format::toml;
 use std::io;
 
@@ -51,6 +51,14 @@ impl Check for CargoAge {
             );
         }
         wait::judge("Cargo", age, fix)
+    }
+
+    fn edits(&self, mac: &Mac) -> Vec<Edit> {
+        let file = FILES.into_iter().find(|f| mac.has(f)).unwrap_or(FILES[1]);
+        vec![
+            Edit { file, form: Form::Toml("resolver"), name: "incompatible-publish-age", value: None },
+            Edit { file, form: Form::Toml("registry"), name: "global-min-publish-age", value: Some("\"3 days\"") },
+        ]
     }
 }
 

@@ -1,5 +1,5 @@
 use super::Npm;
-use crate::{Check, Mac, Outcome};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use guardian_format::unencrypted;
 use std::io;
 
@@ -28,5 +28,9 @@ impl Check for NpmConnection {
             ),
             None => Outcome::good("npm uses encrypted connections and verifies certificates."),
         }
+    }
+
+    fn edits(&self, _: &Mac) -> Vec<Edit> {
+        vec![Edit { file: ".npmrc", form: Form::Npmrc, name: "strict-ssl", value: None }]
     }
 }

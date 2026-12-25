@@ -1,4 +1,5 @@
 //! How well this Mac and the tools on it are set up. Only reads files and asks programs of macOS, and changes nothing.
+//! For some settings it also tells how a file would have to change (see [`edit`]).
 //!
 //! Every check has a file of its own in `checks`, in the folder of its group. To add one, write that file and name it in
 //! the list of the group.
@@ -8,11 +9,14 @@ mod checks {
     pub mod sudo;
     pub mod tools;
 }
+pub mod edit;
 #[cfg(test)]
 mod testing;
 
+use edit::{Change, Edit, Shown};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -71,6 +75,10 @@ pub trait Check: Sync {
         true
     }
     fn run(&self, mac: &Mac) -> io::Result<Outcome>;
+    /// What the app can change to fix it. Only for a setting that a person can take back without harm.
+    fn edits(&self, _: &Mac) -> Vec<Edit> {
+        Vec::new()
+    }
 }
 
 /// Checks that belong together and need the same rights.
@@ -90,6 +98,18 @@ pub const TOOLS: Group = checks::tools::GROUP;
 /// What a person can read about their own Mac: macOS, and the package managers they use.
 pub fn mine(home: &Path) -> Vec<Finding> {
     [look(&Mac::this(), MAC), look(&Mac::of(home), TOOLS)].into_iter().flatten().collect()
+}
+
+/// What has to change in the files of a person to fix this. Empty if the app cannot do it.
+pub fn fix(home: &Path, id: &str) -> Vec<Change> {
+    let mac = Mac::of(home);
+    TOOLS.checks.iter().find(|c| c.id() == id).map(|c| edit::plan(&mac, *c).0).unwrap_or_default()
+}
+
+/// One check of what a person can read.
+pub fn again(home: &Path, id: &str) -> Option<Finding> {
+    let mac = Mac::of(home);
+    TOOLS.checks.iter().find(|c| c.id() == id && c.applies(&mac)).map(|c| find(&mac, TOOLS, *c))
 }
 
 /// The page of System Settings for a check.
@@ -135,12 +155,14 @@ pub struct Mac {
     home: Option<PathBuf>,
     /// The folders that programs are looked for in.
     programs: Vec<PathBuf>,
+    /// Files as they would be after a change, to check that before it is made.
+    changed: HashMap<PathBuf, String>,
 }
 
 impl Mac {
     /// The system only.
     pub fn this() -> Self {
-        Self { root: "/".into(), ask, home: None, programs: Vec::new() }
+        Self { root: "/".into(), ask, home: None, programs: Vec::new(), changed: HashMap::new() }
     }
     /// The system, and what the person with this home folder has set up.
     pub fn of(home: &Path) -> Self {
@@ -167,7 +189,10 @@ impl Mac {
     }
     /// `None` if there is no such file.
     fn read(&self, absolute: impl AsRef<Path>) -> io::Result<Option<String>> {
-        read(&self.path(absolute.as_ref()))
+        match self.changed.get(absolute.as_ref()) {
+            Some(text) => Ok(Some(text.clone())),
+            None => read(&self.path(absolute.as_ref())),
+        }
     }
     /// `None` if there is no such file, or no home folder.
     fn read_home(&self, relative: &str) -> io::Result<Option<String>> {
@@ -194,22 +219,24 @@ pub struct Finding {
     pub why: &'static str,
     /// Whether System Settings has a page for it.
     pub pane: bool,
+    /// What the app changes to fix it, if it can.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Shown>,
     #[serde(flatten)]
     pub outcome: Outcome,
 }
 
+fn find(mac: &Mac, group: Group, c: &dyn Check) -> Finding {
+    let outcome = c.run(mac).unwrap_or_else(|e| Outcome { state: State::Unknown, text: format!("This could not be checked: {e}."), fix: "" });
+    let wrong = matches!(outcome.state, State::Weak | State::Bad);
+    let changes = if wrong { edit::plan(mac, c).1 } else { Vec::new() };
+    Finding { id: c.id(), group: group.id, title: c.title(), why: c.why(), pane: c.pane().is_some(), changes, outcome }
+}
+
 pub fn look(mac: &Mac, group: Group) -> Vec<Finding> {
-    let find = |c: &'static dyn Check| Finding {
-        id: c.id(),
-        group: group.id,
-        title: c.title(),
-        why: c.why(),
-        pane: c.pane().is_some(),
-        outcome: c.run(mac).unwrap_or_else(|e| Outcome { state: State::Unknown, text: format!("This could not be checked: {e}."), fix: "" }),
-    };
     // Most of the time goes into waiting for programs.
     std::thread::scope(|s| {
-        let all: Vec<_> = group.checks.iter().filter(|c| c.applies(mac)).map(|c| s.spawn(move || find(*c))).collect();
+        let all: Vec<_> = group.checks.iter().filter(|c| c.applies(mac)).map(|c| s.spawn(move || find(mac, group, *c))).collect();
         all.into_iter().filter_map(|t| t.join().ok()).collect()
     })
 }

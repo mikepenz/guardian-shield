@@ -1,5 +1,5 @@
-use super::{super::wait, Pnpm};
-use crate::{Check, Mac, Outcome};
+use super::{super::wait, NEW, OLD, Pnpm};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use std::io;
 
 pub struct PnpmAge;
@@ -27,6 +27,16 @@ impl Check for PnpmAge {
             (None, Some((11.., _))) => wait::judge("pnpm", 24.0 * 60.0, fix),
             (None, None) => Outcome::weak("minimumReleaseAge is not set, and the version of pnpm could not be read.", fix),
             (None, _) => wait::judge("pnpm", 0.0, fix),
+        }
+    }
+
+    fn edits(&self, mac: &Mac) -> Vec<Edit> {
+        // Without the version there is no telling which file counts.
+        match Pnpm::read(mac) {
+            Ok(p) if p.version.is_none() => Vec::new(),
+            Ok(p) if p.old() => vec![Edit { file: OLD, form: Form::Npmrc, name: "minimum-release-age", value: Some("4320") }],
+            Ok(_) => vec![Edit { file: NEW, form: Form::Yaml, name: "minimumReleaseAge", value: Some("4320") }],
+            Err(_) => Vec::new(),
         }
     }
 }

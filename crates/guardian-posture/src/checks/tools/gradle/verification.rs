@@ -1,5 +1,5 @@
 use super::there;
-use crate::{Check, Mac, Outcome};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use std::io;
 
 pub struct GradleVerification;
@@ -22,5 +22,9 @@ impl Check for GradleVerification {
             Some("lenient") => Outcome::weak("Gradle only warns about a dependency that fails verification.", fix),
             _ => Outcome::good("Nothing of yours turns off the verification that a project asks for."),
         }
+    }
+
+    fn edits(&self, _: &Mac) -> Vec<Edit> {
+        vec![Edit { file: ".gradle/gradle.properties", form: Form::Properties, name: NAME, value: None }]
     }
 }

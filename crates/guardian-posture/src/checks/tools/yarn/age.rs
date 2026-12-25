@@ -1,5 +1,5 @@
-use super::{super::wait, Yarn};
-use crate::{Check, Mac, Outcome};
+use super::{super::wait, FILE, Yarn};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use std::io;
 
 pub struct YarnAge;
@@ -35,5 +35,13 @@ impl Check for YarnAge {
             (None, Some(v)) if v >= (4, 15) => wait::judge("Yarn", 24.0 * 60.0, fix),
             (None, _) => Outcome::weak("npmMinimalAgeGate is not set, and Yarn before 4.15 takes new versions at once.", fix),
         }
+    }
+
+    fn edits(&self, mac: &Mac) -> Vec<Edit> {
+        // Older ones refuse to start with a setting they do not know.
+        if Yarn::read(mac).ok().and_then(|y| y.version).is_none_or(|v| v < (4, 10)) {
+            return Vec::new();
+        }
+        vec![Edit { file: FILE, form: Form::Yaml, name: "npmMinimalAgeGate", value: Some("4320") }]
     }
 }

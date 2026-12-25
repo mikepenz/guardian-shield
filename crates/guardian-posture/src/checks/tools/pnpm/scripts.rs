@@ -1,5 +1,5 @@
-use super::Pnpm;
-use crate::{Check, Mac, Outcome};
+use super::{NEW, OLD, Pnpm};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use std::io;
 
 pub struct PnpmScripts;
@@ -25,6 +25,13 @@ impl Check for PnpmScripts {
             Outcome::weak(format!("pnpm {major} runs the install scripts of every dependency."), "Update to pnpm 10 or newer.")
         } else {
             Outcome::good("No setting lets every install script run.")
+        }
+    }
+
+    fn edits(&self, mac: &Mac) -> Vec<Edit> {
+        match Pnpm::read(mac) {
+            Ok(p) if p.old() => [OLD, ".npmrc"].map(|file| Edit { file, form: Form::Npmrc, name: "dangerously-allow-all-builds", value: None }).into(),
+            _ => vec![Edit { file: NEW, form: Form::Yaml, name: "dangerouslyAllowAllBuilds", value: None }],
         }
     }
 }

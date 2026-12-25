@@ -1,7 +1,7 @@
 //! Bun. Install scripts of dependencies are off unless a project trusts them, so only the wait is checked.
 
 use super::wait;
-use crate::{Check, Mac, Outcome};
+use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
 use guardian_format::toml;
 use std::io;
 
@@ -21,6 +21,10 @@ impl Check for BunAge {
         let seconds = settings.get("install.minimumReleaseAge").map(|v| v.replace('_', "").parse::<f64>()).transpose();
         let seconds = seconds.map_err(|_| io::Error::other("minimumReleaseAge is not a number"))?.unwrap_or(0.0);
         wait::judge("Bun", seconds / 60.0, "In ~/.bunfig.toml, add minimumReleaseAge = 259200 under [install]. It needs Bun 1.3 or newer.")
+    }
+
+    fn edits(&self, _: &Mac) -> Vec<Edit> {
+        vec![Edit { file: FILE, form: Form::Toml("install"), name: "minimumReleaseAge", value: Some("259200") }]
     }
 }
 
