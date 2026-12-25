@@ -5,9 +5,10 @@ use security_framework::os::macos::code_signing::{Flags, GuestAttributes, SecCod
 use std::{os::fd::AsRawFd, sync::OnceLock};
 use tokio::net::UnixStream;
 
-/// Our app, signed by us. A build that a debugger may enter could be steered by any program.
+/// Our app, signed by us. A build that a debugger may enter could be steered by any program, and an old one may have gaps
+/// that are closed since. The number is the time of the build. Raise it whenever a gap in the app is closed.
 const APP: &str = "anchor apple generic and identifier \"com.mikepenz.guardianshield\" and certificate leaf[subject.OU] = \"6H5PB3KS9X\" \
-                   and !(entitlement[\"com.apple.security.get-task-allow\"] exists)";
+                   and !(entitlement[\"com.apple.security.get-task-allow\"] exists) and info[CFBundleVersion] >= \"202612250900\"";
 
 /// Our app on the other end, and a word that only it was told.
 ///
@@ -27,6 +28,9 @@ impl App {
         Self::with(stream, &RULE.get_or_init(|| APP.parse().ok().map(SecRequirementBox)).as_ref()?.0)
     }
     fn with(stream: &UnixStream, rule: &SecRequirement) -> Option<Self> {
+        Self::known(stream, rule).filter(|app| is_guarded(&app.token))
+    }
+    fn known(stream: &UnixStream, rule: &SecRequirement) -> Option<Self> {
         let token = token(stream)?;
         let mut who = GuestAttributes::new();
         who.set_audit_token(CFData::from_buffer(&token).as_concrete_TypeRef());
@@ -74,6 +78,27 @@ fn fits(who: &GuestAttributes, rule: &SecRequirement) -> bool {
     SecCode::copy_guest_with_attribues(None, who, Flags::NONE).is_ok_and(|code| code.check_validity(Flags::NONE, rule).is_ok())
 }
 
+/// Whether macOS keeps other code out of a running program. The signature only says what the file on disk was.
+fn is_guarded(token: &Token) -> bool {
+    // From the kernel's `codesign.h`: the signature still holds, the hardened runtime is on, and no debugger was let in.
+    const VALID: u32 = 0x1;
+    const RUNTIME: u32 = 0x1_0000;
+    const DEBUGGABLE: u32 = 0x4;
+    const DEBUGGED: u32 = 0x1000_0000;
+    flags(token).is_some_and(|f| f & (VALID | RUNTIME) == VALID | RUNTIME && f & (DEBUGGABLE | DEBUGGED) == 0)
+}
+
+fn flags(token: &Token) -> Option<u32> {
+    unsafe extern "C" {
+        fn csops_audittoken(pid: libc::pid_t, what: libc::c_uint, out: *mut libc::c_void, size: libc::size_t, token: *const Token) -> libc::c_int;
+    }
+    // The process id is the sixth of eight numbers.
+    let pid = i32::from_ne_bytes(token[20..24].try_into().ok()?);
+    let mut flags = 0u32;
+    // SAFETY: 0 asks for the flags, which fit into the number.
+    (unsafe { csops_audittoken(pid, 0, (&raw mut flags).cast(), size_of::<u32>(), token) } == 0).then_some(flags)
+}
+
 struct SecRequirementBox(SecRequirement);
 // SAFETY: a requirement never changes once it was made.
 unsafe impl Send for SecRequirementBox {}
@@ -115,13 +140,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_program_without_the_guard_of_macos_is_not_accepted() {
+        let any: SecRequirement = "!(anchor apple)".parse().unwrap();
+        let (a, _b) = UnixStream::pair().unwrap();
+        assert!(App::known(&a, &any).is_some() && flags(&token(&a).unwrap()).is_some_and(|f| f & 1 != 0), "a signed program, whose state can be read");
+        assert!(App::with(&a, &any).is_none(), "but tests are built without the hardened runtime");
+    }
+
+    #[tokio::test]
     async fn only_our_signed_app_is_accepted() {
         let (a, _b) = UnixStream::pair().unwrap();
         assert!(APP.parse::<SecRequirement>().is_ok(), "the rule can be read");
         assert!(App::new(&a).is_none(), "this test is not the app");
         // The same check does accept a program that fits its rule, so the refusal above means something.
         let own = "cdhash H\"0000000000000000000000000000000000000000\" or !(anchor apple)".parse().unwrap();
-        let app = App::with(&a, &own).unwrap();
+        let app = App::known(&a, &own).unwrap();
         assert!(app.sent(&a, Some(&app.word)) && !app.sent(&a, None) && !app.sent(&a, Some("")));
     }
 
@@ -144,14 +177,14 @@ mod tests {
         // Writes first, and looks like the right program when it is checked. It never learned the word.
         let (a, mut child) = script("echo command; exec /bin/sleep 5").await;
         wait().await;
-        let app = App::with(&a, &sleep).expect("the check alone is fooled");
+        let app = App::known(&a, &sleep).expect("the check alone is fooled");
         assert!(!app.sent(&a, None));
         child.kill().unwrap();
 
         // Was the right program when the word was told, and is another one now.
         let (a, mut child) = script("echo one; sleep 0.8; echo two; exec /bin/sleep 5").await;
         wait().await;
-        let app = App::with(&a, &any).unwrap();
+        let app = App::known(&a, &any).unwrap();
         assert!(app.sent(&a, Some(&app.word)));
         tokio::time::sleep(std::time::Duration::from_millis(900)).await;
         assert!(!app.sent(&a, Some(&app.word)), "the same process, but another program");
@@ -164,7 +197,7 @@ mod tests {
         let mut child = std::process::Command::new("/bin/sh").args(["-c", "echo one; exec /bin/sleep 5"]).stdout(OwnedFd::from(other.try_clone().unwrap())).spawn().unwrap();
         let a = listener.accept().await.unwrap().0;
         wait().await;
-        let app = App::with(&a, &sleep).unwrap();
+        let app = App::known(&a, &sleep).unwrap();
         std::io::Write::write_all(&mut &other, app.word.as_bytes()).unwrap();
         assert!(!app.sent(&a, Some(&app.word)));
         child.kill().unwrap();

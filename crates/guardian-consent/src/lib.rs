@@ -1,0 +1,133 @@
+//! Which commands loosen protection, so that a person has to agree. The app asks the person, and the service checks for
+//! itself that nobody left the question out.
+
+use serde_json::Value;
+
+/// The command that tells how things are now, for [`reason`]. Nothing if that makes no difference.
+pub fn compared_with(command: &Value) -> Option<&'static str> {
+    match command["command"].as_str() {
+        Some("set") => Some("settings"),
+        Some("cover-repositories") => Some("repositories"),
+        _ => None,
+    }
+}
+
+/// Whether a setting only gets stricter than it is now, or has nothing to do with protection.
+fn stricter(c: &Value, now: &Value) -> bool {
+    let key = c["key"].as_str().unwrap_or_default();
+    let Some(new) = c["value"].as_i64() else { return false };
+    match key {
+        // Malware found later is noticed however long deleted projects are kept.
+        "detailed_log" | "keep_deleted" => true,
+        // The service tells the wait in days, and takes it in seconds.
+        "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
+        "block_critical" | "require_https" | "signed" => new != 0,
+        key if key.starts_with("signed:") || key.starts_with("wait:") => new != 0,
+        "advisory_interval" => now["interval"].as_i64().is_some_and(|i| new <= i),
+        _ => false,
+    }
+}
+
+/// Whether every repository that is checked now stays checked. `now` is the list of them.
+fn covers_more(c: &Value, now: &Value) -> bool {
+    let (Some(ids), Some(all)) = (c["ids"].as_array(), now.as_array()) else { return false };
+    all.iter().filter(|r| r["status"] == "checked").all(|r| ids.contains(&r["id"]))
+}
+
+/// What macOS shows after "Guardian Shield is trying to", or nothing if the command loosens nothing.
+/// `now` is how the settings are at the moment.
+pub fn reason(c: &Value, now: &Value) -> Option<String> {
+    let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
+    match c["command"].as_str().unwrap_or_default() {
+        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" | "mirrors" | "posture" | "repositories" => None,
+        // Names and lists allow nothing.
+        "name-project" | "import" | "imported" | "found-repositories" => None,
+        // Only makes a certificate that nobody trusts yet.
+        "prepare-repositories" => None,
+        "cover-repositories" if covers_more(c, now) => None,
+        "cover-repositories" => Some("stop checking a repository, so its packages download unchecked".into()),
+        "allow-repository" if c["on"] == false => None,
+        "allow-repository" => Some("use a repository without encryption, where anyone on the way can change packages".into()),
+        "repository-waits" if c["on"] == true => None,
+        "repository-waits" => Some("let new versions from a repository through without waiting".into()),
+        // Hides a report in the lists. What may be downloaded stays the same, and malware cannot be hidden.
+        "not-relevant" => None,
+        "keep-waiting" | "resume" | "revoke" | "untrust" => None,
+        "protection" if c["on"] == true => None,
+        "protection" => Some("turn off all protection, so packages download unchecked".into()),
+        "allow" => Some(format!("allow {} {}", text("package"), text("version"))),
+        "allow-all" => Some(format!("allow new versions without waiting for {} minutes", c["minutes"])),
+        "rule" if (c["kind"] == "deny" && c["on"] == true) || (c["kind"] == "unsigned" && c["on"] == false) => None,
+        "rule" if c["kind"] == "deny" => Some(format!("allow {} again, which you blocked", text("pattern"))),
+        "rule" => Some(format!("use packages from {} without a signature", text("pattern"))),
+        "trust" => Some(format!("always trust new versions of {}", text("pattern"))),
+        // Decides where packages come from, and going back can bring in a stranger's package with the name of a private one.
+        "set-mirror" => Some(match c["url"].as_str() {
+            Some(url) => format!("fetch packages from {url} instead of {}", text("registry")),
+            None => format!("fetch packages from {} again, without the mirror", text("registry")),
+        }),
+        "set" if stricter(c, now) => None,
+        // Anything new asks, until someone decides that it need not.
+        _ => Some("change how packages are checked".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn everything_that_loosens_protection_needs_a_person() {
+        let now = json!({ "min_age": 7, "block_critical": true, "interval": 3600 });
+        for c in [
+            json!({ "command": "allow", "package": "a", "version": "1" }),
+            json!({ "command": "allow-all", "minutes": 15 }),
+            json!({ "command": "trust", "pattern": "@a/*" }),
+            json!({ "command": "rule", "kind": "deny", "pattern": "a", "on": false }),
+            json!({ "command": "rule", "kind": "unsigned", "pattern": "a", "on": true }),
+            json!({ "command": "protection", "on": false }),
+            json!({ "command": "protection" }),
+            json!({ "command": "set", "key": "min_age", "value": 6 * 86400 }),
+            json!({ "command": "set", "key": "min_age", "value": 0 }),
+            json!({ "command": "set", "key": "block_critical", "value": 0 }),
+            json!({ "command": "set", "key": "require_https", "value": 0 }),
+            json!({ "command": "set", "key": "signed:npm", "value": 0 }),
+            json!({ "command": "set", "key": "signed", "value": 0 }),
+            json!({ "command": "set", "key": "wait:homebrew", "value": 0 }),
+            json!({ "command": "set", "key": "advisory_interval", "value": 86400 }),
+            json!({ "command": "set", "key": "something-new", "value": 1 }),
+            json!({ "command": "confirm-with" }),
+            json!({ "command": "set-mirror", "registry": "registry.npmjs.org", "url": "https://nexus.example.com/npm", "login": { "kind": "keep" } }),
+            json!({ "command": "set-mirror", "registry": "registry.npmjs.org", "url": null, "login": { "kind": "none" } }),
+            json!({ "command": "allow-repository", "id": 1, "on": true }),
+            json!({ "command": "allow-repository", "id": 1 }),
+            json!({ "command": "repository-waits", "id": 1, "on": false }),
+            json!({ "command": "cover-repositories", "ids": [1] }),
+            json!({ "command": "something-new" }),
+            json!({}),
+        ] {
+            assert!(reason(&c, &now).is_some() && reason(&c, &Value::Null).is_some(), "{c}");
+        }
+        for c in [
+            json!({ "command": "overview" }),
+            json!({ "command": "mirrors" }),
+            json!({ "command": "revoke", "id": 1 }),
+            json!({ "command": "protection", "on": true }),
+            json!({ "command": "name-project", "path": "/p", "name": "x" }),
+            json!({ "command": "set", "key": "min_age", "value": 14 * 86400 }),
+            json!({ "command": "set", "key": "block_critical", "value": 1 }),
+            json!({ "command": "set", "key": "advisory_interval", "value": 3600 }),
+            json!({ "command": "set", "key": "detailed_log", "value": 0 }),
+            json!({ "command": "set", "key": "signed:npm", "value": 1 }),
+            json!({ "command": "allow-repository", "id": 1, "on": false }),
+            json!({ "command": "repository-waits", "id": 1, "on": true }),
+        ] {
+            assert!(reason(&c, &now).is_none(), "{c}");
+        }
+        let now = json!([{ "id": 1, "status": "checked" }, { "id": 2, "status": "open" }]);
+        for (ids, asks) in [(json!([1, 2]), false), (json!([1]), false), (json!([2]), true), (json!([]), true), (Value::Null, true)] {
+            assert_eq!(reason(&json!({ "command": "cover-repositories", "ids": ids }), &now).is_some(), asks, "{ids}");
+        }
+    }
+}

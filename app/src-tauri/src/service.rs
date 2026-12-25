@@ -100,87 +100,40 @@ pub async fn logs(lines: usize) -> Result<String> {
     Ok(answer["lines"].as_str().unwrap_or_default().to_owned())
 }
 
-/// Whether a setting only gets stricter than it is now, or has nothing to do with protection.
-fn stricter(c: &Value, now: &Value) -> bool {
-    let key = c["key"].as_str().unwrap_or_default();
-    let Some(new) = c["value"].as_i64() else { return false };
-    match key {
-        // Malware found later is noticed however long deleted projects are kept.
-        "detailed_log" | "keep_deleted" => true,
-        // The service tells the wait in days, and takes it in seconds.
-        "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
-        "block_critical" | "require_https" | "signed" => new != 0,
-        key if key.starts_with("signed:") || key.starts_with("wait:") => new != 0,
-        "advisory_interval" => now["interval"].as_i64().is_some_and(|i| new <= i),
-        _ => false,
-    }
-}
-
-/// Whether every repository that is checked now stays checked. `now` is the list of them.
-fn covers_more(c: &Value, now: &Value) -> bool {
-    let (Some(ids), Some(all)) = (c["ids"].as_array(), now.as_array()) else { return false };
-    all.iter().filter(|r| r["status"] == "checked").all(|r| ids.contains(&r["id"]))
-}
-
-/// What macOS shows after "Guardian Shield is trying to", or nothing if the command loosens nothing.
-/// `now` is how the settings are at the moment.
-fn confirmation(c: &Value, now: &Value) -> Option<String> {
-    let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
-    match c["command"].as_str().unwrap_or_default() {
-        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories" | "mirrors" | "posture" | "repositories" => None,
-        // Names and lists allow nothing.
-        "name-project" | "import" | "imported" | "found-repositories" => None,
-        // Only makes a certificate that nobody trusts yet.
-        "prepare-repositories" => None,
-        "cover-repositories" if covers_more(c, now) => None,
-        "cover-repositories" => Some("stop checking a repository, so its packages download unchecked".into()),
-        "allow-repository" if c["on"] == false => None,
-        "allow-repository" => Some("use a repository without encryption, where anyone on the way can change packages".into()),
-        "repository-waits" if c["on"] == true => None,
-        "repository-waits" => Some("let new versions from a repository through without waiting".into()),
-        // Hides a report in the lists. What may be downloaded stays the same, and malware cannot be hidden.
-        "not-relevant" => None,
-        "keep-waiting" | "resume" | "revoke" | "untrust" => None,
-        "protection" if c["on"] == true => None,
-        "protection" => Some("turn off all protection, so packages download unchecked".into()),
-        "allow" => Some(format!("allow {} {}", text("package"), text("version"))),
-        "allow-all" => Some(format!("allow new versions without waiting for {} minutes", c["minutes"])),
-        "rule" if (c["kind"] == "deny" && c["on"] == true) || (c["kind"] == "unsigned" && c["on"] == false) => None,
-        "rule" if c["kind"] == "deny" => Some(format!("allow {} again, which you blocked", text("pattern"))),
-        "rule" => Some(format!("use packages from {} without a signature", text("pattern"))),
-        "trust" => Some(format!("always trust new versions of {}", text("pattern"))),
-        // Decides where packages come from, and going back can bring in a stranger's package with the name of a private one.
-        "set-mirror" => Some(match c["url"].as_str() {
-            Some(url) => format!("fetch packages from {url} instead of {}", text("registry")),
-            None => format!("fetch packages from {} again, without the mirror", text("registry")),
-        }),
-        "set" if stricter(c, now) => None,
-        // Anything new asks, until someone decides that it need not.
-        _ => Some("change how packages are checked".into()),
-    }
-}
-
 /// For everything that comes from a window or a notification.
 pub async fn act(mut command: Value) -> Result<Value> {
     // The service writes this into its history, so no window may set it.
-    command.as_object_mut().map(|c| c.remove("confirmed"));
-    let now = match command["command"].as_str() {
-        Some("set") => ask(json!({ "command": "settings" })).await?,
-        Some("cover-repositories") => ask(json!({ "command": "repositories" })).await?,
-        _ => Value::Null,
+    command.as_object_mut().map(|c| c.retain(|k, _| k != "confirmed" && k != "proof"));
+    let now = match guardian_consent::compared_with(&command) {
+        Some(question) => ask(json!({ "command": question })).await?,
+        None => Value::Null,
     };
-    if let Some(reason) = confirmation(&command, &now) {
-        command["confirmed"] = confirm(&reason).await.inspect_err(|e| guardian_log::info!(reason, "not confirmed: {e}"))?.into();
+    if let Some(reason) = guardian_consent::reason(&command, &now) {
+        confirm(&reason).await.inspect_err(|e| guardian_log::info!(reason, "not confirmed: {e}"))?.add_to(&mut command);
     }
     ask(command).await.inspect_err(|e| guardian_log::warn!("the service answered: {e}"))
 }
 
-const EITHER: &str = "a fingerprint or the password";
-const FINGERPRINT: &str = "a fingerprint";
-const PIN: &str = "the PIN";
+/// How a person agreed.
+enum Agreed {
+    With(&'static str),
+    /// The service checks it once more, together with the command.
+    Pin(String),
+}
+const EITHER: Agreed = Agreed::With("a fingerprint or the password");
+const FINGERPRINT: Agreed = Agreed::With("a fingerprint");
+
+impl Agreed {
+    fn add_to(self, command: &mut Value) {
+        match self {
+            Self::With(how) => command["confirmed"] = how.into(),
+            Self::Pin(pin) => (command["confirmed"], command["proof"]) = ("the PIN".into(), pin.into()),
+        }
+    }
+}
 
 /// Asks the person at the Mac, in the way they chose.
-async fn confirm(reason: &str) -> Result<&'static str> {
+async fn confirm(reason: &str) -> Result<Agreed> {
     // Without the service, protection can only be switched off to reach the registries again. That must stay possible.
     let settings = match ask(json!({ "command": "settings" })).await {
         Ok(s) => s,
@@ -188,19 +141,19 @@ async fn confirm(reason: &str) -> Result<&'static str> {
         Err(e) => return Err(e),
     };
     if settings["pin"] == true {
-        return with_pin(reason).await.map(|()| PIN);
+        return with_pin(reason).await;
     }
     let Some(wanted) = settings["fingerprints"].as_str() else { return crate::bridge::call("confirm", reason).await.map(|_| EITHER) };
     known(wanted, &crate::bridge::call("fingerprint", reason).await?).map(|()| FINGERPRINT)
 }
 
 /// Asks for the PIN until it is right, the person gives up, or the service wants them to wait.
-async fn with_pin(reason: &str) -> Result<()> {
+async fn with_pin(reason: &str) -> Result<Agreed> {
     let mut text = format!("Guardian Shield is trying to {reason}.");
     loop {
         let pin = crate::bridge::call("pin", &text).await?;
         match ask(json!({ "command": "check-pin", "pin": pin })).await {
-            Ok(_) => return Ok(()),
+            Ok(_) => return Ok(Agreed::Pin(pin)),
             Err(e) => text = format!("{} Guardian Shield is trying to {reason}.", wrong(&e).ok_or(e)?),
         }
     }
@@ -229,15 +182,13 @@ pub async fn confirm_with(way: &str) -> Result<Value> {
             if settings["fingerprints"].is_string() {
                 return Ok(json!({ "ok": true }));
             }
-            if settings["pin"] == true {
-                with_pin("accept your fingerprint instead of the PIN").await?;
-            }
+            let pin = if settings["pin"] == true { Some(with_pin("accept your fingerprint instead of the PIN").await?) } else { None };
             // Agrees to the change and shows that the sensor works, in one go.
             let now = crate::bridge::call("fingerprint", "accept only your fingerprint from now on").await?;
             if now.is_empty() {
                 return Err("no-fingerprint".into());
             }
-            (Value::from(now), Value::Null, FINGERPRINT)
+            (Value::from(now), Value::Null, pin.unwrap_or(FINGERPRINT))
         }
         "pin" => {
             // An older service would drop the PIN and say that all is well.
@@ -251,7 +202,9 @@ pub async fn confirm_with(way: &str) -> Result<Value> {
         "password" => (Value::Null, Value::Null, confirm("accept the password of this Mac").await?),
         _ => return Err("unknown way to confirm".into()),
     };
-    ask(json!({ "command": "confirm-with", "fingerprints": fingerprints, "pin": pin, "confirmed": how })).await
+    let mut command = json!({ "command": "confirm-with", "fingerprints": fingerprints, "pin": pin });
+    how.add_to(&mut command);
+    ask(command).await
 }
 
 /// Calls `f` after every change, and when the service comes or goes. Never returns.
@@ -288,60 +241,6 @@ mod tests {
     fn a_finger_added_later_does_not_count() {
         assert!(known("a", "a").is_ok());
         assert!(known("a", "b").is_err() && known("a", "").is_err());
-    }
-
-    #[test]
-    fn everything_that_loosens_protection_needs_a_person() {
-        let now = json!({ "min_age": 7, "block_critical": true, "interval": 3600 });
-        for c in [
-            json!({ "command": "allow", "package": "a", "version": "1" }),
-            json!({ "command": "allow-all", "minutes": 15 }),
-            json!({ "command": "trust", "pattern": "@a/*" }),
-            json!({ "command": "rule", "kind": "deny", "pattern": "a", "on": false }),
-            json!({ "command": "rule", "kind": "unsigned", "pattern": "a", "on": true }),
-            json!({ "command": "protection", "on": false }),
-            json!({ "command": "protection" }),
-            json!({ "command": "set", "key": "min_age", "value": 6 * 86400 }),
-            json!({ "command": "set", "key": "min_age", "value": 0 }),
-            json!({ "command": "set", "key": "block_critical", "value": 0 }),
-            json!({ "command": "set", "key": "require_https", "value": 0 }),
-            json!({ "command": "set", "key": "signed:npm", "value": 0 }),
-            json!({ "command": "set", "key": "signed", "value": 0 }),
-            json!({ "command": "set", "key": "wait:homebrew", "value": 0 }),
-            json!({ "command": "set", "key": "advisory_interval", "value": 86400 }),
-            json!({ "command": "set", "key": "something-new", "value": 1 }),
-            json!({ "command": "confirm-with" }),
-            json!({ "command": "set-mirror", "registry": "registry.npmjs.org", "url": "https://nexus.example.com/npm", "login": { "kind": "keep" } }),
-            json!({ "command": "set-mirror", "registry": "registry.npmjs.org", "url": null, "login": { "kind": "none" } }),
-            json!({ "command": "allow-repository", "id": 1, "on": true }),
-            json!({ "command": "allow-repository", "id": 1 }),
-            json!({ "command": "repository-waits", "id": 1, "on": false }),
-            json!({ "command": "cover-repositories", "ids": [1] }),
-            json!({ "command": "something-new" }),
-            json!({}),
-        ] {
-            assert!(confirmation(&c, &now).is_some() && confirmation(&c, &Value::Null).is_some(), "{c}");
-        }
-        for c in [
-            json!({ "command": "overview" }),
-            json!({ "command": "mirrors" }),
-            json!({ "command": "revoke", "id": 1 }),
-            json!({ "command": "protection", "on": true }),
-            json!({ "command": "name-project", "path": "/p", "name": "x" }),
-            json!({ "command": "set", "key": "min_age", "value": 14 * 86400 }),
-            json!({ "command": "set", "key": "block_critical", "value": 1 }),
-            json!({ "command": "set", "key": "advisory_interval", "value": 3600 }),
-            json!({ "command": "set", "key": "detailed_log", "value": 0 }),
-            json!({ "command": "set", "key": "signed:npm", "value": 1 }),
-            json!({ "command": "allow-repository", "id": 1, "on": false }),
-            json!({ "command": "repository-waits", "id": 1, "on": true }),
-        ] {
-            assert!(confirmation(&c, &now).is_none(), "{c}");
-        }
-        let now = json!([{ "id": 1, "status": "checked" }, { "id": 2, "status": "open" }]);
-        for (ids, asks) in [(json!([1, 2]), false), (json!([1]), false), (json!([2]), true), (json!([]), true), (Value::Null, true)] {
-            assert_eq!(confirmation(&json!({ "command": "cover-repositories", "ids": ids }), &now).is_some(), asks, "{ids}");
-        }
     }
 
     #[test]

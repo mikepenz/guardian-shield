@@ -3,17 +3,65 @@
 use guardian_core::Store;
 use guardian_proxy::now;
 use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
+use tokio::sync::watch;
 
 /// `on` or `off`, and since when. Absent until the first clear answer.
 pub const STATE: &str = "protection";
 const EVERY: Duration = Duration::from_secs(300);
 
+/// macOS starts an extension that ended again. Only if that takes longer, something is wrong.
+const GRACE: Duration = Duration::from_secs(5);
+
 pub struct Health {
     pub store: Arc<Store>,
     pub certificate: PathBuf,
+    /// How many connections the extension holds open to hear about changes. None while it is not there.
+    pub extensions: watch::Sender<usize>,
+}
+
+/// The extension is there as long as this is kept.
+pub struct Present<'a>(&'a Health);
+impl Drop for Present<'_> {
+    fn drop(&mut self) {
+        self.0.extensions.send_modify(|n| *n -= 1);
+    }
 }
 
 impl Health {
+    pub fn new(store: Arc<Store>, certificate: PathBuf) -> Self {
+        Self { store, certificate, extensions: watch::channel(0).0 }
+    }
+    pub fn present(&self) -> Present<'_> {
+        self.extensions.send_modify(|n| *n += 1);
+        Present(self)
+    }
+
+    /// Looks at once when the extension goes or comes back, instead of minutes later.
+    pub async fn follow_extension(self: Arc<Self>) {
+        let mut extensions = self.extensions.subscribe();
+        loop {
+            // The first one tells nothing new: the service has just started and looks anyway.
+            if extensions.wait_for(|n| *n > 0).await.is_err() {
+                return;
+            }
+            loop {
+                let _ = extensions.wait_for(|n| *n == 0).await;
+                if tokio::time::timeout(GRACE, extensions.wait_for(|n| *n > 0)).await.is_err() {
+                    break;
+                }
+                guardian_log::warn!("the network extension ended and came back");
+            }
+            guardian_log::warn!("the network extension is gone");
+            // Without a network there is no answer yet.
+            while *extensions.borrow_and_update() == 0 && self.check().await.is_none() {
+                let _ = tokio::time::timeout(GRACE, extensions.changed()).await;
+            }
+            let _ = extensions.wait_for(|n| *n > 0).await;
+            // The rules of macOS take a moment to count.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.check().await;
+        }
+    }
     /// Connects like any other program and looks for the answer that only we give. The certificate alone would prove
     /// nothing: the curl of macOS also accepts the real one of the registry, whatever it is told.
     /// `None` when the network is not there.
@@ -56,6 +104,18 @@ fn verdict(code: i32, answer: &[u8]) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_extension_counts_as_there_while_it_is_connected() {
+        let dir = tempfile::tempdir().unwrap();
+        let health = Health::new(Arc::new(Store::open(&dir.path().join("t.db")).unwrap()), PathBuf::new());
+        let (a, b) = (health.present(), health.present());
+        assert_eq!(*health.extensions.borrow(), 2);
+        drop(a);
+        assert_eq!(*health.extensions.borrow(), 1);
+        drop(b);
+        assert_eq!(*health.extensions.borrow(), 0);
+    }
 
     #[test]
     fn only_our_own_answer_counts() {

@@ -10,6 +10,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
+guardian-consent = { path = "crates/guardian-consent" }
 guardian-core = { path = "crates/guardian-core" }
 guardian-format = { path = "crates/guardian-format" }
 guardian-log = { path = "crates/guardian-log" }

@@ -11,6 +11,7 @@ base64.workspace = true
 guardian-log.workspace = true
 bytes.workspace = true
 core-foundation.workspace = true
+guardian-consent.workspace = true
 guardian-core.workspace = true
 guardian-posture.workspace = true
 guardian-proxy.workspace = true

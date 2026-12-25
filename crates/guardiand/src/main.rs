@@ -86,10 +86,11 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     let server = server::Server::new(engine, &authority);
     let repositories = Arc::new(repositories::Repositories::open(store.clone(), server.clone(), &dir, &authority.root_pem)?);
 
+    let health = Arc::new(health::Health::new(store.clone(), dir.join(guardian_setup::CERTIFICATE)));
     if let Some(path) = options.get("extension") {
-        tokio::spawn(accept_extension(bind(Path::new(path), false)?, server.clone(), repositories.clone()));
+        tokio::spawn(accept_extension(bind(Path::new(path), false)?, server.clone(), repositories.clone(), health.clone()));
     }
-    let filter = options.contains_key("containers").then(|| Arc::new(containers::Filter::new(&dir)));
+    let filter = options.contains_key("containers").then(|| Arc::new(containers::Filter::new(&dir, store.clone())));
     if let Some(filter) = filter.clone() {
         let (server, projects, repositories) = (server.clone(), Arc::<containers::Projects>::default(), repositories.clone());
         tokio::spawn(containers::run(filter, repositories.plain(), move |listener, network, plain| {
@@ -99,9 +100,9 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     if let Some(address) = options.get("proxy") {
         tokio::spawn(server.proxy(TcpListener::bind(address).await?));
     }
-    let health = Arc::new(health::Health { store: store.clone(), certificate: dir.join(guardian_setup::CERTIFICATE) });
     if options.contains_key("extension") {
         tokio::spawn(health.clone().run());
+        tokio::spawn(health.clone().follow_extension());
     }
     let (tell, changes) = tokio::sync::watch::channel(());
     store.on_change(move || {
@@ -211,30 +212,35 @@ async fn accept(listener: &UnixListener) -> UnixStream {
     }
 }
 
-async fn accept_extension(listener: UnixListener, server: server::Server, repositories: Arc<Repositories>) {
+async fn accept_extension(listener: UnixListener, server: server::Server, repositories: Arc<Repositories>, health: Arc<health::Health>) {
     let projects = Arc::default();
     loop {
         let stream = accept(&listener).await;
-        let (server, projects, repositories) = (server.clone(), Arc::clone(&projects), repositories.clone());
+        let (server, projects, repositories, health) = (server.clone(), Arc::clone(&projects), repositories.clone(), health.clone());
         tokio::spawn(async move {
-            if let Err(e) = from_extension(stream, server, projects, &repositories).await {
+            if let Err(e) = from_extension(stream, server, projects, &repositories, &health).await {
                 guardian_log::warn!("a connection failed: {e}");
             }
         });
     }
 }
 
-async fn from_extension(stream: UnixStream, server: server::Server, projects: Projects, repositories: &Repositories) -> Result<(), Error> {
+async fn from_extension(stream: UnixStream, server: server::Server, projects: Projects, repositories: &Repositories, health: &health::Health) -> Result<(), Error> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
     tokio::time::timeout(Duration::from_secs(5), (&mut stream).take(4096).read_line(&mut line)).await??;
     let preface: Preface = serde_json::from_str(&line)?;
     if preface.watch {
+        let _present = health.present();
         let mut places = repositories.places();
         loop {
             let line = format!("{}\n", *places.borrow_and_update());
             stream.write_all(line.as_bytes()).await?;
-            places.changed().await?;
+            tokio::select! {
+                changed = places.changed() => changed?,
+                // It never says anything more, so this is its end.
+                _ = stream.read_u8() => return Ok(()),
+            }
         }
     }
     let origin = Process::new(preface.pid, projects, server.clone());

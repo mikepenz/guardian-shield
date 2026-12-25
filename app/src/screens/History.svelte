@@ -8,7 +8,7 @@
   $effect(() => { void app.version; void ask<History>('history', { days: 365 }).then((a) => { data = a; problem = ''; }).catch((e) => (problem = explain(e))); });
   const NAMES: Record<string, string> = {
     allow: 'Allowed', revoke: 'Approval removed', trust: 'Trusted', untrust: 'No longer trusted', deny: 'Never allowed', 'no-longer-deny': 'Can be used again', unsigned: 'Needs no signature', 'no-longer-unsigned': 'Needs a signature again', resume: 'Pause ended', setting: 'Setting changed',
-    protection: 'Protection', 'confirm-with': 'Confirm with', request: 'An agent asked', 'not-relevant': 'Marked not relevant', 'relevant-again': 'Relevant again', start: 'Service started', stop: 'Service stopped',
+    protection: 'Protection', containers: 'Containers', 'confirm-with': 'Confirm with', request: 'An agent asked', 'not-relevant': 'Marked not relevant', 'relevant-again': 'Relevant again', start: 'Service started', stop: 'Service stopped',
   };
 </script>
 

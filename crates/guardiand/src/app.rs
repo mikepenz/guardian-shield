@@ -126,8 +126,15 @@ async fn talk(stream: UnixStream, app: App, health: Arc<Health>, mirrors: Arc<Mi
             guardian_log::warn!("refused a command that the app did not send itself");
             return stream.write_all(b"{\"error\":\"this did not come from the app\"}\n").await;
         }
-        // How the person agreed, for the history. Only our app gets here, so it can be believed.
-        let who = message["confirmed"].as_str().map_or("the app".to_owned(), |how| format!("a person, with {how}"));
+        let agreed = tokio::task::block_in_place(|| agreed(&health.store, || repositories.all(), &message));
+        let who = match agreed {
+            Ok(who) => who,
+            Err(e) => {
+                stream.write_all(format!("{}\n", json!({ "error": e.to_string() })).as_bytes()).await?;
+                line.clear();
+                continue;
+            }
+        };
         let command = serde_json::from_value(message);
         if matches!(command, Ok(Command::Watch)) {
             changes.mark_unchanged();
@@ -175,6 +182,30 @@ async fn talk(stream: UnixStream, app: App, health: Arc<Health>, mirrors: Arc<Mi
         line.clear();
     }
     Ok(())
+}
+
+/// Who stands behind a command, for the history. An error if a person has to agree and did not. A PIN is checked here, with
+/// the command itself. How else a person agreed, only our app can tell.
+fn agreed(store: &Store, repositories: impl FnOnce() -> Result<Value, Error>, message: &Value) -> Result<String, Error> {
+    let now_is = match guardian_consent::compared_with(message) {
+        Some("settings") => settings(store, now())?,
+        Some(_) => repositories()?,
+        None => Value::Null,
+    };
+    let Some(reason) = guardian_consent::reason(message, &now_is) else { return Ok("the app".into()) };
+    // It loosens nothing by itself.
+    if message["command"] == "check-pin" {
+        return Ok("the app".into());
+    }
+    if pin::is_set(store)? {
+        let Some(proof) = message["proof"].as_str() else {
+            guardian_log::warn!("refused without the PIN: {reason}");
+            return Err("pin-needed".into());
+        };
+        pin::check(store, proof, now())?;
+        return Ok("a person, with the PIN".into());
+    }
+    message["confirmed"].as_str().map(|how| format!("a person, with {how}")).ok_or_else(|| "not-confirmed".into())
 }
 
 fn answer(store: &Store, command: Command) -> Result<Value, Error> {
@@ -507,6 +538,7 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
         "changed_outside": store.changed_outside()?.is_some_and(|t| t > since),
         // Not if a person turned it off here.
         "protection_lost": !store.policy().off && store.state(STATE)?.as_deref().and_then(|s| s.strip_prefix("off ")?.parse::<i64>().ok()).is_some_and(|t| t > since),
+        "containers_lost": store.state(crate::containers::LOST)?.and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t > since),
         "confirmation_reset": store.state(RESET)?.and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t > since) }))
 }
 
@@ -791,6 +823,39 @@ mod tests {
 
     fn event(package: &str, version: &str, result: &'static str, published: Option<i64>) -> Event {
         Event { at: now() - 60, eco: "npm", package: package.into(), version: version.into(), result, project: SHOP.clone(), tool: "npm".into(), published, ..Default::default() }
+    }
+
+    #[test]
+    fn a_pin_is_checked_with_the_command_and_not_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let ask = |c: &Value| agreed(&store, || Ok(json!([{ "id": 1, "status": "checked" }])), c).map_err(|e| e.to_string());
+        let with = |c: &Value, more: Value| {
+            let mut c = c.clone();
+            c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            c
+        };
+        let looser = [
+            json!({ "command": "protection", "on": false }),
+            json!({ "command": "allow", "ecosystem": "npm", "package": "a", "version": "1" }),
+            json!({ "command": "set", "key": "min_age", "value": 0 }),
+            json!({ "command": "cover-repositories", "ids": [] }),
+            json!({ "command": "confirm-with", "fingerprints": null, "pin": null }),
+        ];
+        for c in &looser {
+            assert_eq!(ask(c), Err("not-confirmed".into()), "{c}");
+            assert_eq!(ask(&with(c, json!({ "confirmed": "a fingerprint" }))), Ok("a person, with a fingerprint".into()));
+        }
+        pin::set(&store, Some("482913"), "").unwrap();
+        for c in &looser {
+            // Saying so is no longer enough.
+            assert_eq!(ask(&with(c, json!({ "confirmed": "the PIN" }))), Err("pin-needed".into()), "{c}");
+            assert_eq!(ask(&with(c, json!({ "confirmed": "the PIN", "proof": "111222" }))), Err("pin-wrong 4".into()));
+            assert_eq!(ask(&with(c, json!({ "proof": "482913" }))), Ok("a person, with the PIN".into()));
+        }
+        for c in [json!({ "command": "overview" }), json!({ "command": "protection", "on": true }), json!({ "command": "check-pin", "pin": "1" }), json!({ "command": "set", "key": "min_age", "value": 90 * DAY })] {
+            assert_eq!(ask(&c), Ok("the app".into()), "{c}");
+        }
     }
 
     #[test]

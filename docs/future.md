@@ -75,8 +75,7 @@ All of this can be matched on the Mac, without sending package names away.
 - Not planned: services that must be asked about each package, since they learn what is used. Reports of GitHub that were reviewed are in OSV already.
 
 ## Notice bypasses and changes
-- **In seconds, not minutes:** the extension keeps a connection to the service. When it ends, say so. Look at the rules for containers regularly too.
-- **The service checks the PIN itself** as part of the command, and refuses older versions of the app. Later, a signature made with Touch ID for each change.
+- **A signature made with Touch ID for each change**, so the service has proof for a fingerprint as it has for the PIN.
 - **Straight to an address:** look at the encrypted connections of package managers only, by program instead of by name. To try: finding `node` and `java` reliably, and the cost.
 - **What came around us:** compare caches and lockfiles with the downloads we saw, from a first look on. Expect false alarms with private repositories and copied caches.
 - **Settings that lead around us:** proxies in the settings of npm, pip and others, and in macOS.

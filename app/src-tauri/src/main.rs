@@ -279,6 +279,9 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
     if n["protection_lost"] == true {
         out.push(("bad", json!({ "screen": "setup" }), "Packages are no longer checked".into(), "The network extension is off or doesn’t answer. Open Guardian Shield to turn it on again.".into()));
     }
+    if n["containers_lost"] == true {
+        out.push(("bad", json!({ "screen": "history" }), "Containers are no longer checked".into(), "Another program changed the packet filter of macOS, and Guardian Shield could not put its rules back. Restart the Mac, or that program.".into()));
+    }
     let alerts = list("alerts");
     for a in alerts.iter().filter(|a| a["malware"] == true).take(3) {
         out.push(("bad", a.clone(), format!("{} {} is malware", text(a, "package"), text(a, "version")), "You downloaded it before this was known. See which projects use it.".into()));

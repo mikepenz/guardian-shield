@@ -1148,6 +1148,7 @@ dependencies = [
 name = "guardian-app"
 version = "0.0.1"
 dependencies = [
+ "guardian-consent",
  "guardian-import",
  "guardian-log",
  "guardian-posture",
@@ -1160,6 +1161,13 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "guardian-consent"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

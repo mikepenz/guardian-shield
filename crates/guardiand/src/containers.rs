@@ -3,6 +3,7 @@
 //!
 //! Rules live in one named set in memory, never in a file of the system. They exist only while a container network does.
 
+use guardian_core::Store;
 use guardian_proxy::{Error, Origin};
 use serde_json::Value;
 use std::{
@@ -12,7 +13,7 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{net::TcpListener, sync::{Notify, watch}, task::JoinSet};
@@ -22,6 +23,11 @@ const RULES: &str = "com.apple/guardian-shield";
 const PORT: u16 = 18443;
 /// The same for connections without encryption.
 const PLAIN: u16 = 18480;
+/// Other programs with administrator rights can change the packet filter, and macOS tells nobody. So this often, and only
+/// while there are containers, it is compared with what we set.
+const LOOK: Duration = Duration::from_secs(5);
+/// State: when our rules were last found missing and could not be put back.
+pub const LOST: &str = "containers_lost";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Network {
@@ -83,8 +89,9 @@ fn pfctl(args: &[&str], input: &str) -> Result<String, Error> {
     if out.status.success() { Ok(text) } else { Err(format!("pfctl: {}", text.trim()).into()) }
 }
 
-fn load(networks: &[Network], plain: &BTreeSet<u16>) -> Result<(), Error> {
-    pfctl(&["-q", "-a", RULES, "-f", "-"], &networks.iter().map(|n| n.rules(plain)).collect::<String>()).map(drop)
+/// Whether the packet filter is on, and its main rules still lead to the ones below Apple's name, where ours are.
+fn is_followed(info: &str, main: &str) -> bool {
+    info.contains("Status: Enabled") && main.lines().any(|l| l.starts_with("rdr-anchor \"com.apple/*\""))
 }
 
 /// The addresses of a server, if it is on the internet. Everything else goes where the container meant it to go, so a name
@@ -124,13 +131,17 @@ pub struct Filter {
     token: PathBuf,
     /// Whether the token is from this run. After a restart of the Mac an old one means nothing.
     ours: std::sync::atomic::AtomicBool,
+    store: Arc<Store>,
+    /// Our rules, as macOS writes them.
+    loaded: Mutex<String>,
+    told: Mutex<Option<Instant>>,
 }
 
 impl Filter {
-    pub fn new(dir: &Path) -> Self {
+    pub fn new(dir: &Path, store: Arc<Store>) -> Self {
         // Rules left behind by a crash stay until new ones take their place. Until then connections fail, instead of going
         // past us.
-        Self { token: dir.join("pf-token"), ours: false.into() }
+        Self { token: dir.join("pf-token"), ours: false.into(), store, loaded: Mutex::default(), told: Mutex::default() }
     }
     fn on(&self) -> Result<(), Error> {
         let old = fs::read_to_string(&self.token).ok();
@@ -146,6 +157,44 @@ impl Filter {
             let _ = pfctl(&["-X", old.trim()], "");
         }
         Ok(())
+    }
+    fn load(&self, networks: &[Network], plain: &BTreeSet<u16>) -> Result<(), Error> {
+        self.on()?;
+        pfctl(&["-q", "-a", RULES, "-f", "-"], &networks.iter().map(|n| n.rules(plain)).collect::<String>())?;
+        *self.loaded.lock().unwrap_or_else(|e| e.into_inner()) = pfctl(&["-q", "-a", RULES, "-s", "nat"], "")?;
+        Ok(())
+    }
+    /// Whether macOS still sends connections to us. An error tells nothing.
+    fn holds(&self) -> Result<bool, Error> {
+        let ours = pfctl(&["-q", "-a", RULES, "-s", "nat"], "")? == *self.loaded.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(ours && is_followed(&pfctl(&["-s", "info"], "")?, &pfctl(&["-q", "-s", "nat"], "")?))
+    }
+    /// Puts back what something else took away, and says so.
+    fn guard(&self, networks: &[Network], plain: &BTreeSet<u16>) {
+        let Ok(held) = self.holds() else { return };
+        let lost = self.store.state(LOST).ok().flatten().is_some_and(|t| !t.is_empty());
+        if held {
+            if lost {
+                self.tell("", "containers are checked again");
+            }
+            return;
+        }
+        // The filter may have been switched off together with what we asked for.
+        self.ours.store(false, std::sync::atomic::Ordering::Relaxed);
+        if self.load(networks, plain).is_ok() && matches!(self.holds(), Ok(true)) {
+            // Some programs do this over and over. The history needs it once.
+            let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+            if lost || told.is_none_or(|t| t.elapsed() > Duration::from_secs(600)) {
+                *told = Some(Instant::now());
+                self.tell("", "something else changed the rules that send containers through the check, and they were put back");
+            }
+        } else if !lost {
+            self.tell(&guardian_proxy::now().to_string(), "something else changed the packet filter, so containers are not checked");
+        }
+    }
+    fn tell(&self, lost: &str, what: &str) {
+        let _ = self.store.audit("containers", what);
+        let _ = self.store.set_state(LOST, lost);
     }
     pub fn off(&self) {
         let _ = pfctl(&["-q", "-a", RULES, "-F", "all"], "");
@@ -187,6 +236,10 @@ where
             _ = changed.notified() => {}
             // Ends with the service only.
             Ok(()) = plain.changed() => {}
+            () = tokio::time::sleep(LOOK), if !active.0.is_empty() => {
+                tokio::task::block_in_place(|| filter.guard(&active.0, &active.1));
+                continue;
+            }
         }
         // One new network causes several messages.
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -209,7 +262,7 @@ where
             tasks.spawn(serve(TcpListener::bind((n.gateway, PLAIN)).await?, n.clone(), true));
         }
     }
-    tokio::task::block_in_place(|| filter.on().and_then(|()| load(networks, plain)))
+    tokio::task::block_in_place(|| filter.load(networks, plain))
 }
 
 /// macOS tells about every change of a network address, so nothing has to be polled.
@@ -295,6 +348,44 @@ impl Origin for Container {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rules_count_only_while_the_filter_follows_them() {
+        let main = "nat-anchor \"com.apple/*\" all\nrdr-anchor \"com.apple/*\" all\n";
+        assert!(is_followed("Status: Enabled for 0 days 01:02:03\n", main));
+        assert!(!is_followed("Status: Disabled for 0 days 00:00:01\n", main));
+        assert!(!is_followed("Status: Enabled\n", "nat-anchor \"com.apple/*\" all\n"));
+    }
+
+    /// Changes the packet filter of the machine, so only in a virtual one, and as root.
+    #[test]
+    #[ignore = "changes the packet filter"]
+    fn rules_that_something_else_removed_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
+        let lost = || store.state(LOST).unwrap().is_some_and(|t| !t.is_empty());
+        let filter = Filter::new(dir.path(), store.clone());
+        let (networks, plain) = ([Network { gateway: Ipv4Addr::new(10, 99, 0, 1), bits: 24 }], BTreeSet::from([80]));
+        filter.load(&networks, &plain).unwrap();
+        assert!(filter.holds().unwrap());
+        for change in [&["-q", "-a", RULES, "-F", "all"][..], &["-q", "-d"]] {
+            pfctl(change, "").unwrap();
+            assert!(!filter.holds().unwrap(), "{change:?}");
+            filter.guard(&networks, &plain);
+            assert!(filter.holds().unwrap() && !lost(), "{change:?}");
+        }
+        pfctl(&["-q", "-a", RULES, "-f", "-"], "rdr pass inet proto tcp from any to any port 9 -> 127.0.0.1 port 9\n").unwrap();
+        filter.guard(&networks, &plain);
+        assert!(filter.holds().unwrap(), "other rules in place of ours");
+        // The main rules are not ours to change.
+        pfctl(&["-q", "-F", "nat"], "").unwrap();
+        filter.guard(&networks, &plain);
+        assert!(lost());
+        pfctl(&["-q", "-f", "/etc/pf.conf"], "").unwrap();
+        filter.guard(&networks, &plain);
+        assert!(filter.holds().unwrap() && !lost());
+        filter.off();
+    }
 
     const IFCONFIG: &str = "en0: flags=8863<UP> mtu 1500\n\tinet 192.168.1.4 netmask 0xffffff00 broadcast 192.168.1.255\nbridge0: flags=8863<UP> mtu 1500\n\tmember: en1 flags=3<LEARNING>\nbridge100: flags=8a63<UP> mtu 1500\n\tinet 192.168.64.1 netmask 0xffffff00 broadcast 192.168.64.255\n\tinet6 fe80::1%bridge100 prefixlen 64\n\tmember: vmenet0 flags=20003<LEARNING>\n\t        ifmaxaddr 0 port 23\nbridge101: flags=8a63<UP> mtu 1500\n\tinet 192.168.2.1 netmask 0xffffff00\n\tmember: ap1 flags=3<LEARNING>\n";
 
