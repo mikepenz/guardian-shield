@@ -43,6 +43,10 @@
     : [data?.stopped.length ? `${plural(data.stopped.length, 'secret')} stopped.${asked ? ` ${asked} ${asked === 1 ? 'needs' : 'need'} you.` : ''}` : 'Commits are checked for secrets.', 'A commit that would add a secret is stopped before it is made. Nothing leaves your Mac.']);
   // As Git's message has it, but at the start of a line. npm keeps its own spelling.
   const capital = (kind: string) => kind.replace(/^(private|secret)/, (w) => w[0].toUpperCase() + w.slice(1));
+  // The services come from the check itself, the best known first.
+  const stops = $derived(check?.services.filter((s) => s.stops).map((s) => s.name) ?? []);
+  const warns = $derived(check?.services.filter((s) => !s.stops).map((s) => s.name) ?? []);
+  const few = (names: string[]) => [names.slice(0, -1).join(', '), ...names.slice(-1)].filter(Boolean).join(' and ');
   const where = (s: Stopped) => `${s.file}${s.line ? `, line ${s.line}` : ''} · ${folder(s.repository)}`;
 </script>
 
@@ -104,14 +108,21 @@
   </section>
 {/if}
 
-<section class="sec">
-  <header><h3>What it catches</h3></header>
-  <div class="card">
-    <div class="row"><span class="m"><b>Stops a commit</b><small>Tokens of a known form and private keys</small></span></div>
-    <div class="row"><span class="m"><b>Only warns</b><small>Google API keys and added .env files</small></span></div>
-    <div class="row"><span class="m"><b>What it can’t do</b><small>It prevents accidents, not intent: a program that runs as you can get around it. Some apps bring their own Git and may never call it. Changes made on the web are not checked. Passwords without a known form are not recognised. Only what a commit adds is looked at, and no provider is asked whether a token is real.</small></span></div>
-  </div>
-</section>
+{#if check}
+  <section class="sec">
+    <header><h3>What it catches</h3></header>
+    <div class="card">
+      <div class="row"><span class="m"><b>Stops a commit</b><small>Private keys, and tokens of {stops.length} services, among them {few(stops.slice(0, 5))}</small></span></div>
+      <div class="row"><span class="m"><b>Only warns</b><small>Passwords in connection addresses, signed web tokens, Google API keys, Stripe test keys, added .env files, and tokens of {warns.length} more services, among them {few(warns.slice(0, 3))}</small></span></div>
+      <div class="row"><span class="m"><b>What it can’t do</b><small>It prevents accidents, not intent: a program that runs as you can get around it. Some apps bring their own Git and may never call it. Changes made on the web are not checked. A secret without a form of its own is not recognised, such as a password in a setting. Only what a commit adds is looked at, and no provider is asked whether a token is real.</small></span></div>
+      <details>
+        <summary>All services</summary>
+        <div class="row"><span class="m"><b>Stops a commit</b><small>{stops.join(', ')}</small></span></div>
+        <div class="row"><span class="m"><b>Only warns</b><small>{warns.join(', ')}</small></span></div>
+      </details>
+    </div>
+  </section>
+{/if}
 
 <style>
   .stopped { flex-wrap: wrap; }
@@ -120,6 +131,10 @@
   .row b, .row small { overflow-wrap: anywhere; }
   .row .m .note { color: var(--warn); }
   .callout .m { flex: 1; }
+  details { border-top: 1px solid var(--line); }
+  summary { padding: 11px 16px; color: var(--text-2); font-size: 13px; cursor: pointer; }
+  summary:hover { background: var(--hover); }
+  details .row { border-top: 1px solid var(--line); }
   .hint { margin-top: 8px; color: var(--text-3); font-size: 12.5px; }
   .toggle:disabled { opacity: .5; cursor: default; }
 </style>

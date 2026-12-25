@@ -2,16 +2,18 @@
 //!
 //! Nothing here cuts text at a byte position: a panic would print the text.
 
-use crate::Kind;
+use crate::{Kind, forms};
 
-/// Public starts of tokens. Shown in hints.
-const PREFIXES: &[&str] = &["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "glpat-", "npm_", "pypi-", "sk-ant-", "sk-proj-", "sk_live_", "sk_test_", "rk_live_", "xoxb-", "xoxp-", "xapp-", "hf_", "dop_v1_", "AIza", "SG."];
-/// Shorter than this after the prefix, and it is some other text that starts the same way.
+/// Shorter than this after its start, and it is some other text that begins the same way.
 const MIN_TOKEN: usize = 16;
 
+/// The public start of the token that `value` is: of a known form, or cut off or changed after a start that names in
+/// code do not have. Shown in hints.
 pub fn prefix(value: &str) -> Option<&'static str> {
+    let exact = forms::find(value).into_iter().find(|m| m.at == 0 && !m.prefix.is_empty()).map(|m| m.prefix);
     let token = |rest: &str| rest.len() >= MIN_TOKEN && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.=+/".contains(&b));
-    PREFIXES.iter().find(|p| value.strip_prefix(**p).is_some_and(token)).copied()
+    let clear = |p: &&str| p.len() >= 4 && p.ends_with(['_', '-']) && value.strip_prefix(*p).is_some_and(token);
+    exact.or_else(|| forms::start(value).filter(clear))
 }
 
 pub fn hint(secret: &str) -> String {
@@ -29,7 +31,7 @@ fn is_reference(value: &str) -> bool {
 
 fn is_placeholder(value: &str) -> bool {
     let filler = |s: &str| s.chars().all(|c| matches!(c, 'x' | 'X' | '*' | '.' | '-' | '_'));
-    let rest = PREFIXES.iter().find_map(|p| value.strip_prefix(p)).unwrap_or(value);
+    let rest = forms::start(value).and_then(|p| value.strip_prefix(p)).unwrap_or(value);
     let around = |open: &str, close: &str| value.starts_with(open) && value.ends_with(close);
     if filler(rest) || value.ends_with("...") || value.contains('…') || around("<", ">") || around("{{", "}}") || (value.len() > 2 && around("%", "%")) {
         return true;

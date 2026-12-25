@@ -116,6 +116,8 @@ export interface CommitCheck {
   on: boolean; strict: boolean; current: boolean; problem: string | null;
   preview: { file: string; lines: string[] }; strict_preview: { file: string; lines: string[] };
   gits: { path: string; version: string; covered: boolean }[];
+  /** Whose tokens are known, and whether one can stop a commit. */
+  services: { name: string; stops: boolean }[];
 }
 /** What stopped a commit. `hint` never holds more than the start and end of a token. */
 export interface Stopped { id: string; repository: string; file: string; line: number; kind: string; hint: string; at: number; note: string }

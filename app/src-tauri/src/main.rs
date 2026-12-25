@@ -472,7 +472,8 @@ async fn commit_check() -> Result<Value> {
     };
     let gits = tauri::async_runtime::spawn_blocking(git_hook::gits).await.map_err(|e| e.to_string())?;
     let gits: Vec<Value> = gits.iter().map(|g| json!({ "path": g.path.display().to_string(), "version": g.version, "covered": g.covered })).collect();
-    Ok(json!({ "on": on, "strict": strict, "current": current, "problem": problem, "preview": preview(false), "strict_preview": preview(true), "gits": gits }))
+    let services: Vec<Value> = guardian_secrets::forms::services().map(|(name, stops)| json!({ "name": name, "stops": stops })).collect();
+    Ok(json!({ "on": on, "strict": strict, "current": current, "problem": problem, "preview": preview(false), "strict_preview": preview(true), "gits": gits, "services": services }))
 }
 
 /// Changes Git's settings as shown before. Checking less needs a person.

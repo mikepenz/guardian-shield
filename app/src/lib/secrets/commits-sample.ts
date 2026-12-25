@@ -12,10 +12,14 @@ const lines = (more: boolean) => ({ file: '/Users/me/.gitconfig', lines: [
 const apple = { path: '/Library/Developer/CommandLineTools/usr/bin/git', version: '2.39.5 (Apple Git-154)', covered: false };
 const brew = { path: '/opt/homebrew/bin/git', version: '2.56.1', covered: true };
 
+// A few, for the preview. The app gets the whole list from the check.
+const services = ['GitHub', 'AWS', 'OpenAI', 'Anthropic', 'Google', 'Slack', 'Telegram', 'Twilio', 'Mailgun'].map((name, i) => ({ name, stops: i < 6 }));
+
 export const check = (): CommitCheck => ({
   on, strict, current: true, problem: flag === 'conflict' ? '/Users/me/.gitconfig ends in the middle of a setting.' : null,
   preview: lines(false), strict_preview: lines(true),
   gits: flag === 'oldgit' ? [brew, apple] : flag === 'nogit' ? [apple] : [brew],
+  services,
 });
 export const set = (to: { on: boolean; strict: boolean }) => { on = to.on; strict = to.strict; };
 
