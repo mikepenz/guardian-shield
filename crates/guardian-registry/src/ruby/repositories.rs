@@ -130,7 +130,15 @@ mod tests {
             (
                 "Gemfile",
                 "source \"https://rubygems.org\"\nsource 'https://a.test/gems' do\n  gem \"x\"\nend\ngem \"y\", source: \"https://b.test\"\ngem \"z\", :source => 'https://c.test'\nsource(\"https://d.test\")\nsource \"https://#{ENV[\"USER\"]}:#{ENV['KEY']}@e.test/\"\nsource \"https://me:pw@f.test\" # source \"https://no.test\"\n# source \"https://no.test\"\ngit_source(:x) { |r| \"https://no.test/#{r}\" }\ngit_source \"https://no.test\"\ngem \"g\", git: \"https://no.test/g.git\"\nsource ENV[\"MIRROR\"]\nsources \"https://no.test\"\n",
-                &["https://a.test/gems/", "https://b.test/", "https://c.test/", "https://d.test/", "https://e.test/", "https://f.test/", "https://rubygems.org/"][..],
+                &[
+                    "https://a.test/gems/",
+                    "https://b.test/",
+                    "https://c.test/",
+                    "https://d.test/",
+                    "https://e.test/",
+                    "https://f.test/",
+                    "https://rubygems.org/",
+                ][..],
             ),
             (
                 "Gemfile.lock",

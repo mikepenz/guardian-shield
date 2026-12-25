@@ -340,9 +340,20 @@ fn caches_in(ecosystems: &[&'static dyn Ecosystem], home: &Path, stop: &AtomicBo
         .iter()
         .flat_map(|&ecosystem| ecosystem.caches().iter().map(move |cache| (ecosystem, cache)))
         .map(|(ecosystem, cache)| (ecosystem, cache, nowhere.clone()))
-        .chain(ecosystems.iter().flat_map(|&ecosystem| ecosystem.installed().iter().map(move |i| (ecosystem, &i.packages, Arc::from(i.place)))))
+        .chain(
+            ecosystems
+                .iter()
+                .flat_map(|&ecosystem| ecosystem.installed().iter().map(move |i| (ecosystem, &i.packages, Arc::from(i.place)))),
+        )
         // A whole path replaces the one of the home folder.
-        .map(|(ecosystem, cache, project)| Shelf { ecosystem, cache, project, path: home.join(cache.folder), below: String::new(), depth: 0 })
+        .map(|(ecosystem, cache, project)| Shelf {
+            ecosystem,
+            cache,
+            project,
+            path: home.join(cache.folder),
+            below: String::new(),
+            depth: 0,
+        })
         .filter(|s| fs::symlink_metadata(&s.path).is_ok_and(|m| m.is_dir()))
         .collect();
     crawl(roots, stop, |shelf: Shelf| {
@@ -356,7 +367,14 @@ fn caches_in(ecosystems: &[&'static dyn Ecosystem], home: &Path, stop: &AtomicBo
             let below = if shelf.below.is_empty() { name.to_owned() } else { format!("{}/{name}", shelf.below) };
             if kind.is_dir() {
                 if shelf.depth < cache.depth {
-                    more.push(Shelf { ecosystem, cache, project: shelf.project.clone(), path: shelf.path.join(name), below, depth: shelf.depth + 1 });
+                    more.push(Shelf {
+                        ecosystem,
+                        cache,
+                        project: shelf.project.clone(),
+                        path: shelf.path.join(name),
+                        below,
+                        depth: shelf.depth + 1,
+                    });
                 }
             } else if kind.is_file() {
                 let wanted = match cache.read {

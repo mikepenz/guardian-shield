@@ -27,21 +27,39 @@ fn lines(body: &[u8]) -> impl Iterator<Item = &[u8]> {
 }
 
 impl Ecosystem for Cargo {
-    fn id(&self) -> &'static str { "cargo" }
-    fn name(&self) -> &'static str { "Cargo" }
-    fn osv(&self) -> &'static str { "crates.io" }
-    fn hosts(&self) -> &'static [&'static str] { &["index.crates.io", "static.crates.io"] }
-    fn page(&self, package: &str, version: &str) -> String { crate::address("https://crates.io/crates", &[package, version]) }
-    fn manifests(&self) -> &'static [&'static str] { &["Cargo.toml"] }
-    fn normalize(&self, package: &str) -> String { package.to_ascii_lowercase() }
-    fn compare(&self, a: &str, b: &str) -> Ordering { text::semver(a, b) }
+    fn id(&self) -> &'static str {
+        "cargo"
+    }
+    fn name(&self) -> &'static str {
+        "Cargo"
+    }
+    fn osv(&self) -> &'static str {
+        "crates.io"
+    }
+    fn hosts(&self) -> &'static [&'static str] {
+        &["index.crates.io", "static.crates.io"]
+    }
+    fn page(&self, package: &str, version: &str) -> String {
+        crate::address("https://crates.io/crates", &[package, version])
+    }
+    fn manifests(&self) -> &'static [&'static str] {
+        &["Cargo.toml"]
+    }
+    fn normalize(&self, package: &str) -> String {
+        package.to_ascii_lowercase()
+    }
+    fn compare(&self, a: &str, b: &str) -> Ordering {
+        text::semver(a, b)
+    }
 
     fn classify(&self, host: &str, path: &str) -> Request {
         let parts: Vec<&str> = path[1..].split('/').collect();
         if host == "index.crates.io" {
             return match parts[..] {
                 ["config.json"] => Request::Other,
-                ["1" | "2", name] | ["3", _, name] | [_, _, name] if !name.is_empty() => Request::Listing { package: self.normalize(name), checksum: None },
+                ["1" | "2", name] | ["3", _, name] | [_, _, name] if !name.is_empty() => {
+                    Request::Listing { package: self.normalize(name), checksum: None }
+                }
                 _ => Request::Unrecognized,
             };
         }
@@ -51,7 +69,9 @@ impl Ecosystem for Cargo {
             _ => None,
         };
         match version {
-            Some(v) if !v.is_empty() => Request::Artifact { package: self.normalize(parts[1]), version: v.into(), file: format!("{}-{v}.crate", parts[1]) },
+            Some(v) if !v.is_empty() => {
+                Request::Artifact { package: self.normalize(parts[1]), version: v.into(), file: format!("{}-{v}.crate", parts[1]) }
+            }
             _ => Request::Unrecognized,
         }
     }
@@ -81,15 +101,21 @@ impl Ecosystem for Cargo {
         Some(("index.crates.io", path))
     }
 
-    fn registries(&self) -> &'static [Registry] { &[Registry { name: "crates.io", hosts: &["index.crates.io", "static.crates.io"] }] }
+    fn registries(&self) -> &'static [Registry] {
+        &[Registry { name: "crates.io", hosts: &["index.crates.io", "static.crates.io"] }]
+    }
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
         matches!(crate::classify(self, host, path), Request::Listing { .. }).then(|| path[1..].to_owned())
     }
-    fn mirror_index(&self, _package: &str) -> Option<String> { Some("config.json".into()) }
+    fn mirror_index(&self, _package: &str) -> Option<String> {
+        Some("config.json".into())
+    }
 
     fn mirror_file(&self, index: &[u8], version: &str, file: &str) -> Option<String> {
         #[derive(Deserialize)]
-        struct Config { dl: String }
+        struct Config {
+            dl: String,
+        }
         let dl = serde_json::from_slice::<Config>(index).ok()?.dl;
         let name = file.strip_suffix(".crate")?.strip_suffix(version)?.strip_suffix('-')?;
         if dl.contains("{sha256-checksum}") {
@@ -99,11 +125,17 @@ impl Ecosystem for Cargo {
             return Some(format!("{}/{name}/{version}/download", dl.trim_end_matches('/')));
         }
         let prefix = |name: &str| self.listing_url(name).and_then(|(_, p)| Some(p[1..].rsplit_once('/')?.0.to_owned()));
-        Some(dl.replace("{crate}", name).replace("{version}", version).replace("{prefix}", &prefix(name)?).replace("{lowerprefix}", &prefix(&name.to_ascii_lowercase())?))
+        Some(
+            dl.replace("{crate}", name)
+                .replace("{version}", version)
+                .replace("{prefix}", &prefix(name)?)
+                .replace("{lowerprefix}", &prefix(&name.to_ascii_lowercase())?),
+        )
     }
 
     fn constant(&self, host: &str, path: &str) -> Option<&'static str> {
-        (host == "index.crates.io" && path == "/config.json").then_some(r#"{"dl":"https://static.crates.io/crates","api":"https://crates.io"}"#)
+        (host == "index.crates.io" && path == "/config.json")
+            .then_some(r#"{"dl":"https://static.crates.io/crates","api":"https://crates.io"}"#)
     }
 
     fn parse(&self, body: &[u8]) -> Option<Listing> {
@@ -123,7 +155,9 @@ impl Ecosystem for Cargo {
         Some(Proof { algorithm: Algorithm::Sha256, digest: text::hex(&line.cksum)?, signature: None })
     }
 
-    fn lockfiles(&self) -> &'static [&'static str] { &["Cargo.lock"] }
+    fn lockfiles(&self) -> &'static [&'static str] {
+        &["Cargo.lock"]
+    }
     fn locked(&self, _file: &str, body: &[u8]) -> Vec<Pin> {
         let (mut pins, mut entry) = (Vec::new(), None::<[&str; 3]>);
         // The extra table at the end closes the last package.
@@ -149,11 +183,19 @@ impl Ecosystem for Cargo {
         pins
     }
 
-    fn hidden_settings(&self) -> &'static [&'static str] { repositories::FILES }
-    fn home_settings(&self) -> &'static [&'static str] { repositories::FILES }
-    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
+    fn hidden_settings(&self) -> &'static [&'static str] {
+        repositories::FILES
+    }
+    fn home_settings(&self) -> &'static [&'static str] {
+        repositories::FILES
+    }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> {
+        repositories::repositories(file, body)
+    }
 
-    fn caches(&self) -> &'static [Cache] { &[Cache { folder: ".cargo/registry/cache", depth: 1, read: Read::Nothing }] }
+    fn caches(&self) -> &'static [Cache] {
+        &[Cache { folder: ".cargo/registry/cache", depth: 1, read: Read::Nothing }]
+    }
     fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> {
         let (index, file) = path.split_once('/')?;
         // Other registries have folders here too. The second name is crates.io through Git.
@@ -178,7 +220,10 @@ mod tests {
         assert_eq!(c("index.crates.io", "/3/s/syn"), Request::Listing { package: "syn".into(), checksum: None });
         assert_eq!(c("index.crates.io", "/config.json"), Request::Other);
         for p in ["/crates/Inflector/0.11.4/download", "/crates/Inflector/Inflector-0.11.4.crate"] {
-            assert_eq!(c("static.crates.io", p), Request::Artifact { package: "inflector".into(), version: "0.11.4".into(), file: "Inflector-0.11.4.crate".into() });
+            assert_eq!(
+                c("static.crates.io", p),
+                Request::Artifact { package: "inflector".into(), version: "0.11.4".into(), file: "Inflector-0.11.4.crate".into() }
+            );
         }
         assert_eq!(c("static.crates.io", "/other"), Request::Unrecognized);
         assert_eq!(Cargo.listing_url("serde").unwrap().1, "/se/rd/serde");
@@ -200,7 +245,9 @@ mod tests {
 
     #[test]
     fn lockfile_pins_only_crates_io() {
-        let entry = |name: &str, version: &str, source: &str| format!("[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n{source}dependencies = [\n \"other\",\n]\n\n");
+        let entry = |name: &str, version: &str, source: &str| {
+            format!("[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n{source}dependencies = [\n \"other\",\n]\n\n")
+        };
         let from = |s: &str| format!("source = \"{s}\"\n");
         let body = [
             "# generated\nversion = 4\n\n".into(),
@@ -225,7 +272,14 @@ mod tests {
         assert_eq!(c("index.crates.io-0123456789abcdef/Some_Name-1.2.3.crate"), Some(pin("some_name", "1.2.3")));
         assert_eq!(c("github.com-1ecc6299db9ec823/ab-1-0.10.0.crate"), Some(pin("ab-1", "0.10.0")));
         assert_eq!(c("index.crates.io-0123456789abcdef/a-b-1.0.0-rc.1+x-2.crate"), Some(pin("a-b", "1.0.0-rc.1+x-2")));
-        for p in ["example.invalid-0123456789abcdef/a-1.0.0.crate", "github.com-0000000000000000/a-1.0.0.crate", "index.crates.io-0/a.crate", "index.crates.io-0/-1.0.0.crate", "index.crates.io-0/a-1.0.0.tmp", "a-1.0.0.crate"] {
+        for p in [
+            "example.invalid-0123456789abcdef/a-1.0.0.crate",
+            "github.com-0000000000000000/a-1.0.0.crate",
+            "index.crates.io-0/a.crate",
+            "index.crates.io-0/-1.0.0.crate",
+            "index.crates.io-0/a-1.0.0.tmp",
+            "a-1.0.0.crate",
+        ] {
             assert_eq!(c(p), None, "{p}");
         }
     }

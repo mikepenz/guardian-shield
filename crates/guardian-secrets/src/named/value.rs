@@ -6,7 +6,25 @@ use crate::values::{is_real, words};
 const PASSWORD: usize = 8;
 const TOKEN: usize = 12;
 /// Words that are put where a secret goes, also with digits and signs around them.
-const STAND_INS: &[&str] = &["password", "passw", "pass", "psswrd", "pwd", "secret", "token", "key", "apikey", "test", "admin", "changeme", "mypassword", "mysecret", "testpassword", "testtoken", "testsecret"];
+const STAND_INS: &[&str] = &[
+    "password",
+    "passw",
+    "pass",
+    "psswrd",
+    "pwd",
+    "secret",
+    "token",
+    "key",
+    "apikey",
+    "test",
+    "admin",
+    "changeme",
+    "mypassword",
+    "mysecret",
+    "testpassword",
+    "testtoken",
+    "testsecret",
+];
 
 pub fn is_secret(value: &str, password: bool) -> bool {
     let least = if password { PASSWORD } else { TOKEN };
@@ -18,17 +36,27 @@ pub fn is_secret(value: &str, password: bool) -> bool {
 
 /// A path, an address, a reference or a piece of code, rather than the secret itself.
 fn is_elsewhere(value: &str) -> bool {
-    let starts = ["/", "./", "../", "~/", ".", "#", "[", "{", "@", "$", "<", "^", "arn:", "vault:", "env:", "file:", "ssm:", "enc:", "ENC[", "sha1-", "sha256-", "sha512-", "sha256:"];
+    let starts = [
+        "/", "./", "../", "~/", ".", "#", "[", "{", "@", "$", "<", "^", "arn:", "vault:", "env:", "file:", "ssm:", "enc:", "ENC[", "sha1-",
+        "sha256-", "sha512-", "sha256:",
+    ];
     let holds = ["://", "${", "{{", "#{", "%s", "%d", "%(", "\\"];
     let both = |a: char, b: char| value.contains(a) && value.contains(b);
     let email = value.split_once('@').is_some_and(|(_, host)| host.contains('.'));
-    starts.iter().any(|s| value.starts_with(s)) || holds.iter().any(|h| value.contains(h)) || both('{', '}') || both('<', '>') || both('(', ')') || both('[', ']') || email
+    starts.iter().any(|s| value.starts_with(s))
+        || holds.iter().any(|h| value.contains(h))
+        || both('{', '}')
+        || both('<', '>')
+        || both('(', ')')
+        || both('[', ']')
+        || email
 }
 
 /// Put there to be replaced.
 fn is_made_up(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
-    let marks = ["example", "dummy", "changeme", "change-me", "change_me", "placeholder", "redacted", "xxx", "***", "...", "insert", "replace"];
+    let marks =
+        ["example", "dummy", "changeme", "change-me", "change_me", "placeholder", "redacted", "xxx", "***", "...", "insert", "replace"];
     let letters: String = value.chars().filter(char::is_ascii_alphabetic).collect();
     value.starts_with("your") || marks.iter().any(|m| value.contains(m)) || STAND_INS.contains(&letters.as_str())
 }

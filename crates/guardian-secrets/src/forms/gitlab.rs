@@ -25,13 +25,32 @@ fn judge(t: &Token) -> Option<bool> {
     checksum(t).or_else(|| sure(t.rest.split('.').next().is_some_and(|first| first.len() >= 20 && no_name(first))))
 }
 
-pub(super) const ISSUER: Issuer = Issuer::stops("GitLab", &[
-    Form::token(
-        KIND,
-        &["glpat-", "gloas-", "gldt-", "glrt-", "glrtr-", "glcbt-", "gljsrt-", "glptt-", "glft-", "glimt-", "glagent-", "glwt-", "glsoat-", "glhcat-", "GR1348941"],
-        |b| is_url_safe(b) || b == b'.',
-        judge,
-    ),
-    // Meant to be handed to clients of feature flags.
-    Form::token(KIND, &["glffct-"], is_url_safe, |t| warn(t.rest.len() >= 20)),
-]);
+pub(super) const ISSUER: Issuer = Issuer::stops(
+    "GitLab",
+    &[
+        Form::token(
+            KIND,
+            &[
+                "glpat-",
+                "gloas-",
+                "gldt-",
+                "glrt-",
+                "glrtr-",
+                "glcbt-",
+                "gljsrt-",
+                "glptt-",
+                "glft-",
+                "glimt-",
+                "glagent-",
+                "glwt-",
+                "glsoat-",
+                "glhcat-",
+                "GR1348941",
+            ],
+            |b| is_url_safe(b) || b == b'.',
+            judge,
+        ),
+        // Meant to be handed to clients of feature flags.
+        Form::token(KIND, &["glffct-"], is_url_safe, |t| warn(t.rest.len() >= 20)),
+    ],
+);

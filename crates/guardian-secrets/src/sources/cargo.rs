@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, Kind, parse, plan::{Step, Vault, is_plain, variable}, values};
+use crate::{
+    Finding, Kind, parse,
+    plan::{Step, Vault, is_plain, variable},
+    values,
+};
 
 pub struct Cargo;
 
@@ -35,7 +39,12 @@ impl Source for Cargo {
         let logout = registry.map_or("cargo logout".into(), |r| format!("cargo logout --registry {r}"));
         let mut steps = if finding.key.ends_with("secret-key") {
             let item = vault.item(&["cargo", "secret-key"]);
-            vec![vault.store(&item, "the secret key"), Step::say("Cargo's support for signing keys is still changing. Set up a credential provider as the Cargo book describes, so the key no longer has to be in the file.")]
+            vec![
+                vault.store(&item, "the secret key"),
+                Step::say(
+                    "Cargo's support for signing keys is still changing. Set up a credential provider as the Cargo book describes, so the key no longer has to be in the file.",
+                ),
+            ]
         } else {
             let name = registry.map_or("CARGO_REGISTRY_TOKEN".into(), |r| variable(&["CARGO_REGISTRIES", r, "TOKEN"]));
             vault.keep_as_variables(&[&name], "cargo publish")
@@ -44,6 +53,8 @@ impl Source for Cargo {
         steps
     }
     fn rotate(&self, _: &Finding) -> Step {
-        Step::say("On the website of the registry (for crates.io: Account Settings, then API Tokens), make a new token, put it into the item and revoke the old one. `cargo logout` does not revoke it.")
+        Step::say(
+            "On the website of the registry (for crates.io: Account Settings, then API Tokens), make a new token, put it into the item and revoke the old one. `cargo logout` does not revoke it.",
+        )
     }
 }

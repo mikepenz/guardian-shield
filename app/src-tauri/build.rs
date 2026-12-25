@@ -12,7 +12,9 @@ fn main() {
     println!("cargo:rustc-link-search=native={out}");
     println!("cargo:rustc-link-search=native={}/usr/lib/swift", String::from_utf8(sdk).unwrap().trim());
     println!("cargo:rustc-link-lib=static=bridge");
-    for f in ["AppKit", "Foundation", "LocalAuthentication", "NetworkExtension", "ServiceManagement", "SystemExtensions", "UserNotifications"] {
+    for f in
+        ["AppKit", "Foundation", "LocalAuthentication", "NetworkExtension", "ServiceManagement", "SystemExtensions", "UserNotifications"]
+    {
         println!("cargo:rustc-link-lib=framework={f}");
     }
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");

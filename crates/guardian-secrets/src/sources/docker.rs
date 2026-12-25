@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, Kind, plan::{Step, Vault, is_plain}, values};
+use crate::{
+    Finding, Kind,
+    plan::{Step, Vault, is_plain},
+    values,
+};
 use serde_json::Value;
 
 pub struct Docker;
@@ -39,16 +43,30 @@ impl Source for Docker {
         };
         let item = vault.item(&["docker", label]);
         vec![
-            vault.store(&item, "a new access token of the registry, or its password (the `auth` value in the file is the encoded login, not the password)"),
-            Step::copy("In ~/.docker/config.json, set this at the top level, so Docker keeps logins in the keychain of macOS. Docker Desktop includes the helper it needs.", "\"credsStore\": \"osxkeychain\""),
+            vault.store(
+                &item,
+                "a new access token of the registry, or its password (the `auth` value in the file is the encoded login, not the password)",
+            ),
+            Step::copy(
+                "In ~/.docker/config.json, set this at the top level, so Docker keeps logins in the keychain of macOS. Docker Desktop includes the helper it needs.",
+                "\"credsStore\": \"osxkeychain\"",
+            ),
             Step::copy("Log out, which removes the login from the file.", format!("docker logout{argument}")),
             match vault {
-                Vault::OnePassword => Step::copy("Log in again with the secret from the vault. Put your own user name in.", format!("op read \"{}\" | docker login{argument} --username YOUR_USERNAME --password-stdin", vault.reference(&item))),
-                Vault::ProtonPass => Step::copy("Log in again. Put your own user name in, and paste the secret from Proton Pass when Docker asks for it. It isn’t shown.", format!("docker login{argument} --username YOUR_USERNAME")),
+                Vault::OnePassword => Step::copy(
+                    "Log in again with the secret from the vault. Put your own user name in.",
+                    format!("op read \"{}\" | docker login{argument} --username YOUR_USERNAME --password-stdin", vault.reference(&item)),
+                ),
+                Vault::ProtonPass => Step::copy(
+                    "Log in again. Put your own user name in, and paste the secret from Proton Pass when Docker asks for it. It isn’t shown.",
+                    format!("docker login{argument} --username YOUR_USERNAME"),
+                ),
             },
         ]
     }
     fn rotate(&self, _: &Finding) -> Step {
-        Step::say("In your account at the registry, revoke the old access token or change the password. The new one belongs in the item, so log in again with it.")
+        Step::say(
+            "In your account at the registry, revoke the old access token or change the password. The new one belongs in the item, so log in again with it.",
+        )
     }
 }

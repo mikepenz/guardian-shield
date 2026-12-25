@@ -1,32 +1,53 @@
 #!/bin/zsh
 # Builds "Guardian Shield.app" into target/: windows, app, network extension, service and command line tool, all signed.
-# Usage: scripts/bundle.sh [--fast]   --fast keeps the last build of the network extension if its files did not change.
+# Usage: scripts/bundle.sh [--fast] [--unsigned] [--skip-frontend]
+#   --fast           keeps the last build of the network extension if its files did not change.
+#   --unsigned       builds everything but signs nothing and needs no Apple account. The release workflow signs the
+#                    result in a separate job that runs none of this code (see docs/releasing.md).
+#   --skip-frontend  does not build the windows; the caller has put them in app/dist already.
 set -e
+fast=0 unsigned=0 frontend=1
+for arg in "$@"; do
+  case $arg in
+    --fast) fast=1 ;;
+    --unsigned) unsigned=1 ;;
+    --skip-frontend) frontend=0 ;;
+    *) print -u2 "unknown option $arg"; exit 2 ;;
+  esac
+done
 cd "${0:h}/.."
 IDENTITY=${IDENTITY:-"Apple Development"}
-APP="target/Guardian Shield.app"
+APP=${APP:-"target/Guardian Shield.app"}
 XC=${XC:-macos/build}
 TEAM=6H5PB3KS9X
 
 # The windows. Packages install and build in a container, never on this Mac.
-container=(container); [[ -x /Library/GuardianShield/bin/guardian ]] && container=(/Library/GuardianShield/bin/guardian container)
-(cd app && $container run --rm -v "$PWD":/work -w /work docker.io/library/node:lts sh -c '{ [ -d node_modules ] || npm ci --ignore-scripts; } && npm run build')
+if (( frontend )); then
+  container=(container); [[ -x /Library/GuardianShield/bin/guardian ]] && container=(/Library/GuardianShield/bin/guardian container)
+  (cd app && $container run --rm -v "$PWD":/work -w /work docker.io/library/node:lts sh -c '{ [ -d node_modules ] || npm ci --ignore-scripts; } && npm run build')
+fi
+[[ -f app/dist/index.html ]] || { print -u2 "app/dist is missing: the windows were not built"; exit 1; }
 
 built=$XC/built
-if [[ $1 != --fast || ! -e $built || -n $(find macos -path macos/build -prune -o -path '*/xcuserdata' -prune -o -type f -newer $built -print) ]]; then
-  xcodebuild -quiet -project macos/GuardianShield.xcodeproj -scheme "Guardian Shield" -configuration Debug -derivedDataPath $XC -allowProvisioningUpdates build
+if (( ! fast )) || [[ ! -e $built ]] || [[ -n $(find macos -path macos/build -prune -o -path '*/xcuserdata' -prune -o -type f -newer $built -print) ]]; then
+  if (( unsigned )); then
+    xcodebuild -quiet -project macos/GuardianShield.xcodeproj -scheme "Guardian Shield" -configuration Debug -derivedDataPath $XC \
+      CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+  else
+    xcodebuild -quiet -project macos/GuardianShield.xcodeproj -scheme "Guardian Shield" -configuration Debug -derivedDataPath $XC -allowProvisioningUpdates build
+  fi
   touch $built
 fi
 host=$(print -l $XC/Build/Products/Debug/*.app(N) | head -1)
 
-scripts/cargo build --release -p guardiand -p guardian-cli & service=$!
-(cd app/src-tauri && cargo build --release ${FEATURES:+--features=$FEATURES}) & app=$!
+scripts/cargo build --locked --release -p guardiand -p guardian-cli & service=$!
+(cd app/src-tauri && cargo build --locked --release ${FEATURES:+--features=$FEATURES}) & app=$!
 wait $service; wait $app
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library"
 cp -R "$host/Contents/Library/SystemExtensions" "$APP/Contents/Library/"
-cp "$host/Contents/embedded.provisionprofile" "$APP/Contents/"
+(( unsigned )) || cp "$host/Contents/embedded.provisionprofile" "$APP/Contents/"
 cp app/src-tauri/target/release/guardian-app "$APP/Contents/MacOS/Guardian Shield"
 cp target/release/guardian target/release/guardiand "$APP/Contents/MacOS/"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -1)
@@ -41,7 +62,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIconName</key><string>AppIcon</string>
 	<key>CFBundleShortVersionString</key><string>$version</string>
-	<key>CFBundleVersion</key><string>$(date +%Y%m%d%H%M)</string>
+	<key>CFBundleVersion</key><string>${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}</string>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSFaceIDUsageDescription</key><string>Confirms that you allow a package.</string>
@@ -52,6 +73,11 @@ cp app/src-tauri/icons/dock-dark.png "$APP/Contents/Resources/"
 xcrun actool app/src-tauri/icons/AppIcon.icon --compile "$APP/Contents/Resources" --app-icon AppIcon --platform macosx --target-device mac \
   --minimum-deployment-target 15.0 --output-partial-info-plist /dev/null --errors --warnings >&2
 [[ -f "$APP/Contents/Resources/Assets.car" && -f "$APP/Contents/Resources/AppIcon.icns" ]]
+
+if (( unsigned )); then
+  echo "$APP (not signed)"
+  exit 0
+fi
 
 # From the inside out. The extension keeps the signature that Xcode gave it.
 sign=(codesign -f -s "$IDENTITY" --options runtime --timestamp=none)

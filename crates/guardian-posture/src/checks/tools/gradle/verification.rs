@@ -1,5 +1,8 @@
 use super::there;
-use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
+use crate::{
+    Check, Mac, Outcome,
+    edit::{Edit, Form},
+};
 use std::io;
 
 pub struct GradleVerification;
@@ -7,10 +10,18 @@ pub struct GradleVerification;
 const NAME: &str = "org.gradle.dependency.verification";
 
 impl Check for GradleVerification {
-    fn id(&self) -> &'static str { "tools-gradle-verification" }
-    fn title(&self) -> &'static str { "Dependency verification of Gradle" }
-    fn why(&self) -> &'static str { "In projects that record checksums, verification stops a dependency whose file was swapped." }
-    fn applies(&self, mac: &Mac) -> bool { there(mac) }
+    fn id(&self) -> &'static str {
+        "tools-gradle-verification"
+    }
+    fn title(&self) -> &'static str {
+        "Dependency verification of Gradle"
+    }
+    fn why(&self) -> &'static str {
+        "In projects that record checksums, verification stops a dependency whose file was swapped."
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        there(mac)
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let text = mac.read_home(".gradle/gradle.properties")?.unwrap_or_default();

@@ -80,7 +80,9 @@ impl Form {
             Self::Npmrc => npmrc(text).collect(),
             Self::Yaml => yaml(text).0,
             Self::Toml(_) => toml(text).0,
-            Self::Properties | Self::Words => text.lines().filter(|l| !l.trim().is_empty() && !self.sets(l, name)).map(|l| (l.to_owned(), String::new())).collect(),
+            Self::Properties | Self::Words => {
+                text.lines().filter(|l| !l.trim().is_empty() && !self.sets(l, name)).map(|l| (l.to_owned(), String::new())).collect()
+            }
         };
         all.into_iter().filter(|(n, _)| *n != full).collect()
     }
@@ -97,7 +99,8 @@ impl Edit {
         let line = line.trim();
         let value = line[self.name.len()..].trim_start_matches([' ', '\t', '=', ':']);
         let bare = value.trim_matches(['"', '\'']);
-        let usual = ["true", "false", "on", "off", "lenient", "allow"].contains(&bare) || (bare.len() <= 12 && bare.starts_with(|c: char| c.is_ascii_digit()));
+        let usual = ["true", "false", "on", "off", "lenient", "allow"].contains(&bare)
+            || (bare.len() <= 12 && bare.starts_with(|c: char| c.is_ascii_digit()));
         if usual { line.to_owned() } else { format!("{}…", &line[..line.len() - value.len()]) }
     }
 
@@ -116,7 +119,8 @@ impl Edit {
             } else if matches!(self.form, Form::Toml(wanted) if wanted != present) || !self.form.sets(line, self.name) {
             } else {
                 // A value over several lines would lose only its first one.
-                if line.contains(['[', '{', '|', '>']) || line.contains("\"\"\"") || line.contains("'''") || line.trim_end().ends_with('\\') {
+                if line.contains(['[', '{', '|', '>']) || line.contains("\"\"\"") || line.contains("'''") || line.trim_end().ends_with('\\')
+                {
                     return None;
                 }
                 place = Some(lines.len());
@@ -149,7 +153,14 @@ impl Edit {
 /// No more edits are made than it takes, so a longer wait of a person is not made shorter.
 pub fn plan(mac: &Mac, check: &dyn Check) -> (Vec<Change>, Vec<Shown>) {
     let (mut changes, mut shown): (Vec<Change>, Vec<Shown>) = Default::default();
-    let mut then = Mac { changed: HashMap::new(), root: mac.root.clone(), ask: mac.ask, home: mac.home.clone(), programs: mac.programs.clone(), wait: mac.wait };
+    let mut then = Mac {
+        changed: HashMap::new(),
+        root: mac.root.clone(),
+        ask: mac.ask,
+        home: mac.home.clone(),
+        programs: mac.programs.clone(),
+        wait: mac.wait,
+    };
     for edit in check.edits(mac) {
         let Some(file) = mac.home(edit.file) else { break };
         let before = match fs::read_to_string(mac.path(&file)) {
@@ -164,7 +175,11 @@ pub fn plan(mac: &Mac, check: &dyn Check) -> (Vec<Change>, Vec<Shown>) {
             Form::Toml(t) if !t.is_empty() => format!(" [{t}]"),
             _ => String::new(),
         };
-        shown.push(Shown { file: format!("~/{}{table}", edit.file), remove, add: edit.value.as_deref().map(|v| edit.form.line(edit.name, v)).into_iter().collect() });
+        shown.push(Shown {
+            file: format!("~/{}{table}", edit.file),
+            remove,
+            add: edit.value.as_deref().map(|v| edit.form.line(edit.name, v)).into_iter().collect(),
+        });
         then.changed.insert(file.clone(), after.clone());
         match changes.iter_mut().find(|c| c.file == file) {
             Some(change) => change.after = after,
@@ -197,7 +212,12 @@ mod tests {
             (Form::Words, Some("true"), "wait false\n", "wait true\n"),
             (Form::Toml(""), Some("3"), "a = 1\n[t]\nwait = 1\n", "a = 1\nwait = 3\n[t]\nwait = 1\n"),
             (Form::Toml(""), Some("3"), "a = 1", "a = 1\nwait = 3\n"),
-            (Form::Toml("t"), Some("3"), "wait = 1\n[t] # mine\na = 1\n[u]\nwait = 2\n", "wait = 1\n[t] # mine\nwait = 3\na = 1\n[u]\nwait = 2\n"),
+            (
+                Form::Toml("t"),
+                Some("3"),
+                "wait = 1\n[t] # mine\na = 1\n[u]\nwait = 2\n",
+                "wait = 1\n[t] # mine\nwait = 3\na = 1\n[u]\nwait = 2\n",
+            ),
             (Form::Toml("t"), Some("3"), "[t]\nwait = 1\n", "[t]\nwait = 3\n"),
             (Form::Toml("t"), Some("3"), "[u]\na = 1", "[u]\na = 1\n\n[t]\nwait = 3\n"),
             (Form::Toml("t"), Some("3"), "", "[t]\nwait = 3\n"),

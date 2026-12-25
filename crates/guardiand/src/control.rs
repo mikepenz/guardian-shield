@@ -6,7 +6,10 @@ use crate::{
     commits, exceptions,
     health::{Health, STATE},
 };
-use guardian_core::{DAY, Store, store::{Stopped, acting}};
+use guardian_core::{
+    DAY, Store,
+    store::{Stopped, acting},
+};
 use guardian_proxy::{Error, now, sync::INTERVAL};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -20,23 +23,46 @@ use tokio::{
 #[serde(tag = "command", rename_all = "kebab-case")]
 enum Question {
     Status,
-    Vulnerabilities { project: Option<String> },
+    Vulnerabilities {
+        project: Option<String>,
+    },
     /// Blocks, alerts and new packages since a moment, by default for one day.
-    WhatsNew { since: Option<i64> },
+    WhatsNew {
+        since: Option<i64>,
+    },
     /// Why a version was refused, and what to use instead.
-    Explain { ecosystem: String, package: String, version: String },
+    Explain {
+        ecosystem: String,
+        package: String,
+        version: String,
+    },
     /// Puts something that waits in front of the person, who alone can allow it.
-    RequestApproval { ecosystem: String, package: String, version: String, reason: String },
+    RequestApproval {
+        ecosystem: String,
+        package: String,
+        version: String,
+        reason: String,
+    },
     /// What was changed, when and by whom.
-    Audit { since: Option<i64> },
+    Audit {
+        since: Option<i64>,
+    },
     /// The last lines of the log.
-    Logs { lines: usize },
+    Logs {
+        lines: usize,
+    },
     /// Only for root.
     ResetConfirmation,
     /// What the check before a commit stopped, for the person to see.
-    CommitStopped { repository: String, findings: Vec<Stopped> },
+    CommitStopped {
+        repository: String,
+        findings: Vec<Stopped>,
+    },
     /// Asks the person to let something through that stopped a commit. Only the person can.
-    AskCommit { id: String, reason: String },
+    AskCommit {
+        id: String,
+        reason: String,
+    },
 }
 
 pub async fn serve(listener: UnixListener, health: Arc<Health>) {
@@ -122,7 +148,9 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
                 "open_alerts": count("SELECT COUNT(*) FROM alert WHERE done = ?1", 0)?,
             })
         }
-        Question::Vulnerabilities { project } => json!({ "vulnerabilities": crate::app::findings(store, project.as_deref())?, "folders": store.folders()? }),
+        Question::Vulnerabilities { project } => {
+            json!({ "vulnerabilities": crate::app::findings(store, project.as_deref())?, "folders": store.folders()? })
+        }
         Question::WhatsNew { since } => {
             store.flush();
             let since = since.unwrap_or(now() - DAY);
@@ -152,7 +180,10 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
         Question::AskCommit { id, reason } => {
             asked_lately(store)?;
             commits::ask(store, &id, &reason)?;
-            store.audit("request", &format!("a commit with {id}: {}", reason.chars().filter(|c| !c.is_control()).take(200).collect::<String>()))?;
+            store.audit(
+                "request",
+                &format!("a commit with {id}: {}", reason.chars().filter(|c| !c.is_control()).take(200).collect::<String>()),
+            )?;
             json!({ "asked": true, "next": "A person has to allow it in Guardian Shield under Secrets > Commits. Do not try to get around the check." })
         }
         Question::Explain { ecosystem, package, version } => crate::app::explain(store, &ecosystem, &package, &version)?,

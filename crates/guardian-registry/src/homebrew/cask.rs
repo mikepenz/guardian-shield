@@ -40,7 +40,9 @@ pub(super) fn installed(path: &str, body: &[u8]) -> Option<Pin> {
 
 /// The ending of a file name, which versions do not have: a short word, not a number.
 fn without_ending(name: &str) -> &str {
-    let ending = |e: &str| e == "7z" || (e.len() <= 8 && e.starts_with(|c: char| c.is_ascii_alphabetic()) && e.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let ending = |e: &str| {
+        e == "7z" || (e.len() <= 8 && e.starts_with(|c: char| c.is_ascii_alphabetic()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
     match name.rsplit_once('.') {
         Some((before, last)) if ending(last) => before.strip_suffix(".tar").unwrap_or(before),
         _ => name,
@@ -94,7 +96,11 @@ pub(super) fn listed(body: &[u8]) -> Vec<Listed> {
                 digests.push(digest.clone());
             }
         }
-        all.extend(versions.into_iter().map(|(version, sha256)| Listed { package: format!("{PREFIX}{}", app.token), version: version.into(), sha256 }));
+        all.extend(versions.into_iter().map(|(version, sha256)| Listed {
+            package: format!("{PREFIX}{}", app.token),
+            version: version.into(),
+            sha256,
+        }));
     }
     all
 }
@@ -127,15 +133,28 @@ mod tests {
         let own = [pin("cask/someone/tap/live", "0.5")];
         assert_eq!(downloaded("live--0.5.tar.gz", &own), Some(pin("cask/someone/tap/live", "0.5")));
         assert_eq!(downloaded("live--0.6.tar.gz", &own), Some(pin("cask/live", "0.6")));
-        assert_eq!(downloaded("live--0.5.zip", &[pin("cask/live", "0.5"), pin("cask/someone/tap/live", "0.5")]), Some(pin("cask/live", "0.5")));
+        assert_eq!(
+            downloaded("live--0.5.zip", &[pin("cask/live", "0.5"), pin("cask/someone/tap/live", "0.5")]),
+            Some(pin("cask/live", "0.5"))
+        );
     }
 
     #[test]
     fn reads_receipts() {
         let receipt = |tap: &str| format!(r#"{{"source":{{"tap":"{tap}","version":"1,2"}},"time":1}}"#);
-        assert_eq!(installed("blender/.metadata/INSTALL_RECEIPT.json", receipt("homebrew/cask").as_bytes()), Some(pin("cask/blender", "1,2")));
-        assert_eq!(installed("live/.metadata/INSTALL_RECEIPT.json", receipt("someone/tap").as_bytes()), Some(pin("cask/someone/tap/live", "1,2")));
-        for (path, body) in [("a/1/INSTALL_RECEIPT.json", receipt("x/y")), ("a/.metadata/INSTALL_RECEIPT.json", "{}".into()), ("a/.metadata/config.json", receipt("x/y"))] {
+        assert_eq!(
+            installed("blender/.metadata/INSTALL_RECEIPT.json", receipt("homebrew/cask").as_bytes()),
+            Some(pin("cask/blender", "1,2"))
+        );
+        assert_eq!(
+            installed("live/.metadata/INSTALL_RECEIPT.json", receipt("someone/tap").as_bytes()),
+            Some(pin("cask/someone/tap/live", "1,2"))
+        );
+        for (path, body) in [
+            ("a/1/INSTALL_RECEIPT.json", receipt("x/y")),
+            ("a/.metadata/INSTALL_RECEIPT.json", "{}".into()),
+            ("a/.metadata/config.json", receipt("x/y")),
+        ] {
             assert_eq!(installed(path, body.as_bytes()), None, "{path}");
         }
         assert_eq!(page("cask/blender"), Some("https://formulae.brew.sh/cask/blender".into()));
@@ -151,8 +170,15 @@ mod tests {
             r#"[{{"token":"one","version":"2","sha256":"{a}","url":"https://x","variations":{{"old":{{"sha256":"{b}"}},"older":{{"version":"1","sha256":"{c}"}},"same":{{"url":"y"}}}},
                "language_variations":[{{"sha256":"{c}"}}]}},{{"token":"two","version":"latest","sha256":"no_check"}},{{"token":"three","version":null,"sha256":null}}]"#
         );
-        let entry = |package: &str, version: &str, sha256: &[&String]| Listed { package: package.into(), version: version.into(), sha256: sha256.iter().map(|d| (*d).clone()).collect() };
-        assert_eq!(listed(body.as_bytes()), [entry("cask/one", "1", &[&c]), entry("cask/one", "2", &[&a, &b, &c]), entry("cask/two", "latest", &[])]);
+        let entry = |package: &str, version: &str, sha256: &[&String]| Listed {
+            package: package.into(),
+            version: version.into(),
+            sha256: sha256.iter().map(|d| (*d).clone()).collect(),
+        };
+        assert_eq!(
+            listed(body.as_bytes()),
+            [entry("cask/one", "1", &[&c]), entry("cask/one", "2", &[&a, &b, &c]), entry("cask/two", "latest", &[])]
+        );
         assert_eq!(listed(b"{}"), []);
     }
 }

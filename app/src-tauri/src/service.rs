@@ -96,7 +96,9 @@ pub async fn ask(command: Value) -> Result<Value> {
 
 /// The last lines of the service's log. The command line tool can ask for them too.
 pub async fn logs(lines: usize) -> Result<String> {
-    let answer = tauri::async_runtime::spawn_blocking(move || send(&json!({ "command": "logs", "lines": lines }), "control.sock")).await.map_err(|e| e.to_string())??;
+    let answer = tauri::async_runtime::spawn_blocking(move || send(&json!({ "command": "logs", "lines": lines }), "control.sock"))
+        .await
+        .map_err(|e| e.to_string())??;
     Ok(answer["lines"].as_str().unwrap_or_default().to_owned())
 }
 
@@ -198,7 +200,11 @@ pub async fn confirm_with(way: &str) -> Result<Value> {
                 return Err("unknown variant: pin".into());
             }
             let how = confirm("change what you confirm with").await?;
-            let new = crate::bridge::call("new-pin", "At least 6 characters, and not the password of this Mac. If you forget it, an administrator can remove it.").await?;
+            let new = crate::bridge::call(
+                "new-pin",
+                "At least 6 characters, and not the password of this Mac. If you forget it, an administrator can remove it.",
+            )
+            .await?;
             (Value::Null, new.into(), how)
         }
         "password" => (Value::Null, Value::Null, confirm("accept the password of this Mac").await?),

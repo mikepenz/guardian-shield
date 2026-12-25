@@ -23,14 +23,28 @@ const GRADLE: Cache = Cache { folder: ".gradle/caches/modules-2/files-2.1", dept
 const M2: Cache = Cache { folder: ".m2/repository", depth: 16, read: Read::Named("_remote.repositories") };
 
 impl Ecosystem for Maven {
-    fn id(&self) -> &'static str { "maven" }
-    fn name(&self) -> &'static str { "Gradle" }
-    fn shown_at_first(&self) -> bool { true }
-    fn osv(&self) -> &'static str { "Maven" }
-    fn hosts(&self) -> &'static [&'static str] { &["repo.maven.apache.org", "repo1.maven.org", "dl.google.com", "plugins.gradle.org"] }
-    fn root(&self) -> (&'static str, &'static str) { ("repo1.maven.org", "/maven2/") }
+    fn id(&self) -> &'static str {
+        "maven"
+    }
+    fn name(&self) -> &'static str {
+        "Gradle"
+    }
+    fn shown_at_first(&self) -> bool {
+        true
+    }
+    fn osv(&self) -> &'static str {
+        "Maven"
+    }
+    fn hosts(&self) -> &'static [&'static str] {
+        &["repo.maven.apache.org", "repo1.maven.org", "dl.google.com", "plugins.gradle.org"]
+    }
+    fn root(&self) -> (&'static str, &'static str) {
+        ("repo1.maven.org", "/maven2/")
+    }
     /// Google serves the same repository twice.
-    fn usual_path(&self, host: &str, path: &str) -> Option<String> { (host == "dl.google.com").then(|| path.strip_prefix("/android/maven2/"))?.map(|p| format!("{}{p}", base(host))) }
+    fn usual_path(&self, host: &str, path: &str) -> Option<String> {
+        (host == "dl.google.com").then(|| path.strip_prefix("/android/maven2/"))?.map(|p| format!("{}{p}", base(host)))
+    }
     fn page(&self, package: &str, version: &str) -> String {
         let (group, name) = package.split_once(':').unwrap_or((package, ""));
         if name.ends_with(".gradle.plugin") {
@@ -38,20 +52,33 @@ impl Ecosystem for Maven {
         }
         // Google's website finds packages by the part after the hash.
         if ["androidx.", "com.android.", "com.google.android.", "com.google.firebase"].iter().any(|g| group.starts_with(g)) {
-            return format!("https://maven.google.com/web/index.html#{}", &crate::address("", &[&[group, name, version].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(":")])[1..]);
+            return format!(
+                "https://maven.google.com/web/index.html#{}",
+                &crate::address("", &[&[group, name, version].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(":")])[1..]
+            );
         }
         crate::address("https://central.sonatype.com/artifact", &[group, name, version])
     }
-    fn manifests(&self) -> &'static [&'static str] { &["settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle", "pom.xml"] }
-    fn compare(&self, a: &str, b: &str) -> Ordering { compare(a, b) }
+    fn manifests(&self) -> &'static [&'static str] {
+        &["settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle", "pom.xml"]
+    }
+    fn compare(&self, a: &str, b: &str) -> Ordering {
+        compare(a, b)
+    }
     fn is_preview(&self, version: &str) -> bool {
         // `33.5.0-jre` and `1.0.Final` are normal releases.
         let v = version.to_ascii_lowercase();
         ["alpha", "beta", "-rc", ".rc", ".cr", "-cr", "snapshot", "-m", ".m", "preview", "eap", "dev"].iter().any(|w| {
-            v.match_indices(w).any(|(i, _)| w.len() > 2 && !w.starts_with(['-', '.']) || v[i + w.len()..].starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '.')) || v.len() == i + w.len())
+            v.match_indices(w).any(|(i, _)| {
+                w.len() > 2 && !w.starts_with(['-', '.'])
+                    || v[i + w.len()..].starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '.'))
+                    || v.len() == i + w.len()
+            })
         })
     }
-    fn publisher(&self, package: &str) -> String { package.split_once(':').map_or_else(|| package.into(), |(group, _)| format!("{group}:*")) }
+    fn publisher(&self, package: &str) -> String {
+        package.split_once(':').map_or_else(|| package.into(), |(group, _)| format!("{group}:*"))
+    }
 
     fn classify(&self, host: &str, path: &str) -> Request {
         // dl.google.com also serves Chrome, Android Studio and more.
@@ -72,12 +99,16 @@ impl Ecosystem for Maven {
             };
             return match &parts[..parts.len() - 1] {
                 [.., last] if last.ends_with("-SNAPSHOT") => Request::Other,
-                [group @ .., artifact] if !group.is_empty() => Request::Listing { package: format!("{}:{artifact}", group.join(".")), checksum },
+                [group @ .., artifact] if !group.is_empty() => {
+                    Request::Listing { package: format!("{}:{artifact}", group.join(".")), checksum }
+                }
                 _ => Request::Other,
             };
         }
         match &parts[..] {
-            [group @ .., artifact, version, file] if !group.is_empty() && file.strip_prefix(artifact).is_some_and(|f| f.starts_with('-')) => {
+            [group @ .., artifact, version, file]
+                if !group.is_empty() && file.strip_prefix(artifact).is_some_and(|f| f.starts_with('-')) =>
+            {
                 Request::Artifact { package: format!("{}:{artifact}", group.join(".")), version: (*version).into(), file: (*file).into() }
             }
             _ if PACKAGES.iter().any(|p| file.ends_with(p)) => Request::Unrecognized,
@@ -92,23 +123,36 @@ impl Ecosystem for Maven {
             Registry { name: "Gradle plugins", hosts: &["plugins.gradle.org"] },
         ]
     }
-    fn mirror_path(&self, host: &str, path: &str) -> Option<String> { path.strip_prefix(base(host)).map(str::to_owned) }
+    fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
+        path.strip_prefix(base(host)).map(str::to_owned)
+    }
 
-    fn signed_by(&self) -> Option<&'static str> { Some("Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.") }
+    fn signed_by(&self) -> Option<&'static str> {
+        Some(
+            "Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.",
+        )
+    }
     fn signature_path(&self, path: &str) -> Option<String> {
         let path = path.split(['?', '#']).next().unwrap_or(path);
         let side = [".asc", ".md5", ".sha1", ".sha256", ".sha512", ".sigstore", ".sigstore.json"].iter().any(|s| path.ends_with(s));
         (!side).then(|| format!("{path}.asc"))
     }
 
-    fn is_package(&self, file: &str) -> bool { PACKAGES.iter().any(|p| file.ends_with(p)) && !file.ends_with(".pom") && !file.ends_with(".module") }
-    fn listing_url(&self, _package: &str) -> Option<(&'static str, String)> { None }
-    fn dates(&self) -> Dates { Dates::Probe }
+    fn is_package(&self, file: &str) -> bool {
+        PACKAGES.iter().any(|p| file.ends_with(p)) && !file.ends_with(".pom") && !file.ends_with(".module")
+    }
+    fn listing_url(&self, _package: &str) -> Option<(&'static str, String)> {
+        None
+    }
+    fn dates(&self) -> Dates {
+        Dates::Probe
+    }
     fn probe_path(&self, path: &str, package: &str, version: &str) -> Option<String> {
         let (group, artifact) = package.split_once(':')?;
         let base = ["/dl/android/maven2/", "/m2/", "/maven2/"].into_iter().find(|b| path.starts_with(b))?;
         // Versions come from a document, so make sure they stay one part of the path.
-        (safe(group) && safe(artifact) && safe(version)).then(|| format!("{base}{}/{artifact}/{version}/{artifact}-{version}.pom", group.replace('.', "/")))
+        (safe(group) && safe(artifact) && safe(version))
+            .then(|| format!("{base}{}/{artifact}/{version}/{artifact}-{version}.pom", group.replace('.', "/")))
     }
 
     fn parse(&self, body: &[u8]) -> Option<Listing> {
@@ -139,13 +183,25 @@ impl Ecosystem for Maven {
         Some(out.into_bytes())
     }
 
-    fn is_settings(&self, file: &str) -> bool { repositories::is_settings(file) }
-    fn hidden_settings(&self) -> &'static [&'static str] { repositories::HIDDEN }
-    fn home_settings(&self) -> &'static [&'static str] { repositories::HOME }
-    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
-    fn forwarders(&self) -> &'static [&'static str] { &["maven.google.com"] }
+    fn is_settings(&self, file: &str) -> bool {
+        repositories::is_settings(file)
+    }
+    fn hidden_settings(&self) -> &'static [&'static str] {
+        repositories::HIDDEN
+    }
+    fn home_settings(&self) -> &'static [&'static str] {
+        repositories::HOME
+    }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> {
+        repositories::repositories(file, body)
+    }
+    fn forwarders(&self) -> &'static [&'static str] {
+        &["maven.google.com"]
+    }
 
-    fn lockfiles(&self) -> &'static [&'static str] { &["gradle.lockfile", "buildscript-gradle.lockfile", "verification-metadata.xml"] }
+    fn lockfiles(&self) -> &'static [&'static str] {
+        &["gradle.lockfile", "buildscript-gradle.lockfile", "verification-metadata.xml"]
+    }
     fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> {
         let text = std::str::from_utf8(body).unwrap_or_default();
         let mut pins: Vec<Pin> = if file == "verification-metadata.xml" {
@@ -168,20 +224,31 @@ impl Ecosystem for Maven {
 
     // A version counts when a package file of it was downloaded. Descriptions are also fetched for versions that are never
     // used, so a version with only a .pom or .module is left out, and with it BOMs and parents, which hold no code.
-    fn caches(&self) -> &'static [Cache] { &[GRADLE, M2] }
+    fn caches(&self) -> &'static [Cache] {
+        &[GRADLE, M2]
+    }
     fn cached(&self, cache: &Cache, path: &str, body: &[u8]) -> Option<Pin> {
         let is_code = |file: &str| self.is_package(file) && !file.ends_with("-sources.jar") && !file.ends_with("-javadoc.jar");
         if *cache == M2 {
             // Maven notes next to each download where it came from. Publishing on this Mac names no repository,
             // or leaves no note at all.
             let mut parts = path.rsplitn(4, '/');
-            let ("_remote.repositories", version, artifact, group) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?) else { return None };
-            let downloaded = |line: &str| line.trim_end().strip_suffix('=').and_then(|l| l.split_once('>')).is_some_and(|(file, from)| !from.is_empty() && is_code(file));
+            let ("_remote.repositories", version, artifact, group) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?) else {
+                return None;
+            };
+            let downloaded = |line: &str| {
+                line.trim_end()
+                    .strip_suffix('=')
+                    .and_then(|l| l.split_once('>'))
+                    .is_some_and(|(file, from)| !from.is_empty() && is_code(file))
+            };
             std::str::from_utf8(body).ok()?.lines().any(downloaded).then(|| pin(&group.replace('/', "."), artifact, version))?
         } else {
             let mut parts = path.split('/');
             match (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) {
-                (Some(group), Some(artifact), Some(version), Some(_hash), Some(file), None) if is_code(file) => pin(group, artifact, version),
+                (Some(group), Some(artifact), Some(version), Some(_hash), Some(file), None) if is_code(file) => {
+                    pin(group, artifact, version)
+                }
                 _ => None,
             }
         }
@@ -328,11 +395,17 @@ mod tests {
     fn requests() {
         let c = |h, p| crate::classify(&Maven, h, p);
         let core = "/dl/android/maven2/androidx/core/core/1.13.0/core-1.13.0.aar";
-        assert_eq!(c("dl.google.com", core), Request::Artifact { package: "androidx.core:core".into(), version: "1.13.0".into(), file: "core-1.13.0.aar".into() });
+        assert_eq!(
+            c("dl.google.com", core),
+            Request::Artifact { package: "androidx.core:core".into(), version: "1.13.0".into(), file: "core-1.13.0.aar".into() }
+        );
         assert_eq!(c("dl.google.com", "/chrome/mac/googlechrome.dmg"), Request::Other);
         assert_eq!(Maven.usual_path("dl.google.com", &core[3..]).as_deref(), Some(core), "Google has a second address for the same files");
         assert_eq!((Maven.usual_path("dl.google.com", core), Maven.usual_path("repo1.maven.org", &core[3..])), (None, None));
-        assert_eq!(c("repo1.maven.org", "/maven2/org/slf4j/slf4j-api/maven-metadata.xml.sha1"), Request::Listing { package: "org.slf4j:slf4j-api".into(), checksum: Some(Algorithm::Sha1) });
+        assert_eq!(
+            c("repo1.maven.org", "/maven2/org/slf4j/slf4j-api/maven-metadata.xml.sha1"),
+            Request::Listing { package: "org.slf4j:slf4j-api".into(), checksum: Some(Algorithm::Sha1) }
+        );
         assert_eq!(c("repo1.maven.org", "/maven2/a/b/1-SNAPSHOT/maven-metadata.xml"), Request::Other);
         assert_eq!(c("repo1.maven.org", "/maven2/evil.jar"), Request::Unrecognized);
         assert_eq!(Maven.probe_path("/m2/a/b/maven-metadata.xml", "a.x:b", "1").unwrap(), "/m2/a/x/b/1/b-1.pom");
@@ -351,7 +424,8 @@ mod tests {
 
     #[test]
     fn maven_version_order() {
-        let sorted = ["1.0-alpha1", "1.0-alpha2", "1.0-beta1", "1.0-m1", "1.0-rc1", "1.0-SNAPSHOT", "1.0", "1.0-sp1", "1.0.1", "1.2", "1.10", "2.0"];
+        let sorted =
+            ["1.0-alpha1", "1.0-alpha2", "1.0-beta1", "1.0-m1", "1.0-rc1", "1.0-SNAPSHOT", "1.0", "1.0-sp1", "1.0.1", "1.2", "1.10", "2.0"];
         for w in sorted.windows(2) {
             assert_eq!(compare(w[0], w[1]), Ordering::Less, "{} < {}", w[0], w[1]);
         }

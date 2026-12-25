@@ -46,7 +46,12 @@ pub struct Assignment<'a> {
 impl Assignment<'_> {
     /// Takes all or part of its value from a variable or a command.
     pub fn is_expanded(&self) -> bool {
-        !self.literal && self.value.split('$').skip(1).any(|after| after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '{' | '(')))
+        !self.literal
+            && self
+                .value
+                .split('$')
+                .skip(1)
+                .any(|after| after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '{' | '(')))
     }
 }
 

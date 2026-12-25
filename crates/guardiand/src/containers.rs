@@ -17,7 +17,11 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::{net::TcpListener, sync::{Notify, watch}, task::JoinSet};
+use tokio::{
+    net::TcpListener,
+    sync::{Notify, watch},
+    task::JoinSet,
+};
 
 /// The rule set of macOS itself includes everything below this name.
 const RULES: &str = "com.apple/guardian-shield";
@@ -51,7 +55,10 @@ impl Network {
     }
     /// `plain` are the ports where packages could be asked for without encryption.
     fn rules(&self, plain: &BTreeSet<u16>) -> String {
-        let (g, net) = (self.gateway, format!("{}/{}", Ipv4Addr::from_bits(self.gateway.to_bits() & (u32::MAX << (32 - self.bits.clamp(1, 32)))), self.bits));
+        let (g, net) = (
+            self.gateway,
+            format!("{}/{}", Ipv4Addr::from_bits(self.gateway.to_bits() & (u32::MAX << (32 - self.bits.clamp(1, 32)))), self.bits),
+        );
         let one = |port: u16, to: u16| format!("rdr pass inet proto tcp from {net} to ! {net} port {port} -> {g} port {to}\n");
         std::iter::once(one(443, PORT)).chain(plain.iter().filter(|p| **p != 443).map(|p| one(*p, PLAIN))).collect()
     }
@@ -115,7 +122,13 @@ fn is_public(ip: IpAddr) -> bool {
         IpAddr::V4(ip) => {
             let [a, b, ..] = ip.octets();
             // 100.64 is shared by providers and used by private networks.
-            !(ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_multicast() || a == 0 || a >= 240 || (a == 100 && b & 0xc0 == 64))
+            !(ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_multicast()
+                || a == 0
+                || a >= 240
+                || (a == 100 && b & 0xc0 == 64))
         }
         // Only this range is given out for the internet.
         IpAddr::V6(ip) => ip.segments()[0] & 0xe000 == 0x2000,
@@ -131,7 +144,10 @@ pub fn destination(peer: SocketAddr) -> Option<SocketAddr> {
 fn find_destination(states: &str, peer: SocketAddr) -> Option<SocketAddr> {
     let peer = peer.to_string();
     states.lines().filter(|l| l.split_whitespace().any(|w| w == peer)).find_map(|l| {
-        l.split_whitespace().filter(|w| *w != peer).filter_map(|w| w.trim_matches(['(', ')']).parse::<SocketAddr>().ok()).find(|a| ![PORT, PLAIN].contains(&a.port()))
+        l.split_whitespace()
+            .filter(|w| *w != peer)
+            .filter_map(|w| w.trim_matches(['(', ')']).parse::<SocketAddr>().ok())
+            .find(|a| ![PORT, PLAIN].contains(&a.port()))
     })
 }
 
@@ -321,7 +337,13 @@ impl Machines {
     }
 }
 
-async fn apply<F>(filter: &Filter, networks: &[Network], plain: &BTreeSet<u16>, serve: &impl Fn(TcpListener, Network, bool) -> F, tasks: &mut JoinSet<()>) -> Result<(), Error>
+async fn apply<F>(
+    filter: &Filter,
+    networks: &[Network],
+    plain: &BTreeSet<u16>,
+    serve: &impl Fn(TcpListener, Network, bool) -> F,
+    tasks: &mut JoinSet<()>,
+) -> Result<(), Error>
 where
     F: Future<Output = ()> + Send + 'static,
 {
@@ -409,7 +431,11 @@ fn mounts(list: &Value) -> HashMap<IpAddr, String> {
     let mut found = HashMap::new();
     for c in list.as_array().into_iter().flatten() {
         let mounts = c["configuration"]["mounts"].as_array().into_iter().flatten();
-        let folders: Vec<&Path> = mounts.filter(|m| m["type"].get("virtiofs").is_some()).filter_map(|m| m["source"].as_str().map(Path::new)).filter(|p| !p.starts_with("/Library")).collect();
+        let folders: Vec<&Path> = mounts
+            .filter(|m| m["type"].get("virtiofs").is_some())
+            .filter_map(|m| m["source"].as_str().map(Path::new))
+            .filter(|p| !p.starts_with("/Library"))
+            .collect();
         let project = folders.iter().find_map(|p| crate::process::project(p)).or_else(|| folders.first().map(|p| p.to_path_buf()));
         let networks = [&c["networks"], &c["status"]["networks"]].into_iter().filter_map(Value::as_array).flatten();
         for address in networks.filter_map(|n| n["ipv4Address"].as_str().or_else(|| n["address"].as_str())) {
@@ -527,7 +553,22 @@ mod tests {
         for ip in ["1.1.1.1", "100.128.0.1", "2606:4700::1111", "::ffff:1.1.1.1"] {
             assert!(is_public(ip.parse().unwrap()), "{ip}");
         }
-        for ip in ["127.0.0.1", "0.0.0.0", "10.0.0.1", "192.168.64.1", "172.20.0.1", "169.254.169.254", "100.64.0.1", "224.0.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fd00::1", "::ffff:127.0.0.1"] {
+        for ip in [
+            "127.0.0.1",
+            "0.0.0.0",
+            "10.0.0.1",
+            "192.168.64.1",
+            "172.20.0.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+            "::",
+            "fe80::1",
+            "fd00::1",
+            "::ffff:127.0.0.1",
+        ] {
             assert!(!is_public(ip.parse().unwrap()), "{ip}");
         }
         assert!(public("localhost", 443).await.is_none());

@@ -12,7 +12,7 @@
   import { accent, ACCENTS, setAccent } from '../lib/accent.svelte';
   import { glide } from '../lib/motion';
   import { act, app, fail, go, inspect, isOff, outdated, refresh, showEarly, toast, trust, turnOn, update } from '../lib/state.svelte';
-  import { ago, clock } from '../lib/text';
+  import { ago, clock, span } from '../lib/text';
 
   let s = $state<Settings | null>(null);
   let failed = $state(false);
@@ -62,6 +62,10 @@
   // Google publishes these itself, and only its own repository serves them.
   const GOOGLE = ['androidx.*', 'com.google.*'];
   const google = $derived(!!s && GOOGLE.every((g) => s!.trusted.some((t) => t.ecosystem === 'maven' && t.pattern === g)));
+  const offerGoogle = $derived(google || !!app.data?.lanes.some((l) => l.id === 'maven'));
+  // The switch stands for both of its patterns, so they are not listed again.
+  const trusted = $derived(s?.trusted.filter((t) => !(google && t.ecosystem === 'maven' && GOOGLE.includes(t.pattern))) ?? []);
+  const until = (a: Settings['approvals'][number]) => (a.expires ? `until ${clock(a.expires)}` : a.old_enough_at ? `would wait another ${span(a.old_enough_at - (app.data?.now ?? Date.now() / 1000))}. Then this is removed.` : '');
   async function trustGoogle() {
     if (!google) return trust('maven', 'Google', GOOGLE);
     for (const pattern of GOOGLE) if (!(await act('Google’s new versions wait again', 'untrust', { ecosystem: 'maven', pattern }))) return;
@@ -118,25 +122,25 @@
         <span class="m"><b>New versions wait</b><small>{s.min_age ? 'Malware is usually found within days' : 'Turned off. New malware can come through before anyone knows it.'}</small></span>
         <Seg label="Minimum age" value={own ? -1 : s.min_age} options={ages} pick={(n) => (n < 0 ? custom() : setAge(n))} />
       </div>
-      {#if google || app.data?.lanes.some((l) => l.id === 'maven')}<div class="row"><span class="m"><b>Trust Google</b><small>androidx.* and com.google.* skip the wait</small></span>{@render toggle(google, 'Trust Google', trustGoogle)}</div>{/if}
       {#each slow as c (c.ecosystem)}<Choices title="{c.name} waits too" text="Off because it can’t install older versions. With this on, an update fails until its wait is over or you allow it." all={[c]} one={() => act('Saved', 'set', { key: `wait:${c.ecosystem}`, value: c.on ? 0 : 1 })} />{/each}
       <div class="row"><span class="m"><b>Block critical known problems</b><small>Off means they come through and are listed</small></span>{@render toggle(s.block_critical, 'Block critical known problems', () => act('Saved', 'set', { key: 'block_critical', value: s!.block_critical ? 0 : 1 }))}</div>
       {#if s.require_https !== undefined}<div class="row"><span class="m"><b>Require https</b><small>{s.require_https ? 'Packages that come without encryption are refused, since anyone on the way could change them' : 'Turned off. Packages can be changed on their way to you.'}</small></span>{@render toggle(s.require_https, 'Require https', () => (s!.require_https ? plain() : act('Packages need https again', 'set', { key: 'require_https', value: 1 })))}</div>{/if}
       {#if s.signed?.length}<Choices title="Only signed packages" text="Strict. A version without a signature waits for your decision." all={s.signed} every={(on) => act('Saved', 'set', { key: 'signed', value: on ? 1 : 0 })} one={(c) => act('Saved', 'set', { key: `signed:${c.ecosystem}`, value: c.on ? 0 : 1 })} />{/if}
     </div>
   </section>
-  {#if s.trusted.length || s.approvals.length || s.unsigned?.length}
+  {#if offerGoogle || trusted.length || s.approvals.length || s.unsigned?.length}
     <section class="sec">
       <header><h3>What you allowed</h3></header>
       <div class="card">
-        {#each s.trusted as t}
+        {#if offerGoogle}<div class="row"><span class="m"><b>Trust Google</b><small>Maven and Gradle only. New versions of androidx.* and com.google.* never wait.</small></span>{@render toggle(google, 'Trust Google', trustGoogle)}</div>{/if}
+        {#each trusted as t}
           <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, new versions never wait</small></span><button class="btn sm" onclick={() => act('New versions wait again', 'untrust', { ecosystem: t.ecosystem, pattern: t.pattern })}>Remove</button></div>
         {/each}
         {#each s.unsigned ?? [] as t}
           <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, needs no signature</small></span><button class="btn sm" onclick={() => act('Signatures are needed again', 'rule', { kind: 'unsigned', ecosystem: t.ecosystem, pattern: t.pattern, on: false })}>Remove</button></div>
         {/each}
         {#each s.approvals as a (a.id)}
-          <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, a.expires ? `until ${clock(a.expires)}` : ''].filter(Boolean).join(', ')}</small></span>{#if a.ecosystem && a.package && a.version}<button class="btn sm ghost" onclick={() => how(a)}>How to install</button>{/if}<button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>
+          <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, until(a)].filter(Boolean).join(', ')}</small></span>{#if a.ecosystem && a.package && a.version}<button class="btn sm ghost" onclick={() => how(a)}>How to install</button>{/if}<button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>
         {/each}
       </div>
     </section>

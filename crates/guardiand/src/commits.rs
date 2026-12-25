@@ -46,7 +46,14 @@ pub fn stopped(store: &Store, repository: &str, findings: Vec<Stopped>, now: i64
         .into_iter()
         .filter(|s| is_fingerprint(&s.id) && is_fingerprint(&s.anywhere))
         .take(20)
-        .map(|s| Stopped { repository: line(repository, 400), file: line(&s.file, 400), kind: line(&s.kind, 60), hint: line(&s.hint, 48), note: String::new(), ..s })
+        .map(|s| Stopped {
+            repository: line(repository, 400),
+            file: line(&s.file, 400),
+            kind: line(&s.kind, 60),
+            hint: line(&s.hint, 48),
+            note: String::new(),
+            ..s
+        })
         .collect();
     Ok(store.note_stopped(&kept, now)?)
 }

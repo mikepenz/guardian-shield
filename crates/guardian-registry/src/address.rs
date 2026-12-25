@@ -33,26 +33,35 @@ impl Address {
         let (host, port) = match server.strip_prefix('[') {
             Some(v6) => {
                 let (host, port) = v6.split_once(']')?;
-                (host.parse::<std::net::Ipv6Addr>().ok()?.to_string(), if port.is_empty() { usual } else { port.strip_prefix(':')?.parse().ok()? })
+                (
+                    host.parse::<std::net::Ipv6Addr>().ok()?.to_string(),
+                    if port.is_empty() { usual } else { port.strip_prefix(':')?.parse().ok()? },
+                )
             }
             None => {
                 let (host, port) = server.split_once(':').map_or(Some((server, usual)), |(h, p)| Some((h, p.parse().ok()?)))?;
                 (host.trim_end_matches('.').to_ascii_lowercase(), port)
             }
         };
-        let named = host.contains(':') || host.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
-        let plain = path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/-._~%+@,=:!".contains(&b)) && !path.split('/').any(|p| p == "." || p == "..");
+        let named = host.contains(':')
+            || host.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        let plain = path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/-._~%+@,=:!".contains(&b))
+            && !path.split('/').any(|p| p == "." || p == "..");
         (named && plain && port != 0).then(|| Self { secure, host, port, path: format!("{}/", path.trim_end_matches('/')) })
     }
 
     /// Whether it is on this Mac, so nothing travels over a network.
     pub fn is_local(&self) -> bool {
-        self.host == "localhost" || self.host.ends_with(".localhost") || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback() || ip.is_unspecified())
+        self.host == "localhost"
+            || self.host.ends_with(".localhost")
+            || self.host.parse::<IpAddr>().is_ok_and(|ip| ip.to_canonical().is_loopback() || ip.is_unspecified())
     }
 
     /// For people. Some services put a token into the path, so parts that look like one are left out.
     pub fn shown(&self) -> String {
-        let secret = |p: &&str| p.len() >= 16 && !p.contains('.') && p.bytes().any(|b| b.is_ascii_digit()) && p.bytes().any(|b| b.is_ascii_alphabetic());
+        let secret = |p: &&str| {
+            p.len() >= 16 && !p.contains('.') && p.bytes().any(|b| b.is_ascii_digit()) && p.bytes().any(|b| b.is_ascii_alphabetic())
+        };
         let path: Vec<&str> = self.path.split('/').map(|p| if secret(&p) { "…" } else { p }).collect();
         format!("{}{}", self.server(), path.join("/").trim_end_matches('/'))
     }
@@ -97,7 +106,23 @@ mod tests {
         assert_eq!(a("HTTPS://jitpack.io").unwrap(), "https://jitpack.io/");
         assert_eq!(a("https://[::1]:443/a").unwrap(), "https://[::1]/a/");
         assert_eq!(a("https://npm.corp.test/@team/x").unwrap(), "https://npm.corp.test/@team/x/");
-        for odd in ["https://me/p@host.test/a", "https://me?p@host.test", "https://me#p@host.test/a", "https://${host}/a", "https://a/${x}", "file:///x", "git+ssh://a/b", "https://", "https:///x", "https://a:x/", "https://a/../b", "https://a b/", "//a/b", "https://a..b/", "https://a:0/"] {
+        for odd in [
+            "https://me/p@host.test/a",
+            "https://me?p@host.test",
+            "https://me#p@host.test/a",
+            "https://${host}/a",
+            "https://a/${x}",
+            "file:///x",
+            "git+ssh://a/b",
+            "https://",
+            "https:///x",
+            "https://a:x/",
+            "https://a/../b",
+            "https://a b/",
+            "//a/b",
+            "https://a..b/",
+            "https://a:0/",
+        ] {
             assert_eq!(a(odd), None, "{odd}");
         }
     }
@@ -111,7 +136,13 @@ mod tests {
 
     #[test]
     fn this_mac_is_not_a_network() {
-        for (t, local) in [("http://localhost:4873", true), ("http://127.0.0.1/", true), ("http://[::1]/", true), ("http://localhost.example.com/", false), ("http://192.168.1.2/", false)] {
+        for (t, local) in [
+            ("http://localhost:4873", true),
+            ("http://127.0.0.1/", true),
+            ("http://[::1]/", true),
+            ("http://localhost.example.com/", false),
+            ("http://192.168.1.2/", false),
+        ] {
             assert_eq!(Address::parse(t).unwrap().is_local(), local, "{t}");
         }
     }

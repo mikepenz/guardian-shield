@@ -1,19 +1,34 @@
 use super::{super::wait, NEW, OLD, Pnpm};
-use crate::{Check, Mac, Outcome, early::{Early, Release}, edit::{Edit, Form}};
+use crate::{
+    Check, Mac, Outcome,
+    early::{Early, Release},
+    edit::{Edit, Form},
+};
 use std::io;
 
 pub struct PnpmAge;
 
 impl Check for PnpmAge {
-    fn id(&self) -> &'static str { "tools-pnpm-age" }
-    fn title(&self) -> &'static str { "New versions with pnpm" }
-    fn why(&self) -> &'static str { wait::WHY }
-    fn applies(&self, mac: &Mac) -> bool { Pnpm::there(mac) }
+    fn id(&self) -> &'static str {
+        "tools-pnpm-age"
+    }
+    fn title(&self) -> &'static str {
+        "New versions with pnpm"
+    }
+    fn why(&self) -> &'static str {
+        wait::WHY
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        Pnpm::there(mac)
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let pnpm = Pnpm::read(mac)?;
         let fix = if pnpm.old() {
-            format!("Add the line minimum-release-age={} to ~/Library/Preferences/pnpm/rc. It needs pnpm 10.16 or newer.", wait::minutes(mac))
+            format!(
+                "Add the line minimum-release-age={} to ~/Library/Preferences/pnpm/rc. It needs pnpm 10.16 or newer.",
+                wait::minutes(mac)
+            )
         } else {
             format!("Add the line minimumReleaseAge: {} to ~/Library/Preferences/pnpm/config.yaml.", wait::minutes(mac))
         };
@@ -36,7 +51,12 @@ impl Check for PnpmAge {
         let waits = pnpm.settings.get("minimumReleaseAge").map_or(!pnpm.old(), |v| v != "0");
         // It looks at the whole lockfile each time, so a command would help only once.
         let code = format!("minimumReleaseAgeExclude:\n  - '{}@{}'", r.package, r.version);
-        let way = Early { tool: "pnpm", file: Some("pnpm-workspace.yaml"), code, note: "Then add or update it as usual. It is only about this version, so it can stay." };
+        let way = Early {
+            tool: "pnpm",
+            file: Some("pnpm-workspace.yaml"),
+            code,
+            note: "Then add or update it as usual. It is only about this version, so it can stay.",
+        };
         Ok((r.ecosystem == "npm" && waits).then_some(way))
     }
 
@@ -44,7 +64,9 @@ impl Check for PnpmAge {
         // Without the version there is no telling which file counts.
         match Pnpm::read(mac) {
             Ok(p) if p.version.is_none() => Vec::new(),
-            Ok(p) if p.old() => vec![Edit { file: OLD, form: Form::Npmrc, name: "minimum-release-age", value: Some(wait::minutes(mac).to_string()) }],
+            Ok(p) if p.old() => {
+                vec![Edit { file: OLD, form: Form::Npmrc, name: "minimum-release-age", value: Some(wait::minutes(mac).to_string()) }]
+            }
             Ok(_) => vec![Edit { file: NEW, form: Form::Yaml, name: "minimumReleaseAge", value: Some(wait::minutes(mac).to_string()) }],
             Err(_) => Vec::new(),
         }

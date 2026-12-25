@@ -15,7 +15,8 @@ impl Pip {
             return Vec::new();
         }
         // Only one of the two current places is read.
-        let current = if mac.has("Library/Application Support/pip") { "Library/Application Support/pip/pip.conf" } else { ".config/pip/pip.conf" };
+        let current =
+            if mac.has("Library/Application Support/pip") { "Library/Application Support/pip/pip.conf" } else { ".config/pip/pip.conf" };
         let own = [".pip/pip.conf", current].into_iter().filter_map(|f| mac.home(f));
         std::iter::once(PathBuf::from("/Library/Application Support/pip/pip.conf")).chain(own).collect()
     }
@@ -50,7 +51,13 @@ mod tests {
     #[test]
     fn finds_hosts_that_pip_trusts_blindly() {
         let id = "tools-pip-connection";
-        for (text, wanted) in [("", Good), ("[global]\ntrusted-host = a.test\n", Bad), ("[install]\ntrusted-host =\n  localhost\n  a.test\n", Bad), ("[global]\ntrusted-host = localhost 127.0.0.1\n", Good), ("[freeze]\ntrusted-host = a.test\n", Good)] {
+        for (text, wanted) in [
+            ("", Good),
+            ("[global]\ntrusted-host = a.test\n", Bad),
+            ("[install]\ntrusted-host =\n  localhost\n  a.test\n", Bad),
+            ("[global]\ntrusted-host = localhost 127.0.0.1\n", Good),
+            ("[freeze]\ntrusted-host = a.test\n", Good),
+        ] {
             assert_eq!(Person::with(&[(OWN, text)]).check(id).unwrap().0, wanted, "{text}");
         }
     }

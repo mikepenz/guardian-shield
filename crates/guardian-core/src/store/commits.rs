@@ -72,7 +72,10 @@ impl Store {
                 params![s.id, s.anywhere, s.repository, s.file, s.line, s.kind, s.hint, now],
             )?;
         }
-        tx.execute("DELETE FROM commit_stopped WHERE at < ?1 OR id NOT IN (SELECT id FROM commit_stopped ORDER BY at DESC LIMIT ?2)", params![now - DAYS * crate::DAY, ROWS])?;
+        tx.execute(
+            "DELETE FROM commit_stopped WHERE at < ?1 OR id NOT IN (SELECT id FROM commit_stopped ORDER BY at DESC LIMIT ?2)",
+            params![now - DAYS * crate::DAY, ROWS],
+        )?;
         tx.commit()?;
         drop(c);
         self.tell();
@@ -105,7 +108,10 @@ impl Store {
         let whereabouts = if everywhere { "everywhere".to_owned() } else { format!("in {} of {}", s.file, s.repository) };
         self.change("allow-secret", &format!("{} {} {whereabouts}", s.kind, s.hint), |c| {
             let key = if everywhere { &s.anywhere } else { &s.id };
-            c.execute("INSERT OR REPLACE INTO commit_allowed VALUES(?,?,?,?,?,?,?)", params![key, everywhere, s.repository, s.file, s.kind, s.hint, now])?;
+            c.execute(
+                "INSERT OR REPLACE INTO commit_allowed VALUES(?,?,?,?,?,?,?)",
+                params![key, everywhere, s.repository, s.file, s.kind, s.hint, now],
+            )?;
             // What this covers does not wait for an answer any more.
             let covered = if everywhere { "DELETE FROM commit_stopped WHERE anywhere=?" } else { "DELETE FROM commit_stopped WHERE id=?" };
             c.execute(covered, [key]).map(drop)
@@ -114,12 +120,22 @@ impl Store {
 
     pub fn no_longer_let_through(&self, id: &str) -> Result<()> {
         let Some(p) = self.let_through_all()?.into_iter().find(|p| p.id == id) else { return Ok(()) };
-        self.change("disallow-secret", &format!("{} {} in {}", p.kind, p.hint, p.file), |c| c.execute("DELETE FROM commit_allowed WHERE id=?", [id]).map(drop))
+        self.change("disallow-secret", &format!("{} {} in {}", p.kind, p.hint, p.file), |c| {
+            c.execute("DELETE FROM commit_allowed WHERE id=?", [id]).map(drop)
+        })
     }
 
     pub fn let_through_all(&self) -> Result<Vec<Passed>> {
         self.query("SELECT id, everywhere, repository, file, kind, hint, at FROM commit_allowed ORDER BY at DESC, id", [], |r| {
-            Ok(Passed { id: r.get(0)?, everywhere: r.get(1)?, repository: r.get(2)?, file: r.get(3)?, kind: r.get(4)?, hint: r.get(5)?, at: r.get(6)? })
+            Ok(Passed {
+                id: r.get(0)?,
+                everywhere: r.get(1)?,
+                repository: r.get(2)?,
+                file: r.get(3)?,
+                kind: r.get(4)?,
+                hint: r.get(5)?,
+                at: r.get(6)?,
+            })
         })
     }
 }
@@ -130,7 +146,14 @@ mod tests {
     use rusqlite::Connection;
 
     fn stopped(id: &str, anywhere: &str) -> Stopped {
-        Stopped { id: id.into(), anywhere: anywhere.into(), repository: "/r".into(), file: "a".into(), kind: "npm token".into(), ..Default::default() }
+        Stopped {
+            id: id.into(),
+            anywhere: anywhere.into(),
+            repository: "/r".into(),
+            file: "a".into(),
+            kind: "npm token".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -145,9 +168,16 @@ mod tests {
         let first = store.stopped(2000).unwrap().remove(0);
         assert_eq!((first.id.as_str(), first.note.as_str(), first.at), ("aa11", "a test value", 2000));
         store.let_through("aa11", true, 2000).unwrap();
-        assert_eq!(store.stopped(2000).unwrap().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["cc33"], "both places of it are covered");
+        assert_eq!(
+            store.stopped(2000).unwrap().iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["cc33"],
+            "both places of it are covered"
+        );
         store.let_through("cc33", false, 2000).unwrap();
-        assert_eq!(store.let_through_all().unwrap().iter().map(|p| (p.id.as_str(), p.everywhere)).collect::<Vec<_>>(), [("cc33", false), ("ff", true)]);
+        assert_eq!(
+            store.let_through_all().unwrap().iter().map(|p| (p.id.as_str(), p.everywhere)).collect::<Vec<_>>(),
+            [("cc33", false), ("ff", true)]
+        );
         assert!(store.let_through("zz", false, 2000).is_err());
         store.check_rules().unwrap();
         assert_eq!(store.changed_outside().unwrap(), None);

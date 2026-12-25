@@ -5,7 +5,22 @@ use std::{fs, io, path::Path};
 
 const MAIN: &str = "/etc/sudoers";
 /// Words that can stand in front of a command, each followed by a colon.
-const TAGS: [&str; 14] = ["EXEC", "NOEXEC", "FOLLOW", "NOFOLLOW", "LOG_INPUT", "NOLOG_INPUT", "LOG_OUTPUT", "NOLOG_OUTPUT", "MAIL", "NOMAIL", "INTERCEPT", "NOINTERCEPT", "SETENV", "NOSETENV"];
+const TAGS: [&str; 14] = [
+    "EXEC",
+    "NOEXEC",
+    "FOLLOW",
+    "NOFOLLOW",
+    "LOG_INPUT",
+    "NOLOG_INPUT",
+    "LOG_OUTPUT",
+    "NOLOG_OUTPUT",
+    "MAIL",
+    "NOMAIL",
+    "INTERCEPT",
+    "NOINTERCEPT",
+    "SETENV",
+    "NOSETENV",
+];
 
 #[derive(Default)]
 pub struct Sudoers {
@@ -25,7 +40,11 @@ impl Sudoers {
     /// Every value that is in effect for someone: the last one for everyone, and those with limits.
     pub fn values(&self, name: &str) -> impl Iterator<Item = &str> {
         let last = self.settings.iter().rposition(|(n, _, everyone)| n == name && *everyone);
-        self.settings.iter().enumerate().filter(move |(i, (n, _, everyone))| n == name && (!everyone || Some(*i) == last)).map(|(_, (_, v, _))| v.as_str())
+        self.settings
+            .iter()
+            .enumerate()
+            .filter(move |(i, (n, _, everyone))| n == name && (!everyone || Some(*i) == last))
+            .map(|(_, (_, v, _))| v.as_str())
     }
 
     fn file(&mut self, mac: &Mac, path: &Path, depth: u8) -> io::Result<()> {
@@ -34,7 +53,12 @@ impl Sudoers {
         }
         let text = String::from_utf8_lossy(&fs::read(mac.path(path))?).replace("\\\n", " ");
         for line in text.lines().map(str::trim) {
-            let include = |word: &str| line.strip_prefix(['@', '#'])?.strip_prefix(word)?.strip_prefix([' ', '\t']).map(|p| path.with_file_name(p.trim().trim_matches('"')));
+            let include = |word: &str| {
+                line.strip_prefix(['@', '#'])?
+                    .strip_prefix(word)?
+                    .strip_prefix([' ', '\t'])
+                    .map(|p| path.with_file_name(p.trim().trim_matches('"')))
+            };
             if let Some(p) = include("include") {
                 self.file(mac, &p, depth + 1)?;
             } else if let Some(dir) = include("includedir") {

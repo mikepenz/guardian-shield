@@ -1,7 +1,11 @@
 //! What npm, pnpm, Yarn and Bun have on this Mac already: lockfiles and the download cache of npm.
 
 use super::Npm;
-use crate::{Cache, Ecosystem, Pin, Read, Request, json::{self, Entries, items}, text};
+use crate::{
+    Cache, Ecosystem, Pin, Read, Request,
+    json::{self, Entries, items},
+    text,
+};
 
 pub(super) const LOCKFILES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock"];
 pub(super) const CACHES: &[Cache] = &[Cache { folder: ".npm/_cacache/index-v5", depth: 2, read: Read::All }];
@@ -460,7 +464,9 @@ snapshots:
     fn download_cache() {
         let cache = &Npm.caches()[0];
         let read = |lines: &str| Npm.cached(cache, "ab/cd/ef", lines.as_bytes()).map(|p| (p.package, p.version));
-        let line = |url: &str, digest: &str| format!("\n0123\t{{\"key\":\"make-fetch-happen:request-cache:{url}\",\"integrity\":{digest},\"metadata\":{{}}}}");
+        let line = |url: &str, digest: &str| {
+            format!("\n0123\t{{\"key\":\"make-fetch-happen:request-cache:{url}\",\"integrity\":{digest},\"metadata\":{{}}}}")
+        };
         let entry = line("https://registry.npmjs.org/@scope/a/-/a-1.0.0.tgz", "\"sha512-x\"");
         assert_eq!(read(&entry), Some(("@scope/a".into(), "1.0.0".into())));
         // A broken last line leaves the one before it.
@@ -472,7 +478,13 @@ snapshots:
 
     #[test]
     fn odd_input_finds_nothing() {
-        for body in ["", "{\"packages\":{\"node_modules/a\":3}}", "packages:\n  '@:\n  /@a:\n  é:\n    resolution: {", "  resolved \"\n  resolution: é", "{\"packages\":{\"a\":[1,\"\\"] {
+        for body in [
+            "",
+            "{\"packages\":{\"node_modules/a\":3}}",
+            "packages:\n  '@:\n  /@a:\n  é:\n    resolution: {",
+            "  resolved \"\n  resolution: é",
+            "{\"packages\":{\"a\":[1,\"\\",
+        ] {
             for file in LOCKFILES {
                 assert!(found(file, body).is_empty(), "{file} {body}");
             }

@@ -18,6 +18,12 @@ pub(super) fn sum(start: &str, data: &str) -> u32 {
     })
 }
 
-pub(super) const ISSUER: Issuer = Issuer::stops("", &[Form::token("age secret key", &["AGE-SECRET-KEY-1", "AGE-SECRET-KEY-PQ-1"], |b| DIGITS.as_bytes().contains(&b), |t| {
-    (t.rest.len() == 58).then(|| sum(t.start, t.rest) == 1)
-})]);
+pub(super) const ISSUER: Issuer = Issuer::stops(
+    "",
+    &[Form::token(
+        "age secret key",
+        &["AGE-SECRET-KEY-1", "AGE-SECRET-KEY-PQ-1"],
+        |b| DIGITS.as_bytes().contains(&b),
+        |t| (t.rest.len() == 58).then(|| sum(t.start, t.rest) == 1),
+    )],
+);

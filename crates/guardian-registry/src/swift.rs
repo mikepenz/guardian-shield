@@ -117,7 +117,9 @@ fn repository(url: &str) -> Option<String> {
         p => format!(":{}", p.parse::<u16>().ok()?),
     };
     let path = bare(path.split(['?', '#']).next()?);
-    let plain = !path.is_empty() && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~+%@/".contains(&b)) && !path.split('/').any(|p| p.is_empty() || p == "." || p == "..");
+    let plain = !path.is_empty()
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~+%@/".contains(&b))
+        && !path.split('/').any(|p| p.is_empty() || p == "." || p == "..");
     let name = format!("{host}{port}/{path}");
     (is_host(&host) && plain && name.len() <= LONGEST).then_some(name)
 }
@@ -127,18 +129,34 @@ fn bare(path: &str) -> String {
 }
 
 impl Ecosystem for Swift {
-    fn id(&self) -> &'static str { "swift" }
-    fn name(&self) -> &'static str { "Swift" }
-    fn osv(&self) -> &'static str { "SwiftURL" }
-    fn hosts(&self) -> &'static [&'static str] { &[] }
-    fn manifests(&self) -> &'static [&'static str] { &["Package.swift"] }
-    fn classify(&self, _host: &str, _path: &str) -> Request { Request::Other }
+    fn id(&self) -> &'static str {
+        "swift"
+    }
+    fn name(&self) -> &'static str {
+        "Swift"
+    }
+    fn osv(&self) -> &'static str {
+        "SwiftURL"
+    }
+    fn hosts(&self) -> &'static [&'static str] {
+        &[]
+    }
+    fn manifests(&self) -> &'static [&'static str] {
+        &["Package.swift"]
+    }
+    fn classify(&self, _host: &str, _path: &str) -> Request {
+        Request::Other
+    }
     fn normalize(&self, package: &str) -> String {
         let address = package.contains("://") || (package.contains('@') && package.contains(':'));
         address.then(|| repository(package)).flatten().unwrap_or_else(|| bare(package))
     }
-    fn compare(&self, a: &str, b: &str) -> Ordering { text::semver(a, b) }
-    fn is_version(&self, version: &str) -> bool { version.len() <= 64 && semver::Version::parse(version).is_ok() }
+    fn compare(&self, a: &str, b: &str) -> Ordering {
+        text::semver(a, b)
+    }
+    fn is_version(&self, version: &str) -> bool {
+        version.len() <= 64 && semver::Version::parse(version).is_ok()
+    }
 
     fn page(&self, package: &str, _version: &str) -> String {
         let server = |host: &str| host.split_once(':').map_or(is_host(host), |(h, p)| is_host(h) && p.parse::<u16>().is_ok());
@@ -149,12 +167,22 @@ impl Ecosystem for Swift {
         }
     }
 
-    fn listing_url(&self, _package: &str) -> Option<(&'static str, String)> { None }
-    fn parse(&self, _body: &[u8]) -> Option<Listing> { None }
-    fn hide(&self, _body: &[u8], _hidden: &[bool]) -> Option<Vec<u8>> { None }
-    fn registries(&self) -> &'static [Registry] { &[] }
+    fn listing_url(&self, _package: &str) -> Option<(&'static str, String)> {
+        None
+    }
+    fn parse(&self, _body: &[u8]) -> Option<Listing> {
+        None
+    }
+    fn hide(&self, _body: &[u8], _hidden: &[bool]) -> Option<Vec<u8>> {
+        None
+    }
+    fn registries(&self) -> &'static [Registry] {
+        &[]
+    }
 
-    fn lockfiles(&self) -> &'static [&'static str] { &["Package.resolved"] }
+    fn lockfiles(&self) -> &'static [&'static str] {
+        &["Package.resolved"]
+    }
     fn locked(&self, _file: &str, body: &[u8]) -> Vec<Pin> {
         read(body).into_iter().map(|p| Pin { package: p.package, version: p.version }).collect()
     }
@@ -211,15 +239,30 @@ mod tests {
             assert_eq!(Swift.normalize(&Swift.normalize(name)), name);
         }
         assert_ne!(repository("https://mirror.example.com/apple/swift-nio"), repository("https://github.com/apple/swift-nio"));
-        for odd in ["", "/Users/me/lib", "../lib", "file:///Users/me/lib", "https://github.com", "https://github.com/", "https://a b/c", "https://h/a/../b", "https://h:x/a", "https://h/a b"] {
+        for odd in [
+            "",
+            "/Users/me/lib",
+            "../lib",
+            "file:///Users/me/lib",
+            "https://github.com",
+            "https://github.com/",
+            "https://a b/c",
+            "https://h/a/../b",
+            "https://h:x/a",
+            "https://h/a b",
+        ] {
             assert_eq!(repository(odd), None, "{odd}");
         }
     }
 
     #[test]
     fn reads_every_format() {
-        let one = format!(r#"{{"object":{{"pins":[{{"package":"A","repositoryURL":"https://github.com/x/a.git","state":{{"branch":null,"revision":"{A}","version":"1.2.3"}}}}]}},"version":1}}"#);
-        let two = format!(r#"{{"pins":[{{"identity":"a","kind":"remoteSourceControl","location":"https://github.com/x/a","state":{{"revision":"{A}","version":"1.2.3"}}}}],"version":2}}"#);
+        let one = format!(
+            r#"{{"object":{{"pins":[{{"package":"A","repositoryURL":"https://github.com/x/a.git","state":{{"branch":null,"revision":"{A}","version":"1.2.3"}}}}]}},"version":1}}"#
+        );
+        let two = format!(
+            r#"{{"pins":[{{"identity":"a","kind":"remoteSourceControl","location":"https://github.com/x/a","state":{{"revision":"{A}","version":"1.2.3"}}}}],"version":2}}"#
+        );
         let three = two.replace(r#""version":2"#, r#""version":3,"originHash":"ab""#);
         for body in [one, two, three] {
             assert_eq!(pins(&body), [pair("github.com/x/a", "1.2.3")], "{body}");
@@ -230,7 +273,11 @@ mod tests {
 
     #[test]
     fn what_is_no_version_does_not_look_like_one() {
-        let pin = |state: &str| format!(r#"{{"pins":[{{"identity":"a","kind":"remoteSourceControl","location":"https://github.com/x/a","state":{state}}}],"version":2}}"#);
+        let pin = |state: &str| {
+            format!(
+                r#"{{"pins":[{{"identity":"a","kind":"remoteSourceControl","location":"https://github.com/x/a","state":{state}}}],"version":2}}"#
+            )
+        };
         for (state, shown) in [
             (format!(r#"{{"branch":"main","revision":"{A}"}}"#), "branch main @ f455c29"),
             (format!(r#"{{"revision":"{A}"}}"#), "commit f455c29"),

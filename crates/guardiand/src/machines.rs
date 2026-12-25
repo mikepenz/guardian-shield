@@ -3,7 +3,10 @@
 //!
 //! In doubt a network counts as one of containers: then its downloads fail, instead of going past the check.
 
-use crate::{containers::{Network, as_person, console}, process};
+use crate::{
+    containers::{Network, as_person, console},
+    process,
+};
 use serde_json::Value;
 use std::{net::Ipv4Addr, time::Duration};
 

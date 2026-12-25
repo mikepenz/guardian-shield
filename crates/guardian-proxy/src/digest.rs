@@ -44,7 +44,9 @@ mod tests {
         let sign = |message: &str| Signature {
             key_id: "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA".into(),
             message: message.into(),
-            value: STANDARD.decode("MEUCIQC/EuYEcwumIh3BWR4qQd2ePcVqj994eiB0Nr62t4tU7wIga9Vr8kSDkXAsFoDBGj074mtGYD8EAyykePA9Hppu2z4=").unwrap(),
+            value: STANDARD
+                .decode("MEUCIQC/EuYEcwumIh3BWR4qQd2ePcVqj994eiB0Nr62t4tU7wIga9Vr8kSDkXAsFoDBGj074mtGYD8EAyykePA9Hppu2z4=")
+                .unwrap(),
         };
         let good = "typescript@5.4.5:sha512-vcI4UpRgg81oIRUFwR0WSIHKt11nJ7SAVlYNIu+QpqeyXP+gpQJy/Z4+F0aGxSE4MqwjyXvW/TzgkLAx2AGHwQ==";
         assert!(signed(npm, &sign(good), Some(1_712_000_000)));

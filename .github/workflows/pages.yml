@@ -16,10 +16,12 @@ concurrency:
 
 jobs:
   deploy:
+    name: Deploy the site
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      pages: write
-      id-token: write
+      pages: write # publish to GitHub Pages
+      id-token: write # prove to Pages where the files came from
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

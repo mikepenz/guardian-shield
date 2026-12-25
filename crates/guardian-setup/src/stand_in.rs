@@ -32,7 +32,8 @@ fn first_other(folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
     folders.filter(|f| f.is_absolute()).map(|f| f.join(NAME)).find(|file| {
         let Ok(real) = fs::canonicalize(file) else { return false };
         // Ours leads to `guardian`, whichever copy of it. Starting that would never end.
-        real.file_name() != Some(OsStr::new("guardian")) && fs::metadata(&real).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        real.file_name() != Some(OsStr::new("guardian"))
+            && fs::metadata(&real).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
     })
 }
 
@@ -100,7 +101,11 @@ pub fn remove(home: &Path) -> io::Result<Vec<PathBuf>> {
         if own == text {
             continue;
         }
-        if own.is_empty() { fs::remove_file(&file)? } else { write(&file, &own)? }
+        if own.is_empty() {
+            fs::remove_file(&file)?
+        } else {
+            write(&file, &own)?
+        }
         changed.push(file);
     }
     Ok(changed)
@@ -160,10 +165,23 @@ mod tests {
         fs::write(&script, "#!/bin/bash\ncontainer run\n").unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         let says = |shell: &str, how: &str| {
-            let out = Command::new(shell).args([how, script.to_str().unwrap()]).env_clear().env("HOME", home.path()).env("PATH", format!("{}:/usr/bin:/bin", brew.display())).output().unwrap();
+            let out = Command::new(shell)
+                .args([how, script.to_str().unwrap()])
+                .env_clear()
+                .env("HOME", home.path())
+                .env("PATH", format!("{}:/usr/bin:/bin", brew.display()))
+                .output()
+                .unwrap();
             String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or_default().to_owned()
         };
-        let ways = [("/bin/zsh", "-c"), ("/bin/zsh", "-lc"), ("/bin/zsh", "-ic"), ("/bin/zsh", "-lic"), ("/bin/bash", "-lc"), ("/bin/bash", "-ic")];
+        let ways = [
+            ("/bin/zsh", "-c"),
+            ("/bin/zsh", "-lc"),
+            ("/bin/zsh", "-ic"),
+            ("/bin/zsh", "-lic"),
+            ("/bin/bash", "-lc"),
+            ("/bin/bash", "-ic"),
+        ];
         assert!(ways.iter().all(|(shell, how)| says(shell, how) == "real"));
         for shell in ["/bin/zsh", "/bin/bash"] {
             assert!(!is_installed(home.path(), shell, service.path()));
@@ -197,7 +215,9 @@ mod tests {
             fs::write(home.path().join(".zshenv"), "export A=1").unwrap();
             let tools = || crate::check(home.path(), "/bin/zsh", service.path()).unwrap();
             let connect = || tools().iter().for_each(|t| crate::apply(t).unwrap());
-            if first { connect() }
+            if first {
+                connect()
+            }
             install(home.path(), "/bin/zsh", service.path()).unwrap();
             connect();
             assert!(is_installed(home.path(), "/bin/zsh", service.path()) && tools().iter().all(|t| t.state == crate::State::Ready));

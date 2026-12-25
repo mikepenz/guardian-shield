@@ -107,6 +107,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | Coding agents, MCP, the skill | [Agent setup](https://mikepenz.github.io/guardian-shield/agents.html) |
 | Secrets in files and commits | [Secrets](https://mikepenz.github.io/guardian-shield/secrets.html) |
 | What it protects, trusts and leaks | [Security](https://mikepenz.github.io/guardian-shield/security.html) and the full [threat model](docs/threat-model.md) |
+| How a release is built, and how to verify one | [docs/releasing.md](docs/releasing.md) |
 | Ideas for later versions | [docs/future.md](docs/future.md) |
 | Design decisions and rules | [design/README.md](design/README.md) |
 
@@ -122,12 +123,15 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | `app/` | The window and menu bar app (Tauri, Svelte). `app/src-tauri` is its Rust side. |
 | `macos/` | The network extension and the host app, in Swift. |
 | `site/` | The documentation site and its pictures. |
+| `.github/workflows/` | CI, the release (build, sign, notarize, attest, publish), Scorecard, the site. See [docs/releasing.md](docs/releasing.md). |
 
 ## Build and test
 
 ```sh
 scripts/cargo test --workspace      # Rust, with a faster nightly Cargo if present
 scripts/cargo clippy --workspace
+cargo fmt                           # CI fails on code that is not formatted (run it in app/src-tauri too)
+scripts/check-version.sh            # the version is the same in every file that has one
 scripts/screenshots.sh              # preview build in a container, then the screenshots in site/art
 python3 -I scripts/hero.py          # the banner, light and dark, in site/art
 ```

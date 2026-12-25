@@ -48,7 +48,14 @@ impl Store {
     pub fn repositories(&self) -> Result<Vec<Repository>> {
         let mut all = self.query("SELECT id, eco, address, state, wait FROM repository ORDER BY eco, address", [], |r| {
             let (id, ecosystem, address, state, waits) = (r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get(4)?);
-            Ok(Address::parse(&address).map(|address| Repository { id, ecosystem, address, decision: Decision::read(&state), waits, places: Vec::new() }))
+            Ok(Address::parse(&address).map(|address| Repository {
+                id,
+                ecosystem,
+                address,
+                decision: Decision::read(&state),
+                waits,
+                places: Vec::new(),
+            }))
         })?;
         for r in all.iter_mut().flatten() {
             r.places = self.query("SELECT place FROM repository_use WHERE repository=? ORDER BY place", [r.id], |r| r.get(0))?;
@@ -61,7 +68,9 @@ impl Store {
     pub fn found_repositories(&self, found: &[(String, Address, Vec<String>)]) -> Result<bool> {
         let c = lock(&self.write);
         let tx = writing(&c)?;
-        let uses = |c: &Connection| -> Result<HashSet<(i64, String)>> { c.prepare("SELECT repository, place FROM repository_use")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect() };
+        let uses = |c: &Connection| -> Result<HashSet<(i64, String)>> {
+            c.prepare("SELECT repository, place FROM repository_use")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        };
         let before = uses(&tx)?;
         let mut now = HashSet::new();
         for (eco, address, places) in found {
@@ -101,7 +110,8 @@ impl Store {
 
     /// For the history. Without parts of the address that look like a token.
     fn shown(&self, id: i64) -> Result<String> {
-        let address: Option<String> = lock(&self.read).query_row("SELECT address FROM repository WHERE id=?", [id], |r| r.get(0)).optional()?;
+        let address: Option<String> =
+            lock(&self.read).query_row("SELECT address FROM repository WHERE id=?", [id], |r| r.get(0)).optional()?;
         address.and_then(|a| Address::parse(&a)).map(|a| a.shown()).ok_or(rusqlite::Error::QueryReturnedNoRows)
     }
 }
@@ -114,11 +124,19 @@ mod tests {
     fn decisions_outlive_the_search_and_the_rest_goes() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("a.db")).unwrap();
-        let found = |list: &[(&str, &[&str])]| -> Vec<_> { list.iter().map(|(a, p)| ("npm".to_owned(), Address::parse(a).unwrap(), p.iter().map(|p| (*p).to_owned()).collect())).collect() };
+        let found = |list: &[(&str, &[&str])]| -> Vec<_> {
+            list.iter().map(|(a, p)| ("npm".to_owned(), Address::parse(a).unwrap(), p.iter().map(|p| (*p).to_owned()).collect())).collect()
+        };
         assert!(store.found_repositories(&found(&[("https://a.test/npm", &["/p", "/q"]), ("http://b.test/", &["/p"])])).unwrap());
-        assert!(!store.found_repositories(&found(&[("http://b.test/", &["/p"]), ("https://a.test/npm/", &["/q", "/p"])])).unwrap(), "nothing new");
+        assert!(
+            !store.found_repositories(&found(&[("http://b.test/", &["/p"]), ("https://a.test/npm/", &["/q", "/p"])])).unwrap(),
+            "nothing new"
+        );
         let all = store.repositories().unwrap();
-        assert_eq!(all.iter().map(|r| (r.address.to_string(), r.places.len(), r.waits)).collect::<Vec<_>>(), [("http://b.test/".into(), 1, true), ("https://a.test/npm/".into(), 2, true)]);
+        assert_eq!(
+            all.iter().map(|r| (r.address.to_string(), r.places.len(), r.waits)).collect::<Vec<_>>(),
+            [("http://b.test/".into(), 1, true), ("https://a.test/npm/".into(), 2, true)]
+        );
         let epoch = store.epoch();
         store.decide_repository(all[0].id, Decision::Allowed).unwrap();
         store.repository_waits(all[0].id, false).unwrap();

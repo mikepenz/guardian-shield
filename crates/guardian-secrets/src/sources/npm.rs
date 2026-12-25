@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, Kind, parse, plan::{Step, Vault, is_plain, variable}, values};
+use crate::{
+    Finding, Kind, parse,
+    plan::{Step, Vault, is_plain, variable},
+    values,
+};
 
 pub struct Npm;
 
@@ -42,10 +46,18 @@ impl Source for Npm {
         // The key as it was in the file, unless it holds something odd.
         let setting = if is_plain(&finding.key) { finding.key.as_str() } else { "//registry.npmjs.org/:_authToken" };
         let mut steps = vault.keep_as_variables(&[&name], "npm publish");
-        steps.insert(1, Step::copy("In ~/.npmrc, replace the line with this one. npm fills in the variable when it runs.", format!("{setting}=${{{name}}}")));
+        steps.insert(
+            1,
+            Step::copy(
+                "In ~/.npmrc, replace the line with this one. npm fills in the variable when it runs.",
+                format!("{setting}=${{{name}}}"),
+            ),
+        );
         steps
     }
     fn rotate(&self, _: &Finding) -> Step {
-        Step::say("On the website of the registry (for npmjs.com: your picture, then Access Tokens), make a new token or password, put it into the item and delete the old one.")
+        Step::say(
+            "On the website of the registry (for npmjs.com: your picture, then Access Tokens), make a new token or password, put it into the item and delete the old one.",
+        )
     }
 }

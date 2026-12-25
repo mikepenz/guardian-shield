@@ -13,7 +13,11 @@ const FIELDS: [&str; 9] = ["ecosystem", "reason", "result", "malware", "on", "ok
 /// The parts of the state that help to find a problem.
 pub async fn text(setup: &Value, log: &Path) -> String {
     let mut out = format!("Guardian Shield {}\n", env!("CARGO_PKG_VERSION"));
-    let macos = std::process::Command::new("/usr/bin/sw_vers").arg("-productVersion").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default();
+    let macos = std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default();
     let _ = writeln!(out, "macOS {macos}, {}\n\nSetup", std::env::consts::ARCH);
     for key in ["service", "installed", "trusted", "extension", "extension_old", "command", "fingerprint", "login"] {
         let _ = writeln!(out, "  {key}: {}", setup[key].to_string().trim_matches('"'));
@@ -53,7 +57,10 @@ fn clean(line: &str) -> Option<String> {
     let (message, fields) = split(rest);
     let mut out = format!("{} {level} {place} {}", time.get(..19)?, message.split_whitespace().map(word).collect::<Vec<_>>().join(" "));
     for (key, value) in fields {
-        if FIELDS.contains(&key) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_\".".contains(&b)) && (key != "registry" || is_public(value.trim_matches('"'))) {
+        if FIELDS.contains(&key)
+            && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_\".".contains(&b))
+            && (key != "registry" || is_public(value.trim_matches('"')))
+        {
             let _ = write!(out, " {key}={value}");
         }
     }
@@ -69,7 +76,11 @@ fn split(text: &str) -> (String, Vec<(&str, &str)>) {
         // The end of a quoted text. An escaped quote is not the end.
         let quoted = tail.strip_prefix('"').map(|t| {
             let mut escaped = false;
-            let close = t.char_indices().find(|(_, c)| { let found = *c == '"' && !escaped; escaped = *c == '\\' && !escaped; found });
+            let close = t.char_indices().find(|(_, c)| {
+                let found = *c == '"' && !escaped;
+                escaped = *c == '\\' && !escaped;
+                found
+            });
             close.map_or(tail.len(), |(i, _)| i + 2)
         });
         let stop = end + quoted.unwrap_or(0);
@@ -105,15 +116,39 @@ mod tests {
     #[test]
     fn nothing_private_gets_into_a_report() {
         let head = "2026-12-24T14:13:49.911293Z  WARN guardian_proxy::engine: ";
-        let private = ["/Users/jo/secret-project", "https://nexus.corp.example/npm", "nexus.corp.example", "@corp/thing", "left-pad", "10.0.0.7:443", "corp_name", "jo@corp.example", "Zürich", "C:\\corp", "a%20corp"];
+        let private = [
+            "/Users/jo/secret-project",
+            "https://nexus.corp.example/npm",
+            "nexus.corp.example",
+            "@corp/thing",
+            "left-pad",
+            "10.0.0.7:443",
+            "corp_name",
+            "jo@corp.example",
+            "Zürich",
+            "C:\\corp",
+            "a%20corp",
+        ];
         for p in private {
-            for line in [format!("{head}a request failed: could not use {p}: refused"), format!("{head}something project=\"{p}\" tool=\"zsh > {p}\" host={p} detail=\"say \\\"{p}\\\" x\" registry=\"{p}\" ecosystem=\"npm\""), format!("{head}as administrator: \"{p} and\" [\"{p}\"]")] {
+            for line in [
+                format!("{head}a request failed: could not use {p}: refused"),
+                format!(
+                    "{head}something project=\"{p}\" tool=\"zsh > {p}\" host={p} detail=\"say \\\"{p}\\\" x\" registry=\"{p}\" ecosystem=\"npm\""
+                ),
+                format!("{head}as administrator: \"{p} and\" [\"{p}\"]"),
+            ] {
                 let c = clean(&line).unwrap();
                 assert!(!c.contains(p) && !c.contains("corp") && c.starts_with("2026-12-24T14:13:49 WARN guardian_proxy::engine: "), "{c}");
             }
         }
-        let kept = clean(&format!("{head}a request failed: could not use registry.npmjs.org: the registry did not answer ecosystem=\"npm\" package=\"x\"")).unwrap();
-        assert!(kept.ends_with("a request failed: could not use registry.npmjs.org: the registry did not answer ecosystem=\"npm\""), "{kept}");
+        let kept = clean(&format!(
+            "{head}a request failed: could not use registry.npmjs.org: the registry did not answer ecosystem=\"npm\" package=\"x\""
+        ))
+        .unwrap();
+        assert!(
+            kept.ends_with("a request failed: could not use registry.npmjs.org: the registry did not answer ecosystem=\"npm\""),
+            "{kept}"
+        );
         assert_eq!(clean("2026-12-24T14:13:49.911293Z  WARN hyper::x: https://a.example"), None);
         assert_eq!(clean(&head.replace("WARN", "DEBUG")), None);
         assert_eq!(clean("  a second line of /Users/jo"), None);

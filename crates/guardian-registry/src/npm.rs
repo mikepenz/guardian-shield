@@ -3,7 +3,11 @@
 mod import;
 mod repositories;
 
-use crate::{Address, Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, Signature, SigningKey, json::{self, Entries, Writer}, text};
+use crate::{
+    Address, Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, Signature, SigningKey,
+    json::{self, Entries, Writer},
+    text,
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{borrow::Cow, cmp::Ordering, collections::HashSet};
 
@@ -14,17 +18,37 @@ const SHORT: &str = "application/vnd.npm.install-v1+json";
 const FULL: &str = "application/json";
 
 impl Ecosystem for Npm {
-    fn id(&self) -> &'static str { "npm" }
-    fn name(&self) -> &'static str { "npm" }
-    fn shown_at_first(&self) -> bool { true }
-    fn osv(&self) -> &'static str { "npm" }
-    fn hosts(&self) -> &'static [&'static str] { &["registry.npmjs.org"] }
+    fn id(&self) -> &'static str {
+        "npm"
+    }
+    fn name(&self) -> &'static str {
+        "npm"
+    }
+    fn shown_at_first(&self) -> bool {
+        true
+    }
+    fn osv(&self) -> &'static str {
+        "npm"
+    }
+    fn hosts(&self) -> &'static [&'static str] {
+        &["registry.npmjs.org"]
+    }
     // Yarn asks for the first by default.
-    fn aliases(&self) -> &'static [(&'static str, &'static str)] { &[("registry.yarnpkg.com", "registry.npmjs.org"), ("registry.npmjs.com", "registry.npmjs.org")] }
-    fn page(&self, package: &str, version: &str) -> String { crate::address("https://www.npmjs.com/package", &if version.is_empty() { vec![package] } else { vec![package, "v", version] }) }
-    fn manifests(&self) -> &'static [&'static str] { &["package.json"] }
-    fn compare(&self, a: &str, b: &str) -> Ordering { text::semver(a, b) }
-    fn publisher(&self, package: &str) -> String { package.split_once('/').map_or_else(|| package.into(), |(scope, _)| format!("{scope}/*")) }
+    fn aliases(&self) -> &'static [(&'static str, &'static str)] {
+        &[("registry.yarnpkg.com", "registry.npmjs.org"), ("registry.npmjs.com", "registry.npmjs.org")]
+    }
+    fn page(&self, package: &str, version: &str) -> String {
+        crate::address("https://www.npmjs.com/package", &if version.is_empty() { vec![package] } else { vec![package, "v", version] })
+    }
+    fn manifests(&self) -> &'static [&'static str] {
+        &["package.json"]
+    }
+    fn compare(&self, a: &str, b: &str) -> Ordering {
+        text::semver(a, b)
+    }
+    fn publisher(&self, package: &str) -> String {
+        package.split_once('/').map_or_else(|| package.into(), |(scope, _)| format!("{scope}/*"))
+    }
 
     fn classify(&self, _host: &str, path: &str) -> Request {
         let path = &path[1..];
@@ -38,7 +62,9 @@ impl Ecosystem for Npm {
             let short = package.rsplit('/').next().unwrap_or(package);
             let version = file.strip_prefix(short).and_then(|f| f.strip_prefix('-')).and_then(|f| f.strip_suffix(".tgz"));
             return match version {
-                Some(v) if !v.is_empty() && !v.contains('/') => Request::Artifact { package: package.into(), version: v.into(), file: file.into() },
+                Some(v) if !v.is_empty() && !v.contains('/') => {
+                    Request::Artifact { package: package.into(), version: v.into(), file: file.into() }
+                }
                 _ => Request::Unrecognized,
             };
         }
@@ -57,15 +83,31 @@ impl Ecosystem for Npm {
     fn listing_accept(&self, client: &str) -> &'static str {
         if client.contains(SHORT) { SHORT } else { FULL }
     }
-    fn dates(&self) -> Dates { Dates::Larger(FULL) }
+    fn dates(&self) -> Dates {
+        Dates::Larger(FULL)
+    }
 
-    fn lockfiles(&self) -> &'static [&'static str] { import::LOCKFILES }
-    fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> { import::locked(file, body) }
-    fn caches(&self) -> &'static [Cache] { import::CACHES }
-    fn cached(&self, _cache: &Cache, _path: &str, body: &[u8]) -> Option<Pin> { import::cached(body) }
-    fn is_settings(&self, file: &str) -> bool { repositories::SETTINGS.contains(&file) }
-    fn home_settings(&self) -> &'static [&'static str] { repositories::HOME }
-    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
+    fn lockfiles(&self) -> &'static [&'static str] {
+        import::LOCKFILES
+    }
+    fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> {
+        import::locked(file, body)
+    }
+    fn caches(&self) -> &'static [Cache] {
+        import::CACHES
+    }
+    fn cached(&self, _cache: &Cache, _path: &str, body: &[u8]) -> Option<Pin> {
+        import::cached(body)
+    }
+    fn is_settings(&self, file: &str) -> bool {
+        repositories::SETTINGS.contains(&file)
+    }
+    fn home_settings(&self) -> &'static [&'static str] {
+        repositories::HOME
+    }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> {
+        repositories::repositories(file, body)
+    }
 
     fn parse(&self, body: &[u8]) -> Option<Listing> {
         let doc = Entries::parse(body)?;
@@ -105,7 +147,9 @@ impl Ecosystem for Npm {
                         let target = json::string(raw)?;
                         if !gone.contains(target.as_str()) {
                             inner.raw(tag, raw);
-                        } else if tag == "latest" && let Some(v) = previous(&versions, &gone, &target) {
+                        } else if tag == "latest"
+                            && let Some(v) = previous(&versions, &gone, &target)
+                        {
                             serde_json::to_writer(inner.key(tag), v).ok()?;
                         }
                     }
@@ -118,7 +162,9 @@ impl Ecosystem for Npm {
         Some(out)
     }
 
-    fn registries(&self) -> &'static [Registry] { &[Registry { name: "npm", hosts: &["registry.npmjs.org"] }] }
+    fn registries(&self) -> &'static [Registry] {
+        &[Registry { name: "npm", hosts: &["registry.npmjs.org"] }]
+    }
 
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
         matches!(crate::classify(self, host, path), Request::Listing { .. } | Request::Artifact { .. }).then(|| path[1..].to_owned())
@@ -146,7 +192,8 @@ impl Ecosystem for Npm {
                     let mut dist = Writer::open(fields.key(key));
                     for (key, value) in &Entries::of(value)?.0 {
                         if key == "tarball" {
-                            serde_json::to_writer(dist.key(key), &format!("https://registry.npmjs.org/{name}/-/{short}-{version}.tgz")).ok()?;
+                            serde_json::to_writer(dist.key(key), &format!("https://registry.npmjs.org/{name}/-/{short}-{version}.tgz"))
+                                .ok()?;
                         } else {
                             dist.raw(key, value);
                         }
@@ -163,11 +210,21 @@ impl Ecosystem for Npm {
 
     fn proof(&self, listing: &[u8], package: &str, version: &str, _file: &str) -> Option<Proof> {
         #[derive(serde::Deserialize)]
-        struct Manifest { dist: Dist }
+        struct Manifest {
+            dist: Dist,
+        }
         #[derive(serde::Deserialize)]
-        struct Dist { integrity: Option<String>, shasum: Option<String>, #[serde(default)] signatures: Vec<Sig> }
+        struct Dist {
+            integrity: Option<String>,
+            shasum: Option<String>,
+            #[serde(default)]
+            signatures: Vec<Sig>,
+        }
         #[derive(serde::Deserialize)]
-        struct Sig { keyid: String, sig: String }
+        struct Sig {
+            keyid: String,
+            sig: String,
+        }
 
         let doc = Entries::parse(listing)?;
         let manifest: Manifest = serde_json::from_str(Entries::of(doc.get("versions")?)?.get(version)?).ok()?;
@@ -187,11 +244,21 @@ impl Ecosystem for Npm {
     }
 
     /// From https://registry.npmjs.org/-/npm/v1/keys, read on 2026-12-24.
-    fn signed_by(&self) -> Option<&'static str> { Some("The public registry signs every version. Copies from elsewhere often lack it.") }
+    fn signed_by(&self) -> Option<&'static str> {
+        Some("The public registry signs every version. Copies from elsewhere often lack it.")
+    }
     fn signing_keys(&self) -> &'static [SigningKey] {
         &[
-            SigningKey { id: "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U", spki: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==", expires: None },
-            SigningKey { id: "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA", spki: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg==", expires: Some(1_738_108_800) },
+            SigningKey {
+                id: "SHA256:DhQ8wR5APBvFHLF/+Tc+AYvPOdTpcIDqOhxsBHRwC7U",
+                spki: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEY6Ya7W++7aUPzvMTrezH6Ycx3c+HOKYCcNGybJZSCJq/fd7Qa8uuAKtdIkUQtQiEKERhAmE5lMMJhP8OkDOa2g==",
+                expires: None,
+            },
+            SigningKey {
+                id: "SHA256:jl3bwswu80PjjokCgh0o2w5c2U4LhQAE57gj9cz1kzA",
+                spki: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE1Olb3zMAFFxXKHiIkQO5cJ3Yhl5i6UPp+IhuteBJbuHcA5UogKo0EWtlWwW6KSaKoTNEYL7JlCQiVnkhBktUgg==",
+                expires: Some(1_738_108_800),
+            },
         ]
     }
 }

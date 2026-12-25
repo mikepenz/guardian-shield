@@ -81,7 +81,10 @@ impl Lab {
     fn run(&self, dir: &str, program: &str, args: &[&str]) -> Done {
         let mut command = Command::new(program);
         command.args(args).current_dir(self.path(dir)).env_clear();
-        command.env("PATH", std::env::var_os("PATH").unwrap()).env("HOME", self.path("home")).env("GIT_CONFIG_GLOBAL", self.path("home/.gitconfig"));
+        command
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", self.path("home"))
+            .env("GIT_CONFIG_GLOBAL", self.path("home/.gitconfig"));
         command.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_EDITOR", "true").env("GUARDIAN_FOLDER", self.path("folder"));
         let out = command.output().unwrap();
         Done { ok: out.status.success(), said: String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr) }
@@ -112,7 +115,10 @@ impl Lab {
     fn commit_unchecked(&self, dir: &str, file: &str, message: &str) {
         self.write(&format!("{dir}/{file}"), &format!("key = {}\n", token()));
         self.sh(dir, &["add", "-A"]);
-        self.sh(dir, &["-c", "hook.guardian-shield.enabled=false", "-c", "hook.guardian-shield-strict.enabled=false", "commit", "-q", "-m", message]);
+        self.sh(
+            dir,
+            &["-c", "hook.guardian-shield.enabled=false", "-c", "hook.guardian-shield-strict.enabled=false", "commit", "-q", "-m", message],
+        );
     }
 
     fn head(&self, dir: &str) -> String {
@@ -158,14 +164,18 @@ fn stops_a_secret_and_lets_the_rest_through() {
     lab.publish(&[finding["anywhere"].as_str().unwrap()]);
     lab.sh("repo", &["commit", "-q", "-m", "allowed everywhere"]);
 
-    let asked = lab.run("repo", lab.path("folder/bin/guardian").to_str().unwrap(), &["commit-check", "ask", "0123456789ab", "a test", "value"]);
+    let asked =
+        lab.run("repo", lab.path("folder/bin/guardian").to_str().unwrap(), &["commit-check", "ask", "0123456789ab", "a test", "value"]);
     assert!(asked.ok && asked.said.contains("not allowed yet"), "{}", asked.said);
     assert_eq!(lab.told().last().unwrap(), &json!({ "command": "ask-commit", "id": "0123456789ab", "reason": "a test value" }));
 
     // Removing Guardian Shield takes the lines out again.
     let undone = lab.run("repo", lab.path("folder/bin/guardian").to_str().unwrap(), &["setup", "--undo"]);
     assert!(undone.ok, "{}", undone.said);
-    assert_eq!(fs::read_to_string(lab.path("home/.gitconfig")).unwrap(), "[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n");
+    assert_eq!(
+        fs::read_to_string(lab.path("home/.gitconfig")).unwrap(),
+        "[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n"
+    );
 }
 
 #[test]
@@ -175,7 +185,14 @@ fn warnings_and_what_is_already_there_do_not_stop() {
     lab.write("repo/map.js", &format!("const k = \"{}{}\";\n", concat!("AI", "za"), "Qz7vK9mWp2Rt4Yb8Nc3Hd6Jf1Ls5Xg0TeVw"));
     lab.sh("repo", &["add", "-f", "-A"]);
     let done = lab.git("repo", &["commit", "-q", "-m", "x"]);
-    assert!(done.ok && done.said.contains("look at these") && done.said.contains(".env  .env file") && done.said.contains("map.js:1  Google API key"), "{}", done.said);
+    assert!(
+        done.ok
+            && done.said.contains("look at these")
+            && done.said.contains(".env  .env file")
+            && done.said.contains("map.js:1  Google API key"),
+        "{}",
+        done.said
+    );
 
     // A line next to a secret that is there already, and moving its file, add nothing.
     lab.commit_unchecked("repo", "kept", "old");

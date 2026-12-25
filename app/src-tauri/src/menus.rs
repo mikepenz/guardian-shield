@@ -54,7 +54,13 @@ fn lines(now: &Now) -> Vec<Line> {
         _ if now.waits => lines.push(line("pause", "Pause the Wait for 15 Minutes")),
         _ => {}
     }
-    lines.extend([line("projects", "Projects"), line("history", "History"), line("settings", "Settings…"), separator(), line("quit", &format!("Quit {NAME}"))]);
+    lines.extend([
+        line("projects", "Projects"),
+        line("history", "History"),
+        line("settings", "Settings…"),
+        separator(),
+        line("quit", &format!("Quit {NAME}")),
+    ]);
     if now.running && !off {
         lines.push(line("", "Protection Stays On Without the App"));
     }
@@ -146,7 +152,13 @@ mod tests {
 
     #[test]
     fn the_menu_offers_what_fits() {
-        let ids = |state, running, waiting, waits| lines(&Now { state, running, waiting, waits, paused: false }).into_iter().map(|l| l.0).filter(|id| !id.is_empty()).collect::<Vec<_>>();
+        let ids = |state, running, waiting, waits| {
+            lines(&Now { state, running, waiting, waits, paused: false })
+                .into_iter()
+                .map(|l| l.0)
+                .filter(|id| !id.is_empty())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ids("ok", true, 0, true), ["open", "pause", "projects", "history", "settings", "quit"]);
         assert_eq!(ids("waiting", true, 2, true)[1..3], ["approvals", "pause"]);
         let paused = lines(&Now { state: "waiting", running: true, paused: true, waiting: 1, waits: true });
@@ -154,7 +166,8 @@ mod tests {
         assert_eq!(ids("ok", true, 0, false)[1], "projects", "there is no wait to pause");
         assert_eq!(ids("off", true, 0, true)[1], "on");
         assert_eq!(ids("off", false, 0, true)[1], "setup");
-        let promise = |state, running| lines(&Now { state, running, paused: false, waiting: 0, waits: true }).last().unwrap().1.contains("Stays On");
+        let promise =
+            |state, running| lines(&Now { state, running, paused: false, waiting: 0, waits: true }).last().unwrap().1.contains("Stays On");
         assert!(promise("ok", true) && !promise("off", true) && !promise("off", false));
     }
 }

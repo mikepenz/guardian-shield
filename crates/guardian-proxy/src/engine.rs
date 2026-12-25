@@ -170,7 +170,16 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Engine {
     pub fn new(store: Arc<Store>, upstream: Upstream) -> Arc<Self> {
-        Arc::new(Self { store, upstream, ready: Mutex::default(), flights: Mutex::default(), unpacking: Semaphore::new(UNPACKED as usize), signers: Signers::default(), active: AtomicI64::new(0), mirrors: RwLock::default() })
+        Arc::new(Self {
+            store,
+            upstream,
+            ready: Mutex::default(),
+            flights: Mutex::default(),
+            unpacking: Semaphore::new(UNPACKED as usize),
+            signers: Signers::default(),
+            active: AtomicI64::new(0),
+            mirrors: RwLock::default(),
+        })
     }
 
     /// Lets a mirror stand in for a public registry, named by its first host. `None` goes back to the public one.
@@ -210,13 +219,22 @@ impl Engine {
         let mirror = self.mirrors.read().unwrap_or_else(|e| e.into_inner()).get(host).cloned();
         let (Some(mirror), Some(index)) = (mirror, eco.mirror_index(&item.package)) else { return Ok(None) };
         let index = Target::new(mirror, &index);
-        let query = Query { site, host, path, package: &item.package, accept: eco.listing_accept(""), auth: None, mirror: Some(index.clone()) };
+        let query =
+            Query { site, host, path, package: &item.package, accept: eco.listing_accept(""), auth: None, mirror: Some(index.clone()) };
         let Fetched::Listing(l) = self.fetch(&query.key(), &query, None).await? else { return Ok(Some(None)) };
         let link = tokio::task::block_in_place(|| Ok::<_, Error>(eco.mirror_file(&unpack(&l)?, &item.version, &item.file)))?;
         Ok(Some(link.map(|l| index.link(&l)).transpose()?))
     }
 
-    fn query<'a>(&self, site: &'a Site, host: &'a str, path: &'a str, package: &'a str, accept: &'static str, auth: Option<&'a HeaderValue>) -> Query<'a> {
+    fn query<'a>(
+        &self,
+        site: &'a Site,
+        host: &'a str,
+        path: &'a str,
+        package: &'a str,
+        accept: &'static str,
+        auth: Option<&'a HeaderValue>,
+    ) -> Query<'a> {
         let mirror = self.mirror(site, host, path);
         Query { site, host, path, package, accept, auth: auth.filter(|_| mirror.is_none()), mirror }
     }
@@ -278,7 +296,12 @@ impl Engine {
         tokio::task::block_in_place(|| {
             for c in site.eco.contents(&body) {
                 let digest = site.eco.named_by_checksum(&c.file).map(|p| (p.algorithm, p.digest));
-                self.store.remember_checked(site.files(), package, &c.file, Checked { version: c.version, date: Date::At(c.published), digest, signed: false });
+                self.store.remember_checked(
+                    site.files(),
+                    package,
+                    &c.file,
+                    Checked { version: c.version, date: Date::At(c.published), digest, signed: false },
+                );
             }
             // The files are asked for right after this.
             self.store.flush();
@@ -295,7 +318,13 @@ impl Engine {
         }
     }
 
-    async fn forward(&self, mirror: Option<Target>, host: &str, path: &str, request: Request<Incoming>) -> Result<Response<Incoming>, Error> {
+    async fn forward(
+        &self,
+        mirror: Option<Target>,
+        host: &str,
+        path: &str,
+        request: Request<Incoming>,
+    ) -> Result<Response<Incoming>, Error> {
         let (parts, body) = request.into_parts();
         // Mirrors are for reading. Publishing goes where the tool wants it to go.
         if matches!(parts.method, Method::GET | Method::HEAD)
@@ -316,7 +345,15 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn listing(&self, site: &Site, path: &str, package: &str, checksum: Option<Algorithm>, headers: &HeaderMap, origin: &Arc<dyn Origin>) -> Result<Response<Body>, Error> {
+    async fn listing(
+        &self,
+        site: &Site,
+        path: &str,
+        package: &str,
+        checksum: Option<Algorithm>,
+        headers: &HeaderMap,
+        origin: &Arc<dyn Origin>,
+    ) -> Result<Response<Body>, Error> {
         let eco = site.eco;
         let client_accept = headers.get(header::ACCEPT).and_then(|a| a.to_str().ok()).unwrap_or("*/*");
         let path = if checksum.is_some() { path.rsplit_once('.').map_or(path, |p| p.0) } else { path };
@@ -332,11 +369,22 @@ impl Engine {
         };
         if let Some((version, published)) = &served.held {
             let (project, tool) = asked_by(eco, origin.as_ref());
-            self.store.record(Event { at: now(), eco: eco.id(), package: package.into(), version: version.clone(), result: HELD, project, tool, published: Some(*published), ..Default::default() });
+            self.store.record(Event {
+                at: now(),
+                eco: eco.id(),
+                package: package.into(),
+                version: version.clone(),
+                result: HELD,
+                project,
+                tool,
+                published: Some(*published),
+                ..Default::default()
+            });
         }
         if let Some(a) = checksum {
             // The registry's checksum is for the unchanged listing. MD5 is optional, clients try another one.
-            return Ok(digest::hex(a, &served.body).map_or_else(|| message(StatusCode::NOT_FOUND, "not available"), |h| Response::new(Bytes::from(h).into())));
+            return Ok(digest::hex(a, &served.body)
+                .map_or_else(|| message(StatusCode::NOT_FOUND, "not available"), |h| Response::new(Bytes::from(h).into())));
         }
         let mut response = Response::new(Body::Empty);
         let h = response.headers_mut();
@@ -384,7 +432,10 @@ impl Engine {
         // Without credentials first: public packages can then be shared by all, and a token is sent only when needed.
         let mut private = login.is_some();
         let mut fetched = self.fetch(&key, q, q.auth.filter(|_| private)).await?;
-        if !private && q.auth.is_some() && matches!(fetched, Fetched::Answer(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND, ..)) {
+        if !private
+            && q.auth.is_some()
+            && matches!(fetched, Fetched::Answer(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND, ..))
+        {
             private = true;
             fetched = self.fetch(&key, q, q.auth).await?;
         }
@@ -438,7 +489,8 @@ impl Engine {
         if let Some(s) = stored.as_ref().filter(|s| s.fresh_until > now) {
             return Ok(Fetched::Listing(s.clone()));
         }
-        let mut request = Request::get(format!("https://{}{}", q.host, q.path)).header(header::ACCEPT, q.accept).header(header::ACCEPT_ENCODING, "gzip");
+        let mut request =
+            Request::get(format!("https://{}{}", q.host, q.path)).header(header::ACCEPT, q.accept).header(header::ACCEPT_ENCODING, "gzip");
         if let Some(a) = auth {
             request = request.header(AUTHORIZATION, a);
         }
@@ -529,7 +581,9 @@ impl Engine {
             .iter()
             .zip(&dates)
             .map(|(r, date)| {
-                let Verdict::Block(reason) = policy.evaluate(q.site.eco, q.package, &r.version, *date, &advisories, now) else { return false };
+                let Verdict::Block(reason) = policy.evaluate(q.site.eco, q.package, &r.version, *date, &advisories, now) else {
+                    return false;
+                };
                 if let Reason::TooNew { allowed_at, .. } = reason {
                     valid_until = valid_until.min(allowed_at);
                 }
@@ -538,11 +592,16 @@ impl Engine {
             })
             .collect();
         let newest = |hide: bool| {
-            let listed = listing.releases.iter().zip(&hidden).zip(&dates).filter(|((r, h), _)| **h == hide && !q.site.eco.is_preview(&r.version));
+            let listed =
+                listing.releases.iter().zip(&hidden).zip(&dates).filter(|((r, h), _)| **h == hide && !q.site.eco.is_preview(&r.version));
             listed.map(|((r, _), d)| (&r.version, *d)).max_by(|a, b| q.site.eco.compare(a.0, b.0))
         };
         let held = match newest(true).filter(|_| !blocked.is_empty()) {
-            Some((v, Date::At(t))) if t > now - policy.min_age && newest(false).is_none_or(|(old, _)| q.site.eco.compare(v, old).is_gt()) => Some((v.clone(), t)),
+            Some((v, Date::At(t)))
+                if t > now - policy.min_age && newest(false).is_none_or(|(old, _)| q.site.eco.compare(v, old).is_gt()) =>
+            {
+                Some((v.clone(), t))
+            }
             _ => None,
         };
         let body = if blocked.is_empty() { body } else { q.site.eco.hide(&body, &hidden).ok_or("the listing cannot be read")?.into() };
@@ -562,7 +621,11 @@ impl Engine {
 
     /// Whether a version is held back only because of its date.
     fn waits(&self, q: &Query<'_>, listing: &Listing, i: usize, date: Date) -> bool {
-        q.site.waits() && matches!(self.store.policy().evaluate(q.site.eco, q.package, &listing.releases[i].version, date, &[], now()), Verdict::Block(_))
+        q.site.waits()
+            && matches!(
+                self.store.policy().evaluate(q.site.eco, q.package, &listing.releases[i].version, date, &[], now()),
+                Verdict::Block(_)
+            )
     }
 
     /// Mirrors can report when they copied a package, which is later than its release. So the public registry is asked,
@@ -603,7 +666,8 @@ impl Engine {
                     let _turn = self.room(&l).await?;
                     tokio::task::block_in_place(|| -> Result<(), Error> {
                         let full = q.site.eco.parse(&larger.read(&l)?).ok_or("the listing cannot be read")?;
-                        let known: HashMap<&str, i64> = full.releases.iter().filter_map(|r| Some((r.version.as_str(), r.published?))).collect();
+                        let known: HashMap<&str, i64> =
+                            full.releases.iter().filter_map(|r| Some((r.version.as_str(), r.published?))).collect();
                         for (d, r) in dates.iter_mut().zip(&listing.releases).filter(|(d, _)| **d == Date::Unknown) {
                             *d = known.get(r.version.as_str()).map_or(Date::Unknown, |t| Date::At(*t));
                         }
@@ -667,7 +731,14 @@ impl Engine {
         Ok(())
     }
 
-    async fn artifact(self: &Arc<Self>, site: &Site, path: &str, item: Item, origin: &Arc<dyn Origin>, mut request: Request<Incoming>) -> Result<Response<Body>, Error> {
+    async fn artifact(
+        self: &Arc<Self>,
+        site: &Site,
+        path: &str,
+        item: Item,
+        origin: &Arc<dyn Origin>,
+        mut request: Request<Incoming>,
+    ) -> Result<Response<Body>, Error> {
         let (eco, host) = (site.eco, &*site.host);
         let headers = request.headers_mut();
         let auth = headers.get(AUTHORIZATION).cloned();
@@ -708,7 +779,9 @@ impl Engine {
                 return Ok(response.map(Body::Stream));
             }
             let mut checked = self.check_by_probe(site, path, &item, response.headers(), auth.as_ref()).await?;
-            let Some(asc) = &asc else { return self.hand_over(site, item, origin, response, Ok(checked), (None, None), whole, partial).await };
+            let Some(asc) = &asc else {
+                return self.hand_over(site, item, origin, response, Ok(checked), (None, None), whole, partial).await;
+            };
             // The place it was sent on to may be one that nobody checks.
             let response = self.follow(response).await?;
             if !response.status().is_success() {
@@ -760,7 +833,12 @@ impl Engine {
             if !response.status().is_redirection() {
                 break;
             }
-            let to = response.headers().get(header::LOCATION).and_then(|l| l.to_str().ok()).filter(|l| l.starts_with("https://")).ok_or("the file was moved to a place that cannot be used")?;
+            let to = response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|l| l.to_str().ok())
+                .filter(|l| l.starts_with("https://"))
+                .ok_or("the file was moved to a place that cannot be used")?;
             response = self.upstream.send(Request::get(to).header(header::USER_AGENT, AGENT).body(Body::Empty)?).await?;
             strip(response.headers_mut());
             *response.version_mut() = http::Version::default();
@@ -770,7 +848,8 @@ impl Engine {
 
     /// A small file from anywhere, with redirects.
     pub(crate) async fn fetch_small(&self, url: &str) -> Result<(StatusCode, Bytes), Error> {
-        let response = self.follow(self.upstream.send(Request::get(url).header(header::USER_AGENT, AGENT).body(Body::Empty)?).await?).await?;
+        let response =
+            self.follow(self.upstream.send(Request::get(url).header(header::USER_AGENT, AGENT).body(Body::Empty)?).await?).await?;
         Ok((response.status(), Limited::new(response.into_body(), 4 << 20).collect().await?.to_bytes()))
     }
 
@@ -792,21 +871,41 @@ impl Engine {
 
     /// Decides about a file, and streams it while the last checks go on.
     #[allow(clippy::too_many_arguments)]
-    async fn hand_over(self: &Arc<Self>, site: &Site, mut item: Item, origin: &Arc<dyn Origin>, response: Response<Incoming>, checked: Result<Checked, Reason>, (signed, doubt): (Option<Box<Signed>>, Option<Reason>), whole: bool, partial: bool) -> Result<Response<Body>, Error> {
+    async fn hand_over(
+        self: &Arc<Self>,
+        site: &Site,
+        mut item: Item,
+        origin: &Arc<dyn Origin>,
+        response: Response<Incoming>,
+        checked: Result<Checked, Reason>,
+        (signed, doubt): (Option<Box<Signed>>, Option<Reason>),
+        whole: bool,
+        partial: bool,
+    ) -> Result<Response<Body>, Error> {
         let eco = site.eco;
         if let Ok(c) = &checked {
             // An address with only a checksum does not say it.
             item.version.clone_from(&c.version);
         }
         let (project, tool) = asked_by(eco, origin.as_ref());
-        let mut event = Event { at: now(), eco: eco.id(), package: item.package.clone(), version: item.version.clone(), project, tool, ..Default::default() };
+        let mut event = Event {
+            at: now(),
+            eco: eco.id(),
+            package: item.package.clone(),
+            version: item.version.clone(),
+            project,
+            tool,
+            ..Default::default()
+        };
         let verdict = match &checked {
             Err(reason) => Verdict::Block(reason.clone()),
             Ok(c) => {
                 let advisories = self.store.advisories(eco, &item.package)?;
                 let policy = self.policy(site);
                 match (policy.evaluate(eco, &item.package, &item.version, c.date, &advisories, now()), doubt) {
-                    (v, Some(doubt)) if !v.is_block() && policy.needs_signature(eco.id(), &item.package, &item.version, now()) => Verdict::Block(doubt),
+                    (v, Some(doubt)) if !v.is_block() && policy.needs_signature(eco.id(), &item.package, &item.version, now()) => {
+                        Verdict::Block(doubt)
+                    }
                     (v, _) => v,
                 }
             }
@@ -821,7 +920,16 @@ impl Engine {
                     Reason::OtherSigner { key } => key.clone(),
                     _ => String::new(),
                 };
-                guardian_log::info!(package = item.package, version = item.version, ecosystem = eco.id(), reason = event.result, detail = event.detail, project = event.project, tool = event.tool, "blocked");
+                guardian_log::info!(
+                    package = item.package,
+                    version = item.version,
+                    ecosystem = eco.id(),
+                    reason = event.result,
+                    detail = event.detail,
+                    project = event.project,
+                    tool = event.tool,
+                    "blocked"
+                );
                 self.store.record(event);
                 return Ok(refuse(&reason.explain(eco.name(), &item.package, &item.version, now())));
             }
@@ -831,7 +939,8 @@ impl Engine {
         let (date, expected) = checked.map_or((Date::Unknown, None), |c| (c.date, c.digest));
         let counts = whole && eco.is_package(&item.file);
         // Nobody else would compare what comes from the other place.
-        let away = response.status().is_redirection() && response.headers().get(header::LOCATION).is_some_and(|l| l.as_bytes().starts_with(b"https://"));
+        let away = response.status().is_redirection()
+            && response.headers().get(header::LOCATION).is_some_and(|l| l.as_bytes().starts_with(b"https://"));
         let response = if away && whole && !partial && expected.is_some() { self.follow(response).await? } else { response };
         if (!counts && signed.is_none() && !(whole && expected.is_some())) || response.status().is_redirection() {
             if counts {
@@ -848,7 +957,17 @@ impl Engine {
         let seal: Option<Box<dyn Seal>> = match (signed, expected) {
             (Some(signed), _) if all => {
                 let sum = digest::context(Algorithm::Sha256).ok_or("no checksum")?;
-                Some(Box::new(Reading { signed: *signed, sum, engine: self.clone(), source: site.files().to_owned(), eco, package: item.package.clone(), version: item.version.clone(), file: item.file.clone(), date }))
+                Some(Box::new(Reading {
+                    signed: *signed,
+                    sum,
+                    engine: self.clone(),
+                    source: site.files().to_owned(),
+                    eco,
+                    package: item.package.clone(),
+                    version: item.version.clone(),
+                    file: item.file.clone(),
+                    date,
+                }))
             }
             (None, Some((a, d))) if all => digest::context(a).map(|c| Box::new(Sum(c, d)) as Box<dyn Seal>),
             _ => None,
@@ -857,10 +976,23 @@ impl Engine {
         // A part of a file says nothing about how often the file was fetched.
         let file = if all { item.file.clone() } else { String::new() };
         let done = move |outcome: Result<(), _>, size: u64| {
-            guardian_log::debug!(package = event.package, version = event.version, ecosystem = event.eco, project = event.project, ok = outcome.is_ok(), "downloaded");
+            guardian_log::debug!(
+                package = event.package,
+                version = event.version,
+                ecosystem = event.eco,
+                project = event.project,
+                ok = outcome.is_ok(),
+                "downloaded"
+            );
             match outcome {
                 Err(Failure { result, detail }) => {
-                    guardian_log::warn!(package = event.package, version = event.version, ecosystem = event.eco, detail, "the file was refused at its end");
+                    guardian_log::warn!(
+                        package = event.package,
+                        version = event.version,
+                        ecosystem = event.eco,
+                        detail,
+                        "the file was refused at its end"
+                    );
                     (event.result, event.detail) = (result, detail);
                 }
                 // Read for versions that are never used.
@@ -885,7 +1017,12 @@ impl Engine {
             }
         }
         if let Some(proof) = eco.named_by_checksum(&item.file) {
-            return Ok(Ok(Checked { version: item.version.clone(), date: Date::Unknown, digest: Some((proof.algorithm, proof.digest)), signed: false }));
+            return Ok(Ok(Checked {
+                version: item.version.clone(),
+                date: Date::Unknown,
+                digest: Some((proof.algorithm, proof.digest)),
+                signed: false,
+            }));
         }
         let Some((host, path)) = site.listing_url(&item.package) else { return Ok(Err(Reason::UnknownDate)) };
         // The same form that installs ask for, so it is usually there already.
@@ -902,7 +1039,11 @@ impl Engine {
         let proof = tokio::task::block_in_place(|| eco.proof(&served.body, &item.package, &item.version, &item.file));
         let date = match &served.dates {
             // Only a file that the listing knows can have this date.
-            Known::All(d) if proof.is_some() || base != item.file && eco.proof(&served.body, &item.package, &item.version, base).is_some() => Some(*d),
+            Known::All(d)
+                if proof.is_some() || base != item.file && eco.proof(&served.body, &item.package, &item.version, base).is_some() =>
+            {
+                Some(*d)
+            }
             Known::All(_) => None,
             Known::Each(dates) => dates.get(base).or_else(|| dates.get(&item.version)).copied(),
         };
@@ -915,7 +1056,12 @@ impl Engine {
         if signature.is_some_and(|s| known(s) && !digest::signed(eco, s, exact)) {
             return Ok(Err(Reason::BadSignature));
         }
-        let checked = Checked { version: item.version.clone(), date, signed: signature.is_some_and(known), digest: proof.map(|p| (p.algorithm, p.digest)) };
+        let checked = Checked {
+            version: item.version.clone(),
+            date,
+            signed: signature.is_some_and(known),
+            digest: proof.map(|p| (p.algorithm, p.digest)),
+        };
         if date != LATER {
             self.store.remember_checked(site.files(), &item.package, &item.file, checked.clone());
         }
@@ -923,7 +1069,14 @@ impl Engine {
     }
 
     /// The date of a version from the file that is published with it.
-    async fn check_by_probe(&self, site: &Site, path: &str, item: &Item, headers: &HeaderMap, auth: Option<&HeaderValue>) -> Result<Checked, Error> {
+    async fn check_by_probe(
+        &self,
+        site: &Site,
+        path: &str,
+        item: &Item,
+        headers: &HeaderMap,
+        auth: Option<&HeaderValue>,
+    ) -> Result<Checked, Error> {
         let (eco, host, auth) = (site.eco, &*site.host, auth.filter(|_| site.is_own()));
         let result = |date| Checked { version: item.version.clone(), date, digest: None, signed: false };
         let mirror = self.mirror(site, host, path);
@@ -950,10 +1103,10 @@ impl Engine {
             }
         } else {
             match probe {
-            // The file itself is the one that tells.
-            Some(p) if p == path && own.is_some() => own,
-            Some(p) => last_modified(&self.upstream, host, &p, auth).await.or(own),
-            None => own,
+                // The file itself is the one that tells.
+                Some(p) if p == path && own.is_some() => own,
+                Some(p) => last_modified(&self.upstream, host, &p, auth).await.or(own),
+                None => own,
             }
         };
         let Some(at) = at else { return Ok(result(Date::Unknown)) };
@@ -1049,8 +1202,21 @@ async fn answer(r: Response<Incoming>) -> Result<Fetched, Error> {
 
 /// Removes headers that belong to one connection only.
 fn strip(h: &mut HeaderMap) {
-    let named: Vec<HeaderName> = h.get_all(header::CONNECTION).iter().filter_map(|c| c.to_str().ok()).flat_map(|c| c.split(',')).filter_map(|n| n.trim().parse().ok()).collect();
-    for n in named.iter().chain(&[header::CONNECTION, header::TRANSFER_ENCODING, header::UPGRADE, header::TE, header::HOST, header::PROXY_AUTHORIZATION]) {
+    let named: Vec<HeaderName> = h
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|c| c.to_str().ok())
+        .flat_map(|c| c.split(','))
+        .filter_map(|n| n.trim().parse().ok())
+        .collect();
+    for n in named.iter().chain(&[
+        header::CONNECTION,
+        header::TRANSFER_ENCODING,
+        header::UPGRADE,
+        header::TE,
+        header::HOST,
+        header::PROXY_AUTHORIZATION,
+    ]) {
         h.remove(n);
     }
     h.remove("keep-alive");
@@ -1096,7 +1262,12 @@ mod tests {
 
     #[test]
     fn dates_with_and_without_a_leading_zero() {
-        for (text, at) in [("Thu, 08 Aug 2024 05:44:24 GMT", Some(1_723_095_864)), ("Thu, 8 Aug 2024 05:44:24 GMT", Some(1_723_095_864)), ("yesterday", None), ("", None)] {
+        for (text, at) in [
+            ("Thu, 08 Aug 2024 05:44:24 GMT", Some(1_723_095_864)),
+            ("Thu, 8 Aug 2024 05:44:24 GMT", Some(1_723_095_864)),
+            ("yesterday", None),
+            ("", None),
+        ] {
             let h = HeaderMap::from_iter([(header::LAST_MODIFIED, HeaderValue::from_static(text))]);
             assert_eq!(http_date(&h), at, "{text}");
         }

@@ -348,7 +348,13 @@ git+https://example.com/a.git#egg=from-git\r
 
     #[test]
     fn odd_input_finds_nothing() {
-        for body in ["", "[[package]]\nname = \"a\"\nsource = { registry = \"", "[[package]]\nversion = 1.0\n\"\"\"", "{\"default\":3,\"_meta\":[]}", "==\né==é\n[==1"] {
+        for body in [
+            "",
+            "[[package]]\nname = \"a\"\nsource = { registry = \"",
+            "[[package]]\nversion = 1.0\n\"\"\"",
+            "{\"default\":3,\"_meta\":[]}",
+            "==\né==é\n[==1",
+        ] {
             for file in LOCKFILES {
                 assert!(found(file, body).is_empty(), "{file} {body}");
             }

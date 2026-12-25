@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, Kind, plan::{Step, Vault}, values};
+use crate::{
+    Finding, Kind,
+    plan::{Step, Vault},
+    values,
+};
 
 pub struct Netrc;
 
@@ -47,8 +51,13 @@ impl Source for Netrc {
         let item = vault.item(&["netrc", finding.key.trim_end_matches(".password")]);
         vec![
             vault.store(&item, "the word after `password`, and the login next to it"),
-            Step::say("A netrc file cannot read from a password manager or a variable. Find out which tool uses this entry, and give it the secret in its own way: most read a token from a variable or have a sign-in command."),
-            Step::copy("For Git over HTTPS, let Git keep the login in the keychain of macOS.", "git config --global credential.helper osxkeychain"),
+            Step::say(
+                "A netrc file cannot read from a password manager or a variable. Find out which tool uses this entry, and give it the secret in its own way: most read a token from a variable or have a sign-in command.",
+            ),
+            Step::copy(
+                "For Git over HTTPS, let Git keep the login in the keychain of macOS.",
+                "git config --global credential.helper osxkeychain",
+            ),
             Step::say("Delete the entry from ~/.netrc, then try the tool again."),
         ]
     }

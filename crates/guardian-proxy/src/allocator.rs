@@ -32,7 +32,8 @@ unsafe impl GlobalAlloc for Allocator {
         if !mapped(l) {
             return unsafe { System.alloc(l) };
         }
-        let p = unsafe { libc::mmap(ptr::null_mut(), l.size(), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_ANON | libc::MAP_PRIVATE, -1, 0) };
+        let p =
+            unsafe { libc::mmap(ptr::null_mut(), l.size(), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_ANON | libc::MAP_PRIVATE, -1, 0) };
         if p == libc::MAP_FAILED { ptr::null_mut() } else { p.cast() }
     }
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {

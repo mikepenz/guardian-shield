@@ -189,9 +189,14 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
     };
     // CWE-506 is "embedded malicious code".
     let malware = id.starts_with("MAL-") || specific.and_then(|s| s.cwe_ids).is_some_and(|c| c.iter().any(|c| c == "CWE-506"));
-    let line = |t: Option<Cow<str>>| t.and_then(|t| t.lines().map(|l| l.trim_matches(['#', ' '])).find(|l| !l.is_empty()).map(|l| l.chars().take(200).collect::<String>()));
+    let line = |t: Option<Cow<str>>| {
+        t.and_then(|t| {
+            t.lines().map(|l| l.trim_matches(['#', ' '])).find(|l| !l.is_empty()).map(|l| l.chars().take(200).collect::<String>())
+        })
+    };
     let summary = if malware { String::new() } else { line(record.summary).or_else(|| line(record.details)).unwrap_or_default() };
-    let cves: Vec<String> = if malware { Vec::new() } else { record.aliases.into_iter().chain(record.upstream).filter(|a| a.starts_with("CVE-")).collect() };
+    let cves: Vec<String> =
+        if malware { Vec::new() } else { record.aliases.into_iter().chain(record.upstream).filter(|a| a.starts_with("CVE-")).collect() };
     let mut entries: Vec<Entry> = Vec::new();
     for a in record.affected {
         let Some(package) = a.package else { continue };
@@ -205,7 +210,11 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
                 e.advisory.ranges.extend(ranges);
                 e.advisory.versions.extend(versions);
             }
-            None => entries.push(Entry { eco, package: name, advisory: Advisory { id: id.clone(), malware, severity, ranges, versions, summary: summary.clone(), cves: cves.clone() } }),
+            None => entries.push(Entry {
+                eco,
+                package: name,
+                advisory: Advisory { id: id.clone(), malware, severity, ranges, versions, summary: summary.clone(), cves: cves.clone() },
+            }),
         }
     }
     Ok(Parsed { id, entries })
@@ -274,7 +283,8 @@ impl Seek for Shared {
 
 /// Reads an OSV archive with several threads. Returns the number of records that could not be read.
 pub fn read_archive(path: &Path, mut each: impl FnMut(Parsed)) -> io::Result<usize> {
-    let archive = zip::ZipArchive::new(Shared { file: File::open(path)?.into(), at: 0, buffer: Vec::new(), start: 0 }).map_err(io::Error::other)?;
+    let archive =
+        zip::ZipArchive::new(Shared { file: File::open(path)?.into(), at: 0, buffer: Vec::new(), start: 0 }).map_err(io::Error::other)?;
     let count = archive.len();
     let threads = thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let (tx, rx) = mpsc::sync_channel::<Vec<Parsed>>(threads * 2);
@@ -330,16 +340,24 @@ struct List<F> {
 
 impl<'de, F: FnMut(Parsed)> DeserializeSeed<'de> for &mut List<F> {
     type Value = ();
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> { d.deserialize_any(self) }
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
 }
 
 /// Goes down through objects to the lists in them. Everything but the lists of records is skipped.
 impl<'de, F: FnMut(Parsed)> Visitor<'de> for &mut List<F> {
     type Value = ();
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { f.write_str("lists of records") }
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("lists of records")
+    }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         while let Some(key) = map.next_key::<String>()? {
-            if key == "meta" { map.next_value::<IgnoredAny>()?; } else { map.next_value_seed(&mut *self)?; }
+            if key == "meta" {
+                map.next_value::<IgnoredAny>()?;
+            } else {
+                map.next_value_seed(&mut *self)?;
+            }
         }
         Ok(())
     }
@@ -365,7 +383,15 @@ mod tests {
     #[test]
     fn an_update_must_clear_every_problem() {
         let eco = guardian_registry::by_id("npm").unwrap();
-        let bad = |from: &str, end: End| Advisory { id: String::new(), malware: false, severity: Severity::Low, ranges: vec![(from.into(), end)], versions: vec![], summary: String::new(), cves: vec![] };
+        let bad = |from: &str, end: End| Advisory {
+            id: String::new(),
+            malware: false,
+            severity: Severity::Low,
+            ranges: vec![(from.into(), end)],
+            versions: vec![],
+            summary: String::new(),
+            cves: vec![],
+        };
         let a = bad("", End::Fixed("1.2.0".into()));
         let b = bad("1.1.0", End::Fixed("1.4.0".into()));
         assert_eq!(update_to(eco, &[a.clone(), b.clone()], "1.0.0").as_deref(), Some("1.4.0"));
@@ -401,8 +427,16 @@ mod tests {
 
     #[test]
     fn a_list_in_one_file() {
-        let record = |id: &str, score: &str| format!(r#"{{"id":"{id}","upstream":["CVE-1"],"affected":[{{"package":{{"ecosystem":"Homebrew","name":"jq"}},"ranges":[{{"type":"ECOSYSTEM","events":[{{"introduced":"0"}},{{"fixed":"1.8_1"}}]}}]}}],"severity":[{{"type":"CVSS_V3","score":"{score}"}}]}}"#);
-        let list = format!(r#"{{"meta":{{"count":[1]}},"advisories":{{"jq":[{},{{"id":3}},{}]}}}}"#, record("A", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"), record("B", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N"));
+        let record = |id: &str, score: &str| {
+            format!(
+                r#"{{"id":"{id}","upstream":["CVE-1"],"affected":[{{"package":{{"ecosystem":"Homebrew","name":"jq"}},"ranges":[{{"type":"ECOSYSTEM","events":[{{"introduced":"0"}},{{"fixed":"1.8_1"}}]}}]}}],"severity":[{{"type":"CVSS_V3","score":"{score}"}}]}}"#
+            )
+        };
+        let list = format!(
+            r#"{{"meta":{{"count":[1]}},"advisories":{{"jq":[{},{{"id":3}},{}]}}}}"#,
+            record("A", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"),
+            record("B", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N")
+        );
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("list");
         let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
@@ -413,7 +447,10 @@ mod tests {
             let mut all = Vec::new();
             assert_eq!(read_list(&path, |p| all.extend(p.entries)).unwrap(), 1, "one record is broken");
             let (a, eco) = (&all[0].advisory, by_id("homebrew").unwrap());
-            assert_eq!((all.len(), a.severity, all[1].advisory.severity, a.cves.as_slice()), (2, Severity::Critical, Severity::High, &["CVE-1".to_owned()][..]));
+            assert_eq!(
+                (all.len(), a.severity, all[1].advisory.severity, a.cves.as_slice()),
+                (2, Severity::Critical, Severity::High, &["CVE-1".to_owned()][..])
+            );
             assert!(a.affects(eco, "1.8") && !a.affects(eco, "1.8_1"));
             // A part of the file, or none, is not a list with fewer problems.
             for part in [&body[..body.len() / 2], b"", b"{}"] {

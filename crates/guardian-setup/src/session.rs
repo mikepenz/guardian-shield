@@ -26,7 +26,12 @@ fn follow_with(home: &Path, folder: &Path, ask: impl Fn(&[&str]) -> io::Result<S
     let certificate = folder.join(CERTIFICATE);
     let ours = certificate.display().to_string();
     let wanted = certificate.exists()
-        && PROFILES.iter().any(|p| read(&home.join(p)).ok().flatten().is_some_and(|text| BLOCK.remove(&text).is_some_and(|own| own != text) && text.contains(&ours)));
+        && PROFILES.iter().any(|p| {
+            read(&home.join(p))
+                .ok()
+                .flatten()
+                .is_some_and(|text| BLOCK.remove(&text).is_some_and(|own| own != text) && text.contains(&ours))
+        });
     let now = ask(&["getenv", NAME])?;
     match (wanted, now.as_str()) {
         (true, "") => ask(&["setenv", NAME, &ours]).map(drop),

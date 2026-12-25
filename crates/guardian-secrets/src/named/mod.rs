@@ -10,7 +10,8 @@ use std::{ops::Range, sync::LazyLock};
 
 /// Parts of names, of which one is in every name that counts. In any case of letters.
 static MARKS: LazyLock<AhoCorasick> = LazyLock::new(|| {
-    let mut marks: Vec<String> = ["password", "passwd", "pwd", "passphrase", "_pass", "secret", "token", "credential"].map(str::to_owned).into();
+    let mut marks: Vec<String> =
+        ["password", "passwd", "pwd", "passphrase", "_pass", "secret", "token", "credential"].map(str::to_owned).into();
     // Written together, or with any of these between.
     for (a, b) in [("api", "key"), ("access", "key"), ("private", "key")] {
         marks.extend(["", "_", "-", ".", " "].map(|between| format!("{a}{between}{b}")));

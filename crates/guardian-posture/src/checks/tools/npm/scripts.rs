@@ -1,14 +1,25 @@
 use super::Npm;
-use crate::{Check, Mac, Outcome, edit::{Edit, Form}};
+use crate::{
+    Check, Mac, Outcome,
+    edit::{Edit, Form},
+};
 use std::io;
 
 pub struct NpmScripts;
 
 impl Check for NpmScripts {
-    fn id(&self) -> &'static str { "tools-npm-scripts" }
-    fn title(&self) -> &'static str { "Install scripts with npm" }
-    fn why(&self) -> &'static str { "An install script can run any program on this Mac as soon as a package is installed." }
-    fn applies(&self, mac: &Mac) -> bool { Npm::there(mac) }
+    fn id(&self) -> &'static str {
+        "tools-npm-scripts"
+    }
+    fn title(&self) -> &'static str {
+        "Install scripts with npm"
+    }
+    fn why(&self) -> &'static str {
+        "An install script can run any program on this Mac as soon as a package is installed."
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        Npm::there(mac)
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let npm = Npm::read(mac)?;

@@ -431,7 +431,8 @@ pub struct SigningKey {
 }
 
 /// Every supported ecosystem. This is the only list.
-pub static ALL: &[&dyn Ecosystem] = &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &homebrew::Homebrew, &ruby::Ruby, &swift::Swift];
+pub static ALL: &[&dyn Ecosystem] =
+    &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &homebrew::Homebrew, &ruby::Ruby, &swift::Swift];
 
 /// Whose registry a host name belongs to, and the usual name of that host.
 pub fn for_host(host: &str) -> Option<(&'static dyn Ecosystem, &'static str)> {
@@ -465,8 +466,9 @@ pub fn classify(ecosystem: &dyn Ecosystem, host: &str, raw_path: &str) -> Reques
 
 /// The decoded path, if it can be read in only one way.
 pub fn plain(path: &str) -> Option<String> {
-    text::percent_decode(path)
-        .filter(|p| p.starts_with('/') && !p.contains(['%', '\\', '\0']) && !p[1..].split('/').any(|s| matches!(s, "." | "..")) && !p.contains("//"))
+    text::percent_decode(path).filter(|p| {
+        p.starts_with('/') && !p.contains(['%', '\\', '\0']) && !p[1..].split('/').any(|s| matches!(s, "." | "..")) && !p.contains("//")
+    })
 }
 
 /// The path that the public registry would have for a raw path of another repository. `base` is the path of its address.
@@ -524,7 +526,11 @@ mod tests {
             assert!(!e.name().is_empty() && !e.manifests().is_empty(), "{} is incomplete", e.id());
             // Without a registry there is nothing to stand in for, and nothing to protect.
             assert_eq!(e.passes_through(), e.id() != "swift", "{}", e.id());
-            assert!(e.passes_through() || (e.registries().is_empty() && e.aliases().is_empty() && e.signed_by().is_none() && e.is_outside("a")), "{}", e.id());
+            assert!(
+                e.passes_through() || (e.registries().is_empty() && e.aliases().is_empty() && e.signed_by().is_none() && e.is_outside("a")),
+                "{}",
+                e.id()
+            );
             for h in e.hosts() {
                 assert_eq!(*h, h.to_ascii_lowercase());
                 assert!(hosts.insert(*h), "{h} belongs to two ecosystems");
@@ -557,10 +563,36 @@ mod tests {
                 }
             }
             // Every file name that any ecosystem reads, cut in the middle of what it looks for.
-            let settings = ALL.iter().flat_map(|e| e.home_settings().iter().chain(e.hidden_settings())).map(|f| f.rsplit('/').next().unwrap());
-            let files = [".npmrc", "bunfig.toml", "pnpm-workspace.yaml", "pip.ini", "pyproject.toml", "Pipfile", "requirements.txt", "pom.xml", "a.gradle.kts"];
+            let settings =
+                ALL.iter().flat_map(|e| e.home_settings().iter().chain(e.hidden_settings())).map(|f| f.rsplit('/').next().unwrap());
+            let files = [
+                ".npmrc",
+                "bunfig.toml",
+                "pnpm-workspace.yaml",
+                "pip.ini",
+                "pyproject.toml",
+                "Pipfile",
+                "requirements.txt",
+                "pom.xml",
+                "a.gradle.kts",
+            ];
             for file in settings.chain(files).chain(ALL.iter().flat_map(|e| e.lockfiles().iter().copied())) {
-                for body in [&b""[..], b"\xff\xfe", b"{\"_meta\":3", b"<repositories><repository><url>", b"maven { url '", b"maven(\"\xc3\xa9\\", b"}}})))'\"/*", b"[[\na = [\"", b"  '\xc3\xa9: x\n\"", b"-i", b"https:///-/", b"https://\xc3\xa9/-/.tgz __archiveUrl=%", b"registry \"", b"=\n[\n#"] {
+                for body in [
+                    &b""[..],
+                    b"\xff\xfe",
+                    b"{\"_meta\":3",
+                    b"<repositories><repository><url>",
+                    b"maven { url '",
+                    b"maven(\"\xc3\xa9\\",
+                    b"}}})))'\"/*",
+                    b"[[\na = [\"",
+                    b"  '\xc3\xa9: x\n\"",
+                    b"-i",
+                    b"https:///-/",
+                    b"https://\xc3\xa9/-/.tgz __archiveUrl=%",
+                    b"registry \"",
+                    b"=\n[\n#",
+                ] {
                     let found = e.repositories(file, body);
                     assert!(found.windows(2).all(|w| w[0] < w[1]), "{} {file}", e.id());
                 }
@@ -581,7 +613,11 @@ mod tests {
     #[test]
     fn finds_ecosystem_by_exact_host() {
         assert_eq!(for_host("Registry.npmjs.org").map(|(e, h)| (e.id(), h)), Some(("npm", "registry.npmjs.org")));
-        assert_eq!(for_host("registry.Yarnpkg.com").map(|(e, h)| (e.id(), h)), Some(("npm", "registry.npmjs.org")), "the same registry under another name");
+        assert_eq!(
+            for_host("registry.Yarnpkg.com").map(|(e, h)| (e.id(), h)),
+            Some(("npm", "registry.npmjs.org")),
+            "the same registry under another name"
+        );
         assert!(for_host("evil-registry.npmjs.org").is_none());
         assert!(for_host("example.com").is_none());
     }

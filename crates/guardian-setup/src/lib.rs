@@ -33,13 +33,17 @@ pub const JAVA: &str = "java-trust.jks";
 pub const TRUST: &str = "trust";
 pub const BUNDLE: &str = "bundle.pem";
 
-const BLOCK: block::Block = block::Block { start: "# Guardian Shield: start (added so this tool trusts the local certificate)", end: "# Guardian Shield: end" };
+const BLOCK: block::Block =
+    block::Block { start: "# Guardian Shield: start (added so this tool trusts the local certificate)", end: "# Guardian Shield: end" };
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
     Ready,
     /// The setting is missing or outdated.
-    Change { before: Option<String>, after: String },
+    Change {
+        before: Option<String>,
+        after: String,
+    },
     /// Changing this could break something that the user set up. Says what to do.
     Conflict(String),
 }
@@ -129,7 +133,19 @@ fn rules(shell: &str) -> Vec<Rule> {
         // certificates, Bundler reads nothing else, so it is the list with the public ones.
         Rule {
             name: "RubyGems and Bundler",
-            signs: &[".gemrc", ".gem", ".bundle", ".config/gem", ".local/share/gem", ".cache/gem", ".rbenv", ".rvm", ".rubies", ".asdf/installs/ruby", ".local/share/mise/installs/ruby"],
+            signs: &[
+                ".gemrc",
+                ".gem",
+                ".bundle",
+                ".config/gem",
+                ".local/share/gem",
+                ".cache/gem",
+                ".rbenv",
+                ".rvm",
+                ".rubies",
+                ".asdf/installs/ruby",
+                ".local/share/mise/installs/ruby",
+            ],
             file: ".gemrc",
             instead: Some(".config/gem/gemrc"),
             unmarked: Some(":ssl_ca_cert:"),
@@ -168,7 +184,12 @@ pub fn check(home: &Path, shell: &str, folder: &Path) -> io::Result<Vec<Tool>> {
         let name = r.instead.filter(|other| !home.join(r.file).exists() && home.join(other).exists()).unwrap_or(r.file);
         let (file, lines) = (home.join(name), (r.lines)(folder));
         let state = match read(&file) {
-            Ok(before) => match r.others.iter().filter(|o| **o != name).find_map(|o| Some((o, conflict(&r, &BLOCK.remove(&read(&home.join(o)).ok()??)?)?))) {
+            Ok(before) => match r
+                .others
+                .iter()
+                .filter(|o| **o != name)
+                .find_map(|o| Some((o, conflict(&r, &BLOCK.remove(&read(&home.join(o)).ok()??)?)?)))
+            {
                 Some((other, line)) => State::Conflict(format!("Already set in ~/{other}: {line}")),
                 None => state(&r, before, &lines, folder),
             },
@@ -233,7 +254,11 @@ pub fn undo(home: &Path) -> io::Result<Vec<PathBuf>> {
             if own == text {
                 continue;
             }
-            if own.is_empty() { fs::remove_file(&file)? } else { write(&file, &own)? }
+            if own.is_empty() {
+                fs::remove_file(&file)?
+            } else {
+                write(&file, &own)?
+            }
             changed.push(file);
         }
     }
@@ -246,7 +271,8 @@ pub fn undo(home: &Path) -> io::Result<Vec<PathBuf>> {
 /// The text without our line where it lost its marks. A line is ours if it leads into our folder.
 fn without_unmarked(r: &Rule, text: String, folder: &Path) -> String {
     let Some(start) = r.unmarked else { return text };
-    let ours = |line: &str| line.strip_prefix(start).is_some_and(|value| Path::new(value.trim().trim_matches(['"', '\''])).starts_with(folder));
+    let ours =
+        |line: &str| line.strip_prefix(start).is_some_and(|value| Path::new(value.trim().trim_matches(['"', '\''])).starts_with(folder));
     text.split_inclusive('\n').filter(|line| !ours(line.trim_end())).collect()
 }
 
@@ -341,7 +367,11 @@ mod tests {
 
     #[test]
     fn keeps_what_the_user_set_and_later_edits() {
-        let dir = home(&[(".gradle/gradle.properties", "systemProp.javax.net.ssl.trustStore=/mine\n"), (".config/uv/uv.toml", "system-certs = true\n"), (".zshenv", "# NODE_EXTRA_CA_CERTS\n")]);
+        let dir = home(&[
+            (".gradle/gradle.properties", "systemProp.javax.net.ssl.trustStore=/mine\n"),
+            (".config/uv/uv.toml", "system-certs = true\n"),
+            (".zshenv", "# NODE_EXTRA_CA_CERTS\n"),
+        ]);
         let tools = setup(dir.path());
         let state = |n: &str| &tools.iter().find(|t| t.name.starts_with(n)).unwrap().state;
         assert!(matches!(state("Gradle"), State::Conflict(why) if why.contains("/mine")));
@@ -373,7 +403,8 @@ mod tests {
         let text = "org.gradle.jvmargs=-Xmx4g\r\n  spaced = 1  \n\n\na=1\na=2\n# comment \u{e4}\n";
         let dir = home(&[(".gradle/gradle.properties", text)]);
         let file = dir.path().join(".gradle/gradle.properties");
-        let gradle = |folder: &str| check(dir.path(), "/bin/zsh", Path::new(folder)).unwrap().into_iter().find(|t| t.name == "Gradle").unwrap();
+        let gradle =
+            |folder: &str| check(dir.path(), "/bin/zsh", Path::new(folder)).unwrap().into_iter().find(|t| t.name == "Gradle").unwrap();
         apply(&gradle("/t")).unwrap();
         assert!(fs::read_to_string(&file).unwrap().starts_with(text));
         // Our own block is replaced when it changes, not added again.
@@ -404,7 +435,10 @@ mod tests {
             assert_eq!(ruby().file, dir.path().join(file));
             apply(&ruby()).unwrap();
             assert_eq!(ruby().state, State::Ready);
-            assert_eq!(fs::read_to_string(dir.path().join(file)).unwrap(), format!("{own}{START}\n:ssl_ca_cert: /t/trust/bundle.pem\n{END}\n"));
+            assert_eq!(
+                fs::read_to_string(dir.path().join(file)).unwrap(),
+                format!("{own}{START}\n:ssl_ca_cert: /t/trust/bundle.pem\n{END}\n")
+            );
             undo(dir.path()).unwrap();
             assert_eq!(fs::read_to_string(dir.path().join(file)).unwrap(), own);
         }
@@ -430,7 +464,10 @@ mod tests {
             assert_eq!(ruby.is_some(), file != ".zshrc", "{file}");
             fs::create_dir_all(dir.path().join(".gem")).unwrap();
             let tools = setup(dir.path());
-            assert!(matches!(&tools.iter().find(|t| t.name.starts_with("Ruby")).unwrap().state, State::Conflict(why) if why.contains("company")), "{file}");
+            assert!(
+                matches!(&tools.iter().find(|t| t.name.starts_with("Ruby")).unwrap().state, State::Conflict(why) if why.contains("company")),
+                "{file}"
+            );
         }
     }
 

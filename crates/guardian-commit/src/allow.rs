@@ -28,7 +28,10 @@ impl Allowed {
     /// Nothing if the service has not published it.
     pub fn read(file: &Path) -> Option<Self> {
         let published: Published = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-        (published.salt.len() >= 32).then(|| Self { key: hmac::Key::new(hmac::HMAC_SHA256, published.salt.as_bytes()), ids: published.allowed.into_iter().collect() })
+        (published.salt.len() >= 32).then(|| Self {
+            key: hmac::Key::new(hmac::HMAC_SHA256, published.salt.as_bytes()),
+            ids: published.allowed.into_iter().collect(),
+        })
     }
 
     pub fn ids(&self, repository: &str, finding: &Finding) -> Ids {

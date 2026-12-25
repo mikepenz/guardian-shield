@@ -8,7 +8,10 @@ use std::{
     process::Command,
 };
 
-const BLOCK: Block = Block { start: "# Guardian Shield commit check: start (stops commits that contain secrets)", end: "# Guardian Shield commit check: end" };
+const BLOCK: Block = Block {
+    start: "# Guardian Shield commit check: start (stops commits that contain secrets)",
+    end: "# Guardian Shield commit check: end",
+};
 /// In the block when the file exists only for it, so it goes away with it.
 const MADE: &str = "# This file was made for these lines.";
 const STRICT: &str = "[hook \"guardian-shield-strict\"]";
@@ -86,7 +89,10 @@ pub struct Extras {
 pub enum State {
     Off,
     /// `current` is false when the lines are of an older version.
-    On { extras: Extras, current: bool },
+    On {
+        extras: Extras,
+        current: bool,
+    },
     /// Changing the file could break it. Says why.
     Conflict(String),
 }
@@ -110,10 +116,18 @@ fn command(folder: &Path, strict: bool, named: bool) -> String {
 
 /// What goes into the file, between the marks.
 fn lines(folder: &Path, extras: Extras) -> Vec<String> {
-    let mut lines = vec!["[hook \"guardian-shield\"]".to_owned(), "\tevent = pre-commit".to_owned(), format!("\tcommand = {}", command(folder, false, extras.named))];
+    let mut lines = vec![
+        "[hook \"guardian-shield\"]".to_owned(),
+        "\tevent = pre-commit".to_owned(),
+        format!("\tcommand = {}", command(folder, false, extras.named)),
+    ];
     if extras.strict {
         // It only stops, so it has no use for what only warns.
-        lines.extend([STRICT.to_owned(), "\tevent = reference-transaction".to_owned(), format!("\tcommand = {}", command(folder, true, false))]);
+        lines.extend([
+            STRICT.to_owned(),
+            "\tevent = reference-transaction".to_owned(),
+            format!("\tcommand = {}", command(folder, true, false)),
+        ]);
     }
     lines
 }
@@ -136,7 +150,9 @@ fn unsafe_to_add(file: &Path) -> Option<String> {
         _ => match read(file) {
             Err(_) => Some(format!("{name} cannot be read.")),
             // The next line would become part of this one.
-            Ok(Some(text)) if text.trim_end_matches(['\n', '\r']).ends_with('\\') => Some(format!("{name} ends in the middle of a setting.")),
+            Ok(Some(text)) if text.trim_end_matches(['\n', '\r']).ends_with('\\') => {
+                Some(format!("{name} ends in the middle of a setting."))
+            }
             Ok(_) => None,
         },
     }
@@ -145,7 +161,9 @@ fn unsafe_to_add(file: &Path) -> Option<String> {
 pub fn state(places: &Places, folder: &Path) -> State {
     for file in places.all() {
         let Ok(Some(text)) = read(&file) else { continue };
-        let Some(own) = BLOCK.remove(&text) else { return State::Conflict(format!("Only a part of our lines is left in {}. Remove it by hand.", file.display())) };
+        let Some(own) = BLOCK.remove(&text) else {
+            return State::Conflict(format!("Only a part of our lines is left in {}. Remove it by hand.", file.display()));
+        };
         if own != text {
             let extras = Extras { strict: text.contains(STRICT), named: text.contains(NAMED) };
             return State::On { extras, current: text.contains(&lines(folder, extras).join("\n")) };
@@ -163,7 +181,11 @@ pub fn remove(places: &Places) -> io::Result<Vec<PathBuf>> {
         if own == text {
             continue;
         }
-        if own.is_empty() && text.contains(MADE) && !fs::symlink_metadata(&file)?.is_symlink() { fs::remove_file(&file)? } else { write(&file, &own)? }
+        if own.is_empty() && text.contains(MADE) && !fs::symlink_metadata(&file)?.is_symlink() {
+            fs::remove_file(&file)?
+        } else {
+            write(&file, &own)?
+        }
         changed.push(file);
     }
     Ok(changed)
@@ -205,7 +227,12 @@ fn installed(path: PathBuf, told: &str) -> Option<Installed> {
 /// The usual places. `/usr/bin/git` is left out, since it only starts one of Apple's and asks to install them if there
 /// is none.
 pub fn gits() -> Vec<Installed> {
-    const PLACES: [&str; 4] = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git", "/Applications/Xcode.app/Contents/Developer/usr/bin/git"];
+    const PLACES: [&str; 4] = [
+        "/opt/homebrew/bin/git",
+        "/usr/local/bin/git",
+        "/Library/Developer/CommandLineTools/usr/bin/git",
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+    ];
     PLACES
         .iter()
         .filter(|p| Path::new(p).exists())

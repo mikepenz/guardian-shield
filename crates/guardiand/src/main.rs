@@ -18,7 +18,11 @@ mod shown;
 mod sni;
 
 use guardian_core::{Store, store::Event};
-use guardian_proxy::{Authority, Engine, Error, Origin, Upstream, server, server::Rewind, sync::{Kind, Sync}};
+use guardian_proxy::{
+    Authority, Engine, Error, Origin, Upstream, server,
+    server::Rewind,
+    sync::{Kind, Sync},
+};
 use repositories::Repositories;
 use serde::Deserialize;
 use std::{
@@ -126,7 +130,14 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
         let sync = Sync { store: store.clone(), upstream, import: Box::new(import_elsewhere(dir.join("guardian.db"))) };
         tokio::spawn(sync.run(|alerts| {
             for a in alerts {
-                guardian_log::warn!(package = a.package, version = a.version, ecosystem = a.eco, advisory = a.advisory, malware = a.malware, "a known problem in something that was downloaded");
+                guardian_log::warn!(
+                    package = a.package,
+                    version = a.version,
+                    ecosystem = a.eco,
+                    advisory = a.advisory,
+                    malware = a.malware,
+                    "a known problem in something that was downloaded"
+                );
             }
         }));
     }
@@ -159,7 +170,13 @@ fn write_trust(dir: &Path, own: &[&str]) -> Result<(), Error> {
     let folder = dir.join(guardian_setup::TRUST);
     fs::create_dir_all(&folder)?;
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
-    let files = [(dir.join(guardian_setup::CERTIFICATE), own.as_bytes()), (dir.join(guardian_setup::JAVA), &java[..]), (folder.join(guardian_setup::JAVA), &java), (folder.join(guardian_setup::CERTIFICATE), own.as_bytes()), (folder.join(guardian_setup::BUNDLE), &bundle)];
+    let files = [
+        (dir.join(guardian_setup::CERTIFICATE), own.as_bytes()),
+        (dir.join(guardian_setup::JAVA), &java[..]),
+        (folder.join(guardian_setup::JAVA), &java),
+        (folder.join(guardian_setup::CERTIFICATE), own.as_bytes()),
+        (folder.join(guardian_setup::BUNDLE), &bundle),
+    ];
     for (path, content) in files {
         if fs::read(&path).is_ok_and(|old| old == content) {
             continue;
@@ -179,7 +196,8 @@ fn import_elsewhere(database: PathBuf) -> impl Fn(Kind, &dyn guardian_registry::
             Kind::Advisories => "import",
             Kind::Checksums => "import-checksums",
         };
-        let status = std::process::Command::new(std::env::current_exe()?).arg(command).arg(&database).arg(eco.id()).arg(archive).status()?;
+        let status =
+            std::process::Command::new(std::env::current_exe()?).arg(command).arg(&database).arg(eco.id()).arg(archive).status()?;
         if status.success() { Ok(()) } else { Err("the import failed".into()) }
     }
 }
@@ -240,7 +258,13 @@ async fn accept_extension(listener: UnixListener, server: server::Server, reposi
     }
 }
 
-async fn from_extension(stream: UnixStream, server: server::Server, projects: Projects, repositories: &Repositories, health: &health::Health) -> Result<(), Error> {
+async fn from_extension(
+    stream: UnixStream,
+    server: server::Server,
+    projects: Projects,
+    repositories: &Repositories,
+    health: &health::Health,
+) -> Result<(), Error> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
     tokio::time::timeout(Duration::from_secs(5), (&mut stream).take(4096).read_line(&mut line)).await??;
@@ -261,12 +285,19 @@ async fn from_extension(stream: UnixStream, server: server::Server, projects: Pr
     let origin = Process::new(preface.pid, projects, server.clone());
     let exception = tokio::task::block_in_place(|| exceptions::of(preface.pid, &peer::Who::read(&preface.token)?));
     if preface.port != 443 && !server.checks(&guardian_registry::authority(&preface.address, preface.port, 443)) {
-        return plain::route(stream, plain::Target::Address(preface.address, preface.port), server.store(), repositories, Arc::new(origin)).await;
+        return plain::route(stream, plain::Target::Address(preface.address, preface.port), server.store(), repositories, Arc::new(origin))
+            .await;
     }
     route(stream, Target::Address(preface.address, preface.port, exception, preface.pid), server, Arc::new(origin)).await
 }
 
-async fn accept_containers(listener: TcpListener, network: containers::Network, server: server::Server, projects: Arc<containers::Projects>, plain: Option<Arc<Repositories>>) {
+async fn accept_containers(
+    listener: TcpListener,
+    network: containers::Network,
+    server: server::Server,
+    projects: Arc<containers::Projects>,
+    plain: Option<Arc<Repositories>>,
+) {
     loop {
         let Ok((stream, peer)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -326,7 +357,9 @@ where
     let Ok(name) = name.await.map_err(|_| "its greeting took too long")?? else { return Ok(()) };
     let mut stream = Rewind { first: first.into(), inner: stream };
     let excepted = match (&target, name.as_deref()) {
-        (Target::Address(_, _, Some(e), _), Some(name)) => e.host(name).inspect(|host| guardian_log::debug!(host, "passed on unchecked for the {}", e.name())),
+        (Target::Address(_, _, Some(e), _), Some(name)) => {
+            e.host(name).inspect(|host| guardian_log::debug!(host, "passed on unchecked for the {}", e.name()))
+        }
         _ => None,
     };
     // Whoever uses a server without a name says no name either. Then it counts where the connection was going.
@@ -356,7 +389,8 @@ where
             // Without this, people see only a certificate error in their tool, and nobody knows which tool it was.
             let (project, tool) = origin.resolve();
             guardian_log::warn!(host = name, tool, project, "a tool hung up on our certificate");
-            let event = Event { at: guardian_proxy::now(), eco, result: "untrusted", detail: name.into(), project, tool, ..Default::default() };
+            let event =
+                Event { at: guardian_proxy::now(), eco, result: "untrusted", detail: name.into(), project, tool, ..Default::default() };
             server.store().record(event);
             return Ok(());
         }
@@ -368,7 +402,10 @@ where
         && excepted.is_none()
         && !server.store().policy().off
         && match &name {
-            Some(name) => !server.checks(&guardian_registry::authority(name, *port, 443)) && server.checks(&guardian_registry::authority(address.trim_end_matches('.'), *port, 443)),
+            Some(name) => {
+                !server.checks(&guardian_registry::authority(name, *port, 443))
+                    && server.checks(&guardian_registry::authority(address.trim_end_matches('.'), *port, 443))
+            }
             None => true,
         }
     {
@@ -378,7 +415,9 @@ where
         (Target::Address(..), _) if let Some(host) = excepted => TcpStream::connect((host, 443)).await?,
         (Target::Address(a, port, ..), _) => TcpStream::connect((a.as_str(), port)).await?,
         // The container chose the name. It must not lead to what only this Mac can reach, such as its own services.
-        (Target::Redirected(_), Some(name)) if let Some(public) = containers::public(&name, 443).await => TcpStream::connect(&public[..]).await?,
+        (Target::Redirected(_), Some(name)) if let Some(public) = containers::public(&name, 443).await => {
+            TcpStream::connect(&public[..]).await?
+        }
         (Target::Redirected(peer), _) => {
             let to = match destination {
                 Some(to) => Some(to),
@@ -432,7 +471,10 @@ impl Origin for Process {
         if projects.len() > 4096 {
             projects.clear();
         }
-        let project = projects.entry(cwd.clone()).or_insert_with_key(|cwd| process::project(cwd).map(|p| p.display().to_string()).unwrap_or_default()).clone();
+        let project = projects
+            .entry(cwd.clone())
+            .or_insert_with_key(|cwd| process::project(cwd).map(|p| p.display().to_string()).unwrap_or_default())
+            .clone();
         drop(projects);
         if process::is_temporary(Path::new(&project)) {
             let mut linked = self.linked.lock().unwrap_or_else(|e| e.into_inner());

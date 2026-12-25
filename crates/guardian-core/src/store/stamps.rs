@@ -57,7 +57,8 @@ impl Store {
         let c = lock(&self.write);
         let tx = writing(&c)?;
         {
-            let mut insert = tx.prepare_cached("INSERT INTO stamp VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT DO UPDATE SET dated=MIN(dated, ?7)")?;
+            let mut insert =
+                tx.prepare_cached("INSERT INTO stamp VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT DO UPDATE SET dated=MIN(dated, ?7)")?;
             for s in found {
                 insert.execute(params![eco.id(), s.package, s.version, s.stands_for, s.project, now, s.at.min(now)])?;
             }
@@ -99,7 +100,15 @@ impl Store {
     }
 
     /// A person says that these are fine, with a reason. Without one, the version is warned about again.
-    pub fn moved_fine(&self, eco: &dyn Ecosystem, package: &str, version: &str, stands_for: &[String], reason: Option<&str>, now: i64) -> Result<()> {
+    pub fn moved_fine(
+        &self,
+        eco: &dyn Ecosystem,
+        package: &str,
+        version: &str,
+        stands_for: &[String],
+        reason: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
         let c = lock(&self.write);
         let tx = writing(&c)?;
         let about = format!("{package} {version}");
@@ -137,7 +146,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("a.db")).unwrap();
         let swift = by_id("swift").unwrap();
-        let sights = |m: &[Moved]| m[0].sights.iter().map(|s| (s.stands_for.clone(), s.seen, s.projects.len(), s.fine.is_some())).collect::<Vec<_>>();
+        let sights = |m: &[Moved]| {
+            m[0].sights.iter().map(|s| (s.stands_for.clone(), s.seen, s.projects.len(), s.fine.is_some())).collect::<Vec<_>>()
+        };
         store.remember_stamps(swift, &[found("/a", "old", 5), found("/b", "old", 6)], 100).unwrap();
         assert!(store.moved(None).unwrap().is_empty(), "the same everywhere");
 

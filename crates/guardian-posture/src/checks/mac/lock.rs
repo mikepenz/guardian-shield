@@ -7,10 +7,18 @@ pub struct Lock;
 const LONGEST: u32 = 60;
 
 impl Check for Lock {
-    fn id(&self) -> &'static str { "mac-lock" }
-    fn title(&self) -> &'static str { "Screen lock" }
-    fn why(&self) -> &'static str { "Whoever sits down at an unlocked Mac can do everything that you can." }
-    fn pane(&self) -> Option<&'static str> { Some("x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension") }
+    fn id(&self) -> &'static str {
+        "mac-lock"
+    }
+    fn title(&self) -> &'static str {
+        "Screen lock"
+    }
+    fn why(&self) -> &'static str {
+        "Whoever sits down at an unlocked Mac can do everything that you can."
+    }
+    fn pane(&self) -> Option<&'static str> {
+        Some("x-apple.systempreferences:com.apple.Lock-Screen-Settings.extension")
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let said = mac.ask("/usr/sbin/sysadminctl", &["-screenLock", "status"])?.text;

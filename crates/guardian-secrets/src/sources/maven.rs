@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, Kind, plan::{Step, Vault, variable}, values};
+use crate::{
+    Finding, Kind,
+    plan::{Step, Vault, variable},
+    values,
+};
 
 pub struct Maven;
 
@@ -24,7 +28,11 @@ fn is_encrypted(value: &str) -> bool {
 
 /// The `<id>` of the server or proxy around a position.
 fn owner<'a>(before: &'a str, after: &'a str) -> (&'static str, &'a str) {
-    let (tag, start) = ["server", "proxy"].into_iter().filter_map(|t| Some((t, before.rfind(&format!("<{t}>"))?))).max_by_key(|&(_, at)| at).unwrap_or(("server", 0));
+    let (tag, start) = ["server", "proxy"]
+        .into_iter()
+        .filter_map(|t| Some((t, before.rfind(&format!("<{t}>"))?)))
+        .max_by_key(|&(_, at)| at)
+        .unwrap_or(("server", 0));
     let id = |part: &'a str| part.split_once("<id>")?.1.split_once("</id>").map(|(id, _)| id.trim());
     let end = format!("</{tag}>");
     let block_after = after.split(&end).next().unwrap_or_default();
@@ -65,10 +73,15 @@ impl Source for Maven {
         let tag = if tag == "passphrase" { "passphrase" } else { "password" };
         let name = variable(&["MAVEN", id, tag]);
         let mut steps = vault.keep_as_variables(&[&name], "mvn deploy");
-        steps.insert(1, Step::copy(format!("In ~/.m2/settings.xml, replace the {tag} with the variable."), format!("<{tag}>${{env.{name}}}</{tag}>")));
+        steps.insert(
+            1,
+            Step::copy(format!("In ~/.m2/settings.xml, replace the {tag} with the variable."), format!("<{tag}>${{env.{name}}}</{tag}>")),
+        );
         steps
     }
     fn rotate(&self, _: &Finding) -> Step {
-        Step::say("On the repository server or proxy, change the password or make a new token, put it into the item and revoke the old one.")
+        Step::say(
+            "On the repository server or proxy, change the password or make a new token, put it into the item and revoke the old one.",
+        )
     }
 }
