@@ -41,7 +41,8 @@ export async function refresh() {
     app.data = await ask<Overview>('overview');
     app.running = true;
   } catch {
-    app.running = false;
+    // An update starts the service again. That is no reason to leave the screen.
+    app.running &&= app.updating;
   }
   app.version++;
 }

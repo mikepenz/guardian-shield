@@ -56,6 +56,8 @@
     {@render item('settings', 'Settings')}
     {#if !app.running}
       <div class="guard" data-off="bad"><Icon name="shieldoff" size={20} /><div style="flex:1"><b>Not running</b></div></div>
+    {:else if app.updating}
+      <div class="guard"><Icon name="shield" size={20} /><div style="flex:1"><b>Updating…</b></div></div>
     {:else if isOff()}
       <div class="guard" data-off="bad"><Icon name="shieldoff" size={20} /><div style="flex:1"><b>Off</b></div><button class="btn sm ghost" onclick={turnOn}>Turn on</button></div>
     {:else if app.data}
