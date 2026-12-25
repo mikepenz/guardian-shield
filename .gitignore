@@ -1,9 +1,45 @@
+# Build output
 target/
 macos/build/
-xcuserdata/
-.DS_Store
-.remember/
-node_modules/
 dist/
 dist-preview/
+.build/
+DerivedData/
+node_modules/
+
+# Xcode and editors
+xcuserdata/
+*.xcuserstate
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local tooling of the person who works on this
 .claude/
+.remember/
+
+# Secrets and signing material: never commit these
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.p8
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+*.cer
+*.certSigningRequest
+
+# Things a test or a build run leaves behind
+*.log
+*.profraw
+*.profdata
+*.dmg
+*.pkg
+*.app/
+*.dSYM/
