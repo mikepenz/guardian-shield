@@ -25,7 +25,7 @@
   import Statistics from './screens/Statistics.svelte';
   import ThisMac from './screens/ThisMac.svelte';
 
-  const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['statistics', 'Statistics'], ['mac', 'This Mac'], ['secrets', 'Secrets'], ['agents', 'Agents']];
+  const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['mac', 'This Mac'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['secrets', 'Secrets'], ['agents', 'Agents'], ['statistics', 'Statistics']];
   const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, secrets: Secrets, agents: Agents, settings: Settings, setup: Setup, history: History, repositories: Repositories };
   const BELOW_SETTINGS: Screen[] = ['history', 'setup', 'repositories'];
   const open = (hash: string) => { const [screen, chosen] = hash.split(':'); if (screen in SCREENS) go(screen as Screen, chosen && decodeURIComponent(chosen)); };

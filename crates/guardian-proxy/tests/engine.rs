@@ -231,7 +231,7 @@ async fn new_versions_wait_until_approved() {
 
     s.registry.asked();
     s.store.flush();
-    s.store.approve(&Approval { eco: Some("npm".into()), package: Some("a".into()), version: Some("1.1.0".into()), expires: None }).unwrap();
+    s.store.approve(&Approval { eco: Some("npm".into()), package: Some("a".into()), version: Some("1.1.0".into()), expires: None, published: None }).unwrap();
     let (status, _, body) = get(&s.client, &format!("{NPM}/a"), &[SHORT, ("if-none-match", &etag)]).await;
     assert_eq!(status, StatusCode::OK);
     assert!(String::from_utf8_lossy(&body.unwrap()).contains("1.1.0"));
@@ -268,7 +268,7 @@ async fn malware_stays_blocked_despite_an_approval() {
     npm(&s.registry, "a", &[("1.0.0", 30 * DAY), ("1.0.1", 20 * DAY)], &[]);
     assert_eq!(get(&s.client, &format!("{NPM}/a/-/a-1.0.1.tgz"), &[]).await.0, StatusCode::OK);
     s.store.update_advisories(&[advisory::parse(br#"{"id":"MAL-9","affected":[{"package":{"ecosystem":"npm","name":"a"},"versions":["1.0.1"]}]}"#).unwrap()]).unwrap();
-    s.store.approve(&Approval { eco: None, package: None, version: None, expires: None }).unwrap();
+    s.store.approve(&Approval { eco: None, package: None, version: None, expires: None, published: None }).unwrap();
     let (status, _, body) = get(&s.client, &format!("{NPM}/a/-/a-1.0.1.tgz"), &[]).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(String::from_utf8_lossy(&body.unwrap()).contains("known malware (MAL-9)"));
@@ -796,7 +796,7 @@ async fn strict_mode_wants_a_signature() {
     assert!(String::from_utf8_lossy(&body.unwrap()).contains("no signature"));
     let waiting = s.store.waiting(now()).unwrap();
     assert_eq!((waiting.len(), waiting[0].why.as_str(), waiting[0].allowed_at), (1, "unsigned", None));
-    s.store.approve(&Approval { eco: Some("npm".into()), package: Some("a".into()), version: Some("1.0.0".into()), expires: None }).unwrap();
+    s.store.approve(&Approval { eco: Some("npm".into()), package: Some("a".into()), version: Some("1.0.0".into()), expires: None, published: None }).unwrap();
     assert_eq!(get(&s.client, &url, &[]).await.0, StatusCode::OK);
     assert!(s.store.waiting(now()).unwrap().is_empty());
 }
@@ -832,7 +832,7 @@ async fn a_publisher_keeps_its_key() {
     }
     maven(&s.registry, "2.0", Some("ed25519"), b"something else");
     let jar = |v: &str| format!("{CENTRAL}/{v}/lib-{v}.jar");
-    let approve = |v: &str| s.store.approve(&Approval { eco: Some("maven".into()), package: Some("org.x:lib".into()), version: Some(v.into()), expires: None }).unwrap();
+    let approve = |v: &str| s.store.approve(&Approval { eco: Some("maven".into()), package: Some("org.x:lib".into()), version: Some(v.into()), expires: None, published: None }).unwrap();
     // Without the setting nobody asks for signatures.
     assert_eq!(get(&s.client, &jar("1.3"), &[]).await.0, StatusCode::OK);
     assert!(!s.registry.asked().iter().any(|a| a.contains(".asc") || a.contains(KEYS[1])));
@@ -1052,7 +1052,7 @@ async fn a_bottle_is_known_by_its_manifest() {
     let (status, _, body) = get(&s.client, &known, &[]).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(String::from_utf8_lossy(&body.unwrap()).contains("1.8.2"));
-    s.store.approve(&Approval { eco: Some("homebrew".into()), package: Some("jq".into()), version: Some("1.8.2".into()), expires: None }).unwrap();
+    s.store.approve(&Approval { eco: Some("homebrew".into()), package: Some("jq".into()), version: Some("1.8.2".into()), expires: None, published: None }).unwrap();
     assert_eq!(get(&s.client, &known, &[]).await.0, StatusCode::OK);
     s.registry.put(&known, &[], "changed!");
     let (_, _, body) = get(&s.client, &known, &[]).await;

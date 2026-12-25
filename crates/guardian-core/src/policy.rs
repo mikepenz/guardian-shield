@@ -44,6 +44,8 @@ pub struct Approval {
     pub package: Option<String>,
     pub version: Option<String>,
     pub expires: Option<i64>,
+    /// When the version was published, if it was allowed because it was too new. Then the approval is not needed for good.
+    pub published: Option<i64>,
 }
 
 /// What we know about when something was published.
@@ -167,6 +169,10 @@ impl Trust {
 }
 
 impl Approval {
+    /// When a version that was allowed early would come through on its own.
+    pub fn old_enough_at(&self, min_age: i64) -> Option<i64> {
+        self.published.filter(|_| min_age > 0).map(|p| p + min_age)
+    }
     /// For everything. That only ends the wait, since nobody looked at a single package.
     fn is_pause(&self) -> bool {
         self.eco.is_none() && self.package.is_none() && self.version.is_none()
@@ -249,14 +255,14 @@ mod tests {
         p.trusted.push(Trust { eco: "npm".into(), pattern: "@a/*".into() });
         assert_eq!(run(&p, new, &[]), Verdict::Allow);
         // Neither trust nor an approval lets malware through.
-        p.approvals.push(Approval { eco: None, package: None, version: None, expires: Some(NOW + 1) });
+        p.approvals.push(Approval { eco: None, package: None, version: None, expires: Some(NOW + 1), published: None });
         assert!(run(&p, new, &[advisory(true, Severity::Unknown)]).is_block());
         p.block_critical = true;
         // A pause ends the wait. Only an approval of this package lets a critical problem through.
         p.trusted.clear();
         assert_eq!(run(&p, new, &[]), Verdict::Allow);
         assert!(run(&p, new, &[advisory(false, Severity::Critical)]).is_block());
-        p.approvals.push(Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: None, expires: None });
+        p.approvals.push(Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: None, expires: None, published: None });
         assert!(!run(&p, new, &[advisory(false, Severity::Critical)]).is_block());
         p.approvals.pop();
         p.approvals[0].expires = Some(NOW);
@@ -272,7 +278,7 @@ mod tests {
         assert!(needs(&p, "npm") && !needs(&p, "pypi"));
         p.approvals = vec![Approval::default()];
         assert!(needs(&p, "npm"), "a pause");
-        p.approvals.push(Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: Some("1.0.0".into()), expires: None });
+        p.approvals.push(Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: Some("1.0.0".into()), expires: None, published: None });
         assert!(!needs(&p, "npm"));
         p.approvals.clear();
         p.trusted = vec![Trust { eco: "npm".into(), pattern: "@a/*".into() }];
@@ -289,7 +295,7 @@ mod tests {
     fn denied_is_denied() {
         let npm = guardian_registry::by_id("npm").unwrap();
         let all = || vec![Trust { eco: "npm".into(), pattern: "@a/*".into() }];
-        let approvals = vec![Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: Some("1.0.0".into()), expires: None }, Approval::default()];
+        let approvals = vec![Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: Some("1.0.0".into()), expires: None, published: None }, Approval::default()];
         let p = Policy { min_age: 0, denied: all(), trusted: all(), approvals, ..Policy::default() };
         assert_eq!(p.evaluate(npm, "@a/b", "1.0.0", Date::At(0), &[], NOW), Verdict::Block(Reason::Denied));
         assert_eq!(p.evaluate(npm, "@b/b", "1.0.0", Date::At(0), &[], NOW), Verdict::Allow);

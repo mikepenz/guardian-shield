@@ -1,5 +1,6 @@
 //! The local database. Reads are single indexed lookups; writes that happen on every download are batched by one thread.
 
+mod approvals;
 mod commits;
 mod downloads;
 mod repositories;
@@ -243,6 +244,7 @@ impl Store {
         if write.prepare("SELECT bytes FROM event").is_err() {
             write.execute_batch("ALTER TABLE event ADD COLUMN file TEXT NOT NULL DEFAULT ''; ALTER TABLE event ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0")?;
         }
+        approvals::migrate(&write)?;
         let policy = load_policy(&write)?;
         let mut own = open(path)?;
         let (tx, rx) = mpsc::sync_channel(4096);
@@ -419,12 +421,12 @@ impl Store {
     pub fn approve(&self, a: &Approval) -> Result<()> {
         let part = |p: &Option<String>| p.clone().unwrap_or_else(|| "any".into());
         let until = a.expires.map_or(String::new(), |e| format!(" until {e}"));
-        self.change("allow", &format!("{} {} {}{until}", part(&a.eco), part(&a.package), part(&a.version)), |c| c.execute("INSERT INTO approval(eco,package,version,expires) VALUES(?,?,?,?)", params![a.eco, a.package, a.version, a.expires]).map(drop))
+        self.change("allow", &format!("{} {} {}{until}", part(&a.eco), part(&a.package), part(&a.version)), |c| c.execute("INSERT INTO approval(eco,package,version,expires,published) VALUES(?,?,?,?,?)", params![a.eco, a.package, a.version, a.expires, a.published]).map(drop))
     }
     /// Approvals that still count: id and what it covers.
     pub fn approvals(&self, now: i64) -> Result<Vec<(i64, Approval)>> {
-        self.query("SELECT id, eco, package, version, expires FROM approval WHERE expires IS NULL OR expires > ? ORDER BY id DESC", [now], |r| {
-            Ok((r.get(0)?, Approval { eco: r.get(1)?, package: r.get(2)?, version: r.get(3)?, expires: r.get(4)? }))
+        self.query("SELECT id, eco, package, version, expires, published FROM approval WHERE expires IS NULL OR expires > ? ORDER BY id DESC", [now], |r| {
+            Ok((r.get(0)?, Approval { eco: r.get(1)?, package: r.get(2)?, version: r.get(3)?, expires: r.get(4)?, published: r.get(5)? }))
         })
     }
     pub fn revoke(&self, id: i64) -> Result<bool> {
@@ -944,7 +946,8 @@ fn rules(c: &Connection) -> Result<String> {
     )?;
     // Added only when there are any, so the checksum of a database from before stays the same.
     let secrets: Option<String> = c.query_row("SELECT group_concat(json_array(id, everywhere), ',') FROM (SELECT * FROM commit_allowed ORDER BY id)", [], |r| r.get(0))?;
-    Ok(digest(&(all + &secrets.unwrap_or_default())))
+    let dates: Option<String> = c.query_row("SELECT group_concat(json_array(id, published), ',') FROM (SELECT * FROM approval WHERE published IS NOT NULL ORDER BY id)", [], |r| r.get(0))?;
+    Ok(digest(&(all + &secrets.unwrap_or_default() + &dates.map(|d| format!("dates {d}")).unwrap_or_default())))
 }
 
 fn state(c: &Connection, key: &str) -> Result<Option<String>> {
@@ -1003,8 +1006,8 @@ fn load_policy(c: &Connection) -> Result<Policy> {
     let default = Policy::default();
     let trusted = c.prepare("SELECT eco, pattern FROM trust")?.query_map([], |r| Ok(Trust { eco: r.get(0)?, pattern: r.get(1)? }))?.collect::<Result<_>>()?;
     let approvals = c
-        .prepare("SELECT eco, package, version, expires FROM approval")?
-        .query_map([], |r| Ok(Approval { eco: r.get(0)?, package: r.get(1)?, version: r.get(2)?, expires: r.get(3)? }))?
+        .prepare("SELECT eco, package, version, expires, published FROM approval")?
+        .query_map([], |r| Ok(Approval { eco: r.get(0)?, package: r.get(1)?, version: r.get(2)?, expires: r.get(3)?, published: r.get(4)? }))?
         .collect::<Result<_>>()?;
     let rule = |kind: &str| -> Result<Vec<Trust>> { c.prepare("SELECT eco, pattern FROM rule WHERE kind=?")?.query_map([kind], |r| Ok(Trust { eco: r.get(0)?, pattern: r.get(1)? }))?.collect() };
     let chosen = |what: &str, usual: fn(&dyn Ecosystem) -> bool| -> Result<Vec<String>> {
@@ -1131,7 +1134,7 @@ fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn temp() -> (tempfile::TempDir, Store) {
+    pub(super) fn temp() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("t.db")).unwrap();
         (dir, store)
@@ -1237,7 +1240,7 @@ mod tests {
         let before = s.epoch();
         s.set("min_age", 3 * DAY).unwrap();
         s.trust("npm", "@a/*").unwrap();
-        s.approve(&Approval { eco: Some("npm".into()), package: Some("b".into()), version: None, expires: Some(9) }).unwrap();
+        s.approve(&Approval { eco: Some("npm".into()), package: Some("b".into()), version: None, expires: Some(9), published: None }).unwrap();
         assert!(s.epoch() > before);
         drop(s);
         let p = Store::open(&dir.path().join("t.db")).unwrap().policy();

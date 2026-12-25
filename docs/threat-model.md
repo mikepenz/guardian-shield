@@ -57,7 +57,7 @@ While containers run, the service compares the packet filter with its rules ever
 ### A malicious new package version
 
 - **Stops it:** the waiting time, and refusal of versions listed as malware, which no approval overrides (`crates/guardian-core/src/policy.rs`, `advisory.rs`). A version without a known date is refused.
-- **Remains:** malware that stays unreported longer than the wait passes. Packages you trust skip the wait. A pause skips the wait for all packages. An approval of a package skips both the wait and the critical vulnerability block. Approvals apply to all projects.
+- **Remains:** malware that stays unreported longer than the wait passes. Packages you trust skip the wait. A pause skips the wait for all packages. An approval of a package skips both the wait and the critical vulnerability block. Approvals apply to all projects. One that was given because a version was too new is removed once the version is old enough, unless another check would then stop it.
 
 ### A changed or replaced file
 

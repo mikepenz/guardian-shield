@@ -87,6 +87,9 @@ impl Health {
             if let Err(e) = tokio::task::block_in_place(|| self.store.check_rules()) {
                 guardian_log::warn!("the rules could not be checked: {e}");
             }
+            if let Err(e) = tokio::task::block_in_place(|| self.store.drop_outgrown(now())) {
+                guardian_log::warn!("approvals that are not needed any more could not be removed: {e}");
+            }
             tokio::time::sleep(EVERY).await;
         }
     }

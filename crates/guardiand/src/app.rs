@@ -332,7 +332,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             done
         }
         Command::Allow { ecosystem, package, version } => {
-            store.approve(&Approval { eco: Some(eco(&ecosystem)?), package: Some(package), version: Some(version), expires: None })?;
+            store.approve_version(&eco(&ecosystem)?, &package, &version, now)?;
             done
         }
         Command::AllowAll { minutes } => {
@@ -914,7 +914,7 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
     let approvals: Vec<Value> = store
         .approvals(now)?
         .into_iter()
-        .map(|(id, a)| json!({ "id": id, "ecosystem": a.eco, "name": a.eco.as_deref().map(name), "package": a.package, "version": a.version, "expires": a.expires }))
+        .map(|(id, a)| json!({ "id": id, "ecosystem": a.eco, "name": a.eco.as_deref().map(name), "package": a.package, "version": a.version, "expires": a.expires, "old_enough_at": a.old_enough_at(policy.min_age).filter(|at| *at > now) }))
         .collect();
     Ok(json!({
         "min_age": policy.min_age / DAY,
@@ -1125,7 +1125,9 @@ mod tests {
         run(json!({ "command": "allow", "ecosystem": "npm", "package": "a", "version": "1.1.0" }));
         run(json!({ "command": "trust", "ecosystem": "npm", "pattern": "@s/*" }));
         assert_eq!(run(json!({ "command": "overview" }))["waiting"], json!([]));
-        let id = run(json!({ "command": "settings" }))["approvals"][0]["id"].clone();
+        let allowed = run(json!({ "command": "settings" }))["approvals"][0].clone();
+        assert!((now() + 5 * DAY..=now() + 6 * DAY).contains(&allowed["old_enough_at"].as_i64().unwrap()));
+        let id = allowed["id"].clone();
         run(json!({ "command": "revoke", "id": id }));
         assert_eq!(run(json!({ "command": "overview" }))["waiting"].as_array().unwrap().len(), 1);
 
