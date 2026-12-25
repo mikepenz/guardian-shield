@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, Kind, parse, plan::{Step, Vault, is_plain}, values};
+use crate::{
+    Finding, Kind, parse,
+    plan::{Step, Vault, is_plain},
+    values,
+};
 
 pub struct GitHub;
 
@@ -39,12 +43,22 @@ impl Source for GitHub {
         let name = if own { "GH_ENTERPRISE_TOKEN" } else { "GH_TOKEN" };
         let item = vault.item(&["github", host]);
         let host_line = if own { format!("\nGH_HOST={host}") } else { String::new() };
-        let mut steps = vec![Step::say(format!("On {host}, under Settings, Developer settings, make a new personal access token with only the rights you need.")), vault.store(&item, "the new token")];
+        let mut steps = vec![
+            Step::say(format!(
+                "On {host}, under Settings, Developer settings, make a new personal access token with only the rights you need."
+            )),
+            vault.store(&item, "the new token"),
+        ];
         steps.extend(vault.env_file(&item, &format!("{name}={}{host_line}", vault.reference(&item)), "gh repo list"));
-        steps.push(Step::copy("Sign out, which removes the old token from the file. Git over HTTPS may have used it too, so check that pushing still works.", format!("gh auth logout --hostname {host}")));
+        steps.push(Step::copy(
+            "Sign out, which removes the old token from the file. Git over HTTPS may have used it too, so check that pushing still works.",
+            format!("gh auth logout --hostname {host}"),
+        ));
         steps
     }
     fn rotate(&self, _: &Finding) -> Step {
-        Step::say("Make sure the old token no longer works. Newer versions of `gh auth logout` revoke it; otherwise revoke GitHub CLI under Settings, Applications on the website.")
+        Step::say(
+            "Make sure the old token no longer works. Newer versions of `gh auth logout` revoke it; otherwise revoke GitHub CLI under Settings, Applications on the website.",
+        )
     }
 }

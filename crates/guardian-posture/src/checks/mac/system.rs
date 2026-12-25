@@ -4,9 +4,15 @@ use std::io;
 pub struct System;
 
 impl Check for System {
-    fn id(&self) -> &'static str { "mac-system" }
-    fn title(&self) -> &'static str { "Protection of macOS itself" }
-    fn why(&self) -> &'static str { "It keeps programs from changing macOS, even with administrator rights. This also protects the network extension of Guardian Shield." }
+    fn id(&self) -> &'static str {
+        "mac-system"
+    }
+    fn title(&self) -> &'static str {
+        "Protection of macOS itself"
+    }
+    fn why(&self) -> &'static str {
+        "It keeps programs from changing macOS, even with administrator rights. This also protects the network extension of Guardian Shield."
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let said = mac.ask("/usr/bin/csrutil", &["status"])?.text;

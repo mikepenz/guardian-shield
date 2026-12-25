@@ -26,7 +26,10 @@ pub fn holds(git: &Git, from: &[&str], findings: &[Finding]) -> io::Result<Vec<b
         let mut versions = HashSet::new();
         for line in String::from_utf8_lossy(&answers).lines() {
             let mut parts = line.split(' ');
-            let (Some(id), Some("blob"), Some(size)) = (parts.next(), parts.next(), parts.next().and_then(|s| s.parse::<u64>().ok())) else { continue };
+            let (Some(id), Some("blob"), Some(size)) = (parts.next(), parts.next(), parts.next().and_then(|s| s.parse::<u64>().ok()))
+            else {
+                continue;
+            };
             if size <= 2 << 20 && versions.len() < VERSIONS && versions.insert(id.to_owned()) {
                 let (content, _) = git.read(&["cat-file", "blob", id], Vec::new(), 2 << 20)?;
                 if contains(&String::from_utf8_lossy(&content), &finding.secret) {

@@ -13,7 +13,11 @@ mod pypi;
 mod shell;
 mod ssh;
 
-use crate::{Finding, Kind, plan::{Step, Vault}, values};
+use crate::{
+    Finding, Kind,
+    plan::{Step, Vault},
+    values,
+};
 
 pub use dotenv::is_env_file;
 
@@ -64,4 +68,17 @@ pub trait Source: Sync {
     fn rotate(&self, finding: &Finding) -> Step;
 }
 
-pub const ALL: &[&dyn Source] = &[&npm::Npm, &pypi::Pypi, &cargo::Cargo, &gradle::Gradle, &maven::Maven, &netrc::Netrc, &aws::Aws, &docker::Docker, &github::GitHub, &shell::Shell, &ssh::Ssh, &dotenv::Dotenv];
+pub const ALL: &[&dyn Source] = &[
+    &npm::Npm,
+    &pypi::Pypi,
+    &cargo::Cargo,
+    &gradle::Gradle,
+    &maven::Maven,
+    &netrc::Netrc,
+    &aws::Aws,
+    &docker::Docker,
+    &github::GitHub,
+    &shell::Shell,
+    &ssh::Ssh,
+    &dotenv::Dotenv,
+];

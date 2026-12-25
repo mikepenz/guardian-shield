@@ -1,13 +1,34 @@
 //! Reading, with limits, and finding files in project folders.
 
 use crate::Unread;
-use std::{fs, io::{self, Read as _}, os::unix::fs::PermissionsExt as _, path::{Path, PathBuf}};
+use std::{
+    fs,
+    io::{self, Read as _},
+    os::unix::fs::PermissionsExt as _,
+    path::{Path, PathBuf},
+};
 
 const MAX_SIZE: u64 = 1 << 20;
 /// Folders below a project folder.
 const MAX_DEPTH: usize = 6;
 /// Downloaded or built, not written by the user.
-const SKIP: &[&str] = &["node_modules", "target", "build", "dist", "vendor", "Pods", "DerivedData", ".git", ".venv", "venv", "__pycache__", ".gradle", ".next", ".build", ".cargo"];
+const SKIP: &[&str] = &[
+    "node_modules",
+    "target",
+    "build",
+    "dist",
+    "vendor",
+    "Pods",
+    "DerivedData",
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".gradle",
+    ".next",
+    ".build",
+    ".cargo",
+];
 
 pub struct Text {
     pub text: String,

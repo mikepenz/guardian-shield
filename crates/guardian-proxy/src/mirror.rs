@@ -53,8 +53,15 @@ pub struct Target {
 }
 
 /// What a mirror gets to see of a request. Everything else, above all tokens for the public registry, stays here.
-const PASSED: [header::HeaderName; 7] =
-    [header::ACCEPT, header::ACCEPT_ENCODING, header::USER_AGENT, header::RANGE, header::IF_RANGE, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE];
+const PASSED: [header::HeaderName; 7] = [
+    header::ACCEPT,
+    header::ACCEPT_ENCODING,
+    header::USER_AGENT,
+    header::RANGE,
+    header::IF_RANGE,
+    header::IF_NONE_MATCH,
+    header::IF_MODIFIED_SINCE,
+];
 
 impl Target {
     pub fn new(mirror: Arc<Mirror>, path: &str) -> Self {
@@ -146,7 +153,15 @@ mod tests {
     #[test]
     fn accepts_only_plain_https_addresses() {
         assert_eq!(Mirror::new("https://nexus.example/repository/npm/", None).unwrap().url, "https://nexus.example/repository/npm");
-        for bad in ["http://nexus.example/x", "https://me:pw@nexus.example/x", "https://nexus.example/x?a=b", "https://nexus.example/x#a", "nexus.example", "", "/x"] {
+        for bad in [
+            "http://nexus.example/x",
+            "https://me:pw@nexus.example/x",
+            "https://nexus.example/x?a=b",
+            "https://nexus.example/x#a",
+            "nexus.example",
+            "",
+            "/x",
+        ] {
             assert!(Mirror::new(bad, None).is_err(), "{bad}");
         }
         assert!(Mirror::new("https://nexus.example", Some("Bearer a\r\nx: y")).is_err());

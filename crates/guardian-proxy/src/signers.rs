@@ -110,7 +110,13 @@ impl Signers {
             let stranger = !before.is_empty() && !known(&key);
             if best.as_ref().is_none_or(|b: &Signed| b.stranger && !stranger) {
                 let copies = keys.iter().filter(|k| k.fingerprint() == key.fingerprint()).cloned().collect();
-                best = Some(Signed { verifier, copies, fingerprint: key.fingerprint().to_string(), stranger, known: before.contains(&key.fingerprint().to_string()) });
+                best = Some(Signed {
+                    verifier,
+                    copies,
+                    fingerprint: key.fingerprint().to_string(),
+                    stranger,
+                    known: before.contains(&key.fingerprint().to_string()),
+                });
             }
         }
         if best.is_none() {
@@ -215,7 +221,12 @@ impl Seal for Reading {
                     return refused;
                 }
                 let digest = Some((Algorithm::Sha256, self.sum.finish().as_ref().to_vec()));
-                store.remember_checked(&self.source, &self.package, &self.file, Checked { version: self.version, date: self.date, digest, signed: true });
+                store.remember_checked(
+                    &self.source,
+                    &self.package,
+                    &self.file,
+                    Checked { version: self.version, date: self.date, digest, signed: true },
+                );
                 Ok(())
             }
             Err(Problem::Wrong) => Err(Failure { result: Reason::BadSignature.id(), detail: "signature".into() }),
@@ -239,7 +250,11 @@ fn learn(engine: &Engine, eco: &dyn guardian_registry::Ecosystem, package: &str,
     if stranger && !policy.is_approved(eco.id(), package, version, now()) {
         // With a rule for all versions it still comes through. But nobody looked at this key, so it stays unknown.
         let needed = policy.needs_signature(eco.id(), package, version, now());
-        return Some(if needed { Err(Failure { result: Reason::OtherSigner { key: String::new() }.id(), detail: key.to_owned() }) } else { Ok(()) });
+        return Some(if needed {
+            Err(Failure { result: Reason::OtherSigner { key: String::new() }.id(), detail: key.to_owned() })
+        } else {
+            Ok(())
+        });
     }
     store.remember_signer(eco.id(), package, key, now());
     // A later key counts only for its own package. Else a new package could bring in a key for all the others.

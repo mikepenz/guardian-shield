@@ -6,10 +6,18 @@ use std::io;
 pub struct PipIndex;
 
 impl Check for PipIndex {
-    fn id(&self) -> &'static str { "tools-pip-index" }
-    fn title(&self) -> &'static str { "Package indexes of pip" }
-    fn why(&self) -> &'static str { "With several indexes, a public package with the name of a private one can take its place." }
-    fn applies(&self, mac: &Mac) -> bool { Pip::there(mac) }
+    fn id(&self) -> &'static str {
+        "tools-pip-index"
+    }
+    fn title(&self) -> &'static str {
+        "Package indexes of pip"
+    }
+    fn why(&self) -> &'static str {
+        "With several indexes, a public package with the name of a private one can take its place."
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        Pip::there(mac)
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let pip = Pip::read(mac)?;

@@ -13,13 +13,26 @@ use crate::Group;
 
 pub const GROUP: Group = Group {
     id: "mac",
-    checks: &[&disk::Disk, &system::System, &programs::Programs, &updates::Updates, &lock::Lock, &login::Login, &firewall::Firewall, &remote::Remote],
+    checks: &[
+        &disk::Disk,
+        &system::System,
+        &programs::Programs,
+        &updates::Updates,
+        &lock::Lock,
+        &login::Login,
+        &firewall::Firewall,
+        &remote::Remote,
+    ],
 };
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Said, State::{self, *}, testing::answers};
+    use crate::{
+        Said,
+        State::{self, *},
+        testing::answers,
+    };
     use std::io;
 
     fn says(ok: bool, text: &str) -> io::Result<Said> {
@@ -60,7 +73,16 @@ mod tests {
 
     #[test]
     fn tells_a_good_mac_from_a_bad_one() {
-        let expected: [(&str, State, &str); 8] = [("mac-disk", Bad, "off"), ("mac-system", Bad, "off"), ("mac-programs", Bad, "off"), ("mac-updates", Bad, "security updates"), ("mac-lock", Weak, "5 minutes"), ("mac-login", Bad, "by itself"), ("mac-firewall", Weak, "off"), ("mac-remote", Weak, "remote login.")];
+        let expected: [(&str, State, &str); 8] = [
+            ("mac-disk", Bad, "off"),
+            ("mac-system", Bad, "off"),
+            ("mac-programs", Bad, "off"),
+            ("mac-updates", Bad, "security updates"),
+            ("mac-lock", Weak, "5 minutes"),
+            ("mac-login", Bad, "by itself"),
+            ("mac-firewall", Weak, "off"),
+            ("mac-remote", Weak, "remote login."),
+        ];
         for (id, state, text) in expected {
             assert_eq!(answers(good, GROUP, id).0, Good, "{id}");
             let found = answers(wrong, GROUP, id);

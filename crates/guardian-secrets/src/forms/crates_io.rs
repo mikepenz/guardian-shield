@@ -11,8 +11,11 @@ fn has_check(rest: &str) -> bool {
     *check == DIGITS[usize::from(body.iter().fold(0, |sum, b| sum ^ b)) % DIGITS.len()]
 }
 
-pub(super) const ISSUER: Issuer = Issuer::stops("crates.io", &[
-    // The start is short, so it has to look random too: not a long name that happens to begin like this.
-    Form::token(KIND, &["cio"], is_alphanumeric, |t| sure(t.rest.len() == 32 && random(t.rest))),
-    Form::token(KIND, &["cio_tp_"], is_alphanumeric, |t| (t.rest.len() == 32).then(|| has_check(t.rest))),
-]);
+pub(super) const ISSUER: Issuer = Issuer::stops(
+    "crates.io",
+    &[
+        // The start is short, so it has to look random too: not a long name that happens to begin like this.
+        Form::token(KIND, &["cio"], is_alphanumeric, |t| sure(t.rest.len() == 32 && random(t.rest))),
+        Form::token(KIND, &["cio_tp_"], is_alphanumeric, |t| (t.rest.len() == 32).then(|| has_check(t.rest))),
+    ],
+);

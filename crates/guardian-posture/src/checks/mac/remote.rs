@@ -3,14 +3,26 @@ use std::io;
 
 pub struct Remote;
 
-const SERVICES: &[(&str, &str)] =
-    &[("com.openssh.sshd", "remote login"), ("com.apple.screensharing", "screen sharing"), ("com.apple.smbd", "file sharing"), ("com.apple.AEServer", "remote Apple events")];
+const SERVICES: &[(&str, &str)] = &[
+    ("com.openssh.sshd", "remote login"),
+    ("com.apple.screensharing", "screen sharing"),
+    ("com.apple.smbd", "file sharing"),
+    ("com.apple.AEServer", "remote Apple events"),
+];
 
 impl Check for Remote {
-    fn id(&self) -> &'static str { "mac-remote" }
-    fn title(&self) -> &'static str { "Access from outside" }
-    fn why(&self) -> &'static str { "Each of them is one more way into this Mac for someone in the same network." }
-    fn pane(&self) -> Option<&'static str> { Some("x-apple.systempreferences:com.apple.Sharing-Settings.extension") }
+    fn id(&self) -> &'static str {
+        "mac-remote"
+    }
+    fn title(&self) -> &'static str {
+        "Access from outside"
+    }
+    fn why(&self) -> &'static str {
+        "Each of them is one more way into this Mac for someone in the same network."
+    }
+    fn pane(&self) -> Option<&'static str> {
+        Some("x-apple.systempreferences:com.apple.Sharing-Settings.extension")
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let mut on = Vec::new();

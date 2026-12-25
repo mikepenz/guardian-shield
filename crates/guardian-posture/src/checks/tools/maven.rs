@@ -33,10 +33,18 @@ fn global(mac: &Mac) -> io::Result<Option<String>> {
 }
 
 impl Check for MavenMirrors {
-    fn id(&self) -> &'static str { "tools-maven-mirrors" }
-    fn title(&self) -> &'static str { "Mirrors of Maven" }
-    fn why(&self) -> &'static str { "Without encryption, someone on the network can swap what a build downloads and runs." }
-    fn applies(&self, mac: &Mac) -> bool { mac.has(".m2") || mac.program("mvn").is_some() }
+    fn id(&self) -> &'static str {
+        "tools-maven-mirrors"
+    }
+    fn title(&self) -> &'static str {
+        "Mirrors of Maven"
+    }
+    fn why(&self) -> &'static str {
+        "Without encryption, someone on the network can swap what a build downloads and runs."
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        mac.has(".m2") || mac.program("mvn").is_some()
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let mut all = mirrors(&mac.read_home(FILE)?.unwrap_or_default());
@@ -77,10 +85,15 @@ mod tests {
     fn reads_the_settings_that_came_with_maven() {
         let with = |own: &str| {
             let global = mirror("a", "http://a.test", "");
-            Person::with(&[("bin/mvn", "->../maven/bin/mvn"), ("maven/bin/mvn", ""), ("maven/libexec/conf/settings.xml", &global), ("me/.m2/settings.xml", own)])
-                .check("tools-maven-mirrors")
-                .unwrap()
-                .0
+            Person::with(&[
+                ("bin/mvn", "->../maven/bin/mvn"),
+                ("maven/bin/mvn", ""),
+                ("maven/libexec/conf/settings.xml", &global),
+                ("me/.m2/settings.xml", own),
+            ])
+            .check("tools-maven-mirrors")
+            .unwrap()
+            .0
         };
         assert_eq!(with(""), Bad);
         assert_eq!(with(&mirror("a", "https://a.test", "")), Good, "the person wins");

@@ -11,8 +11,8 @@ use std::{
     sync::Mutex,
     sync::atomic::{AtomicBool, Ordering},
 };
-pub use tracing::{debug, error, info, warn};
 use tracing::{Level, Metadata, level_filters::LevelFilter, subscriber::Interest};
+pub use tracing::{debug, error, info, warn};
 use tracing_subscriber::layer::{Context, Filter, Layer, SubscriberExt};
 
 const LIMIT: u64 = 5 << 20;
@@ -32,7 +32,14 @@ impl<S> Filter<S> for Ours {
     fn enabled(&self, m: &Metadata<'_>, _: &Context<'_, S>) -> bool {
         // Libraries can log addresses in full, so only their warnings get in.
         let ours = m.target().starts_with("guardian");
-        *m.level() <= if !ours { Level::WARN } else if DETAILED.load(Ordering::Relaxed) { Level::DEBUG } else { Level::INFO }
+        *m.level()
+            <= if !ours {
+                Level::WARN
+            } else if DETAILED.load(Ordering::Relaxed) {
+                Level::DEBUG
+            } else {
+                Level::INFO
+            }
     }
     fn callsite_enabled(&self, _: &'static Metadata<'static>) -> Interest {
         Interest::sometimes()
@@ -49,7 +56,12 @@ pub fn start(path: &Path) -> io::Result<()> {
     let _ = tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layer));
     std::panic::set_hook(Box::new(|p| {
         let place = p.location().map(ToString::to_string).unwrap_or_default();
-        let why = p.payload().downcast_ref::<&str>().map(|s| (*s).to_owned()).or_else(|| p.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
+        let why = p
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| p.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
         error!(target: "guardian", place, "crashed: {why}");
         eprintln!("crashed at {place}: {why}");
     }));

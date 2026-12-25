@@ -28,7 +28,8 @@ const AGENTS: &[Agent] = &[
 
 /// Apps are started without the PATH of a terminal, so the usual folders are looked at as well.
 const PROGRAMS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
-const OWN_PROGRAMS: [&str; 7] = [".local/bin", ".claude/local", ".bun/bin", ".npm-global/bin", ".volta/bin", ".opencode/bin", "Library/pnpm"];
+const OWN_PROGRAMS: [&str; 7] =
+    [".local/bin", ".claude/local", ".bun/bin", ".npm-global/bin", ".volta/bin", ".opencode/bin", "Library/pnpm"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {

@@ -83,15 +83,16 @@ fn report(git: &Git, folder: &Path, check: Check, json: bool) -> Result<bool, Bo
     found.sort_by_key(|(f, _)| !f.stop);
     let secrets = found.iter().any(|(f, _)| f.stop);
     let enforced = secrets && allowed.is_some() && is_up(folder);
-    let listed = enforced && {
-        let findings: Vec<Value> = found
+    let listed = enforced
+        && {
+            let findings: Vec<Value> = found
             .iter()
             .filter(|(f, _)| f.stop)
             .filter_map(|(f, ids)| ids.as_ref().map(|ids| json!({ "id": ids.here, "anywhere": ids.anywhere, "file": f.file, "line": f.line, "kind": f.kind, "hint": f.hint })))
             .take(20)
             .collect();
-        ask(folder, &json!({ "command": "commit-stopped", "repository": repository, "findings": findings })).is_ok()
-    };
+            ask(folder, &json!({ "command": "commit-stopped", "repository": repository, "findings": findings })).is_ok()
+        };
     let code = |ids: &Option<Ids>| ids.as_ref().map_or("", |i| &i.here[..12]).to_owned();
     if json {
         let findings: Vec<Value> = found.iter().map(|(f, ids)| json!({ "file": f.file, "line": f.line, "kind": f.kind, "hint": f.hint, "stops": f.stop && enforced, "code": code(ids) })).collect();
@@ -113,7 +114,13 @@ fn report(git: &Git, folder: &Path, check: Check, json: bool) -> Result<bool, Bo
     for (f, ids) in found.iter().take(20) {
         let file: String = f.file.chars().filter(|c| !c.is_control()).collect();
         let at = if f.line > 0 { format!("{file}:{}", f.line) } else { file };
-        let how = if !enforced { String::new() } else if f.stop { format!("  [{}]", code(ids)) } else { "  (only a warning)".into() };
+        let how = if !enforced {
+            String::new()
+        } else if f.stop {
+            format!("  [{}]", code(ids))
+        } else {
+            "  (only a warning)".into()
+        };
         eprintln!("  {at}  {}  {}{how}", f.kind, f.hint);
     }
     if found.len() > 20 {

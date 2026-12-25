@@ -34,7 +34,13 @@ impl Store {
         let min_age = self.policy().min_age;
         // One that is old enough was refused for something else.
         let published = published.filter(|p| p + min_age > now);
-        self.approve(&Approval { eco: Some(eco.into()), package: Some(package.into()), version: Some(version.into()), expires: None, published })
+        self.approve(&Approval {
+            eco: Some(eco.into()),
+            package: Some(package.into()),
+            version: Some(version.into()),
+            expires: None,
+            published,
+        })
     }
 
     /// Removes the approvals of versions that would come through without them by now. One stays if something else, such
@@ -42,7 +48,10 @@ impl Store {
     pub fn drop_outgrown(&self, now: i64) -> Result<()> {
         let policy = self.policy();
         // Without a wait nothing is old enough. The wait can come back.
-        if policy.off || policy.min_age == 0 || !policy.approvals.iter().any(|a| a.old_enough_at(policy.min_age).is_some_and(|at| at <= now)) {
+        if policy.off
+            || policy.min_age == 0
+            || !policy.approvals.iter().any(|a| a.old_enough_at(policy.min_age).is_some_and(|at| at <= now))
+        {
             return Ok(());
         }
         let without = Policy { approvals: Vec::new(), ..(*policy).clone() };
@@ -54,7 +63,9 @@ impl Store {
             }
             let known = self.advisories(eco, package)?;
             if !matches!(without.evaluate(eco, package, version, Date::At(published), &known, now), Verdict::Block(_)) {
-                self.change("outgrown", &format!("{} {package} {version}", eco.id()), |c| c.execute("DELETE FROM approval WHERE id=?", [id]).map(drop))?;
+                self.change("outgrown", &format!("{} {package} {version}", eco.id()), |c| {
+                    c.execute("DELETE FROM approval WHERE id=?", [id]).map(drop)
+                })?;
             }
         }
         Ok(())
@@ -124,7 +135,8 @@ mod tests {
         blocked(&s, "a", "too-new", Some(NOW - DAY));
         s.flush();
         for p in ["a", "b"] {
-            s.approve(&Approval { eco: Some("npm".into()), package: Some(p.into()), version: Some("1.0.0".into()), ..Default::default() }).unwrap();
+            s.approve(&Approval { eco: Some("npm".into()), package: Some(p.into()), version: Some("1.0.0".into()), ..Default::default() })
+                .unwrap();
         }
         lock(&s.write).execute_batch("ALTER TABLE approval DROP COLUMN published").unwrap();
         drop(s);

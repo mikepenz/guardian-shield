@@ -42,14 +42,19 @@ pub fn downloads(home: &Path, stop: &AtomicBool, read: &mut Read256) -> Vec<(&'s
 fn of(ecosystem: &'static dyn Ecosystem, outside: &Outside, home: &Path, stop: &AtomicBool, read: &mut Read256) -> Vec<Download> {
     let folder = home.join(outside.downloads);
     let Ok(files) = fs::canonicalize(home.join(outside.files)) else { return Vec::new() };
-    let mut names: Vec<_> = fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+    let mut names: Vec<_> =
+        fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
     if names.is_empty() {
         return Vec::new();
     }
     names.sort();
     names.truncate(MOST);
     // What is installed tells names apart that a download leaves out.
-    let installed: Vec<Pin> = caches_in(&[ecosystem], home, stop).into_iter().filter(|i| !i.project.is_empty()).map(|i| Pin { package: i.package, version: i.version }).collect();
+    let installed: Vec<Pin> = caches_in(&[ecosystem], home, stop)
+        .into_iter()
+        .filter(|i| !i.project.is_empty())
+        .map(|i| Pin { package: i.package, version: i.version })
+        .collect();
     names
         .iter()
         .filter_map(|name| {

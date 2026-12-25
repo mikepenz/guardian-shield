@@ -1,5 +1,9 @@
 use super::{super::wait, FILE, Yarn};
-use crate::{Check, Mac, Outcome, early::{Early, Release}, edit::{Edit, Form}};
+use crate::{
+    Check, Mac, Outcome,
+    early::{Early, Release},
+    edit::{Edit, Form},
+};
 use std::io;
 
 pub struct YarnAge;
@@ -21,10 +25,18 @@ fn minutes(value: &str) -> io::Result<f64> {
 }
 
 impl Check for YarnAge {
-    fn id(&self) -> &'static str { "tools-yarn-age" }
-    fn title(&self) -> &'static str { "New versions with Yarn" }
-    fn why(&self) -> &'static str { wait::WHY }
-    fn applies(&self, mac: &Mac) -> bool { Yarn::current(mac) }
+    fn id(&self) -> &'static str {
+        "tools-yarn-age"
+    }
+    fn title(&self) -> &'static str {
+        "New versions with Yarn"
+    }
+    fn why(&self) -> &'static str {
+        wait::WHY
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        Yarn::current(mac)
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let yarn = Yarn::read(mac)?;

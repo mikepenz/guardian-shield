@@ -137,7 +137,8 @@ struct Said {
 /// Asks a program of macOS, by its full path and without a shell.
 fn ask(program: &str, args: &[&str]) -> io::Result<Said> {
     const LONGEST: Duration = Duration::from_secs(5);
-    let mut child = Command::new(program).args(args).env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut child =
+        Command::new(program).args(args).env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let start = Instant::now();
     // The answers are short, so they fit into the pipe while nobody reads.
     while child.try_wait()?.is_none() {
@@ -149,7 +150,12 @@ fn ask(program: &str, args: &[&str]) -> io::Result<Said> {
         std::thread::sleep(Duration::from_millis(5));
     }
     let out = child.wait_with_output()?;
-    let text = [out.stdout, out.stderr].iter().map(|t| String::from_utf8_lossy(t).trim().to_owned()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+    let text = [out.stdout, out.stderr]
+        .iter()
+        .map(|t| String::from_utf8_lossy(t).trim().to_owned())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
     Ok(Said { ok: out.status.success(), text })
 }
 
@@ -240,7 +246,8 @@ pub struct Finding {
 }
 
 fn find(mac: &Mac, group: Group, c: &dyn Check) -> Finding {
-    let outcome = c.run(mac).unwrap_or_else(|e| Outcome { state: State::Unknown, text: format!("This could not be checked: {e}."), fix: "".into() });
+    let outcome =
+        c.run(mac).unwrap_or_else(|e| Outcome { state: State::Unknown, text: format!("This could not be checked: {e}."), fix: "".into() });
     let wrong = matches!(outcome.state, State::Weak | State::Bad);
     let changes = if wrong { edit::plan(mac, c).1 } else { Vec::new() };
     Finding { id: c.id(), group: group.id, title: c.title(), why: c.why(), pane: c.pane().is_some(), changes, outcome }

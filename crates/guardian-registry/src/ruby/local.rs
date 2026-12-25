@@ -39,7 +39,8 @@ pub(super) fn cached(cache: &Cache, path: &str) -> Option<Pin> {
 }
 
 fn public(remote: &str) -> bool {
-    Address::parse(remote).is_some_and(|a| a.path == "/" && (HOSTS.contains(&a.host.as_str()) || super::ALIASES.iter().any(|(h, _)| *h == a.host)))
+    Address::parse(remote)
+        .is_some_and(|a| a.path == "/" && (HOSTS.contains(&a.host.as_str()) || super::ALIASES.iter().any(|(h, _)| *h == a.host)))
 }
 
 /// The specs of each `GEM` section whose remote is RubyGems. Gems from Git, folders and other servers are left out.

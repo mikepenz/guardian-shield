@@ -4,7 +4,8 @@
 
 use crate::Error;
 use rcgen::{
-    BasicConstraints, CertificateParams, CidrSubnet, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints,
+    BasicConstraints, CertificateParams, CidrSubnet, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair,
+    KeyUsagePurpose, NameConstraints,
 };
 use rustls::{
     ServerConfig,
@@ -104,7 +105,8 @@ impl Leaves {
         let mut kinds = lines.next().unwrap_or_default().split(ADDRESSES).map(|part| -> Result<Vec<_>, Error> {
             let keys = PrivateKeyDer::pem_slice_iter(part.as_bytes());
             let each = CertificateDer::pem_slice_iter(part.as_bytes()).zip(keys);
-            each.map(|(leaf, key)| Ok(Arc::new(CertifiedKey::from_der(vec![leaf?, root.clone()], key?, &aws_lc_rs::default_provider())?))).collect()
+            each.map(|(leaf, key)| Ok(Arc::new(CertifiedKey::from_der(vec![leaf?, root.clone()], key?, &aws_lc_rs::default_provider())?)))
+                .collect()
         });
         let (names, addresses) = (kinds.next().transpose()?.unwrap_or_default(), kinds.next().transpose()?.unwrap_or_default());
         Ok(Self { made, names, addresses })
@@ -241,7 +243,8 @@ mod tests {
             let root_pem = root.self_signed(&key).unwrap().pem();
             let root = Issuer::new(root, key);
             for name in good.iter().chain(bad) {
-                let leaf = CertificateParams::new(vec![(*name).to_owned()]).unwrap().signed_by(&KeyPair::generate().unwrap(), &root).unwrap();
+                let leaf =
+                    CertificateParams::new(vec![(*name).to_owned()]).unwrap().signed_by(&KeyPair::generate().unwrap(), &root).unwrap();
                 assert_eq!(accepts(&root_pem, &[leaf.der().clone()], name, now), good.contains(name), "{name} of {hosts:?}");
             }
         }

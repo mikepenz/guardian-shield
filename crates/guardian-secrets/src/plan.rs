@@ -38,7 +38,11 @@ pub(crate) fn quote(path: &Path) -> String {
 
 /// `["MAVEN", "my-repo"]` becomes `MAVEN_MY_REPO`.
 pub(crate) fn variable(parts: &[&str]) -> String {
-    let parts: Vec<String> = parts.iter().filter(|p| !p.is_empty()).map(|p| p.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect()).collect();
+    let parts: Vec<String> = parts
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| p.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect())
+        .collect();
     parts.join("_")
 }
 
@@ -66,7 +70,9 @@ impl Vault {
             Self::OnePassword => ("1Password", "Password", "Private"),
             Self::ProtonPass => ("Proton Pass", "login", "Personal"),
         };
-        Step::say(format!("In the {app} app, make a {sort} item named {item} in your {vault} vault, and put {what} into its password field. If your vault has another name, use that name in the references below."))
+        Step::say(format!(
+            "In the {app} app, make a {sort} item named {item} in your {vault} vault, and put {what} into its password field. If your vault has another name, use that name in the references below."
+        ))
     }
     /// Runs a command with the references of an env file filled in.
     pub fn run(self, env_file: &str, command: &str) -> String {
@@ -78,8 +84,14 @@ impl Vault {
     /// A file of references outside any project, and how to use it.
     pub fn env_file(self, name: &str, lines: &str, command: &str) -> [Step; 2] {
         [
-            Step::copy(format!("Make the file ~/.config/secret-refs/{name}.env with these contents. It holds only references, never a secret."), lines),
-            Step::copy("Run what needs the secret through the password manager. The command is an example.", self.run(&format!("$HOME/.config/secret-refs/{name}.env"), command)),
+            Step::copy(
+                format!("Make the file ~/.config/secret-refs/{name}.env with these contents. It holds only references, never a secret."),
+                lines,
+            ),
+            Step::copy(
+                "Run what needs the secret through the password manager. The command is an example.",
+                self.run(&format!("$HOME/.config/secret-refs/{name}.env"), command),
+            ),
         ]
     }
     /// One item for each variable: store it, refer to it and run with it.
@@ -99,14 +111,22 @@ pub fn plan(finding: &Finding) -> Plan {
             Vault::OnePassword => "the 1Password app and its command line tool `op`",
             Vault::ProtonPass => "Proton Pass and its command line tool `pass-cli`",
         };
-        let mut steps = vec![Step::say(format!("Do these steps yourself, and never paste the secret into a chat with an agent. You need {tool}, signed in."))];
+        let mut steps = vec![Step::say(format!(
+            "Do these steps yourself, and never paste the secret into a chat with an agent. You need {tool}, signed in."
+        ))];
         if finding.others_can_read {
-            steps.push(Step::copy("Other accounts on this Mac can read the file. Close it to them.", format!("chmod 600 {}", quote(&finding.file))));
+            steps.push(Step::copy(
+                "Other accounts on this Mac can read the file. Close it to them.",
+                format!("chmod 600 {}", quote(&finding.file)),
+            ));
         }
         for source in ALL.iter().filter(|s| s.id() == finding.source) {
             steps.extend(source.steps(finding, vault));
             let rotate = source.rotate(finding);
-            steps.push(Step { text: format!("Replace the secret, because it has been lying around in plain text. {}", rotate.text), ..rotate });
+            steps.push(Step {
+                text: format!("Replace the secret, because it has been lying around in plain text. {}", rotate.text),
+                ..rotate
+            });
         }
         steps
     };

@@ -11,9 +11,18 @@ fn secret_key(text: &str, at: usize, name: &'static str) -> Option<Found> {
     (value.len() == 40 && mixed && !is_filler(value)).then(|| Found { at, secret: value.to_owned(), prefix: "", sure: true })
 }
 
-pub(super) const ISSUER: Issuer = Issuer::stops("AWS", &[
-    Form::token(KIND, &["AKIA", "ASIA"], is_alphanumeric, |t| sure(t.rest.len() == 16 && !t.rest.bytes().any(|b| b.is_ascii_lowercase()))),
-    Form::around("AWS secret key", &["secret_access_key", "SECRET_ACCESS_KEY", "SecretAccessKey", "secretAccessKey", "secretaccesskey"], secret_key),
-    Form::token("AWS Bedrock key", &["ABSK"], is_base64, |t| sure(t.rest.len() >= 100 && random(t.rest))),
-    Form::token("AWS Bedrock key", &["bedrock-api-key-"], is_base64, |t| sure(long(t.rest, 100))),
-]);
+pub(super) const ISSUER: Issuer = Issuer::stops(
+    "AWS",
+    &[
+        Form::token(KIND, &["AKIA", "ASIA"], is_alphanumeric, |t| {
+            sure(t.rest.len() == 16 && !t.rest.bytes().any(|b| b.is_ascii_lowercase()))
+        }),
+        Form::around(
+            "AWS secret key",
+            &["secret_access_key", "SECRET_ACCESS_KEY", "SecretAccessKey", "secretAccessKey", "secretaccesskey"],
+            secret_key,
+        ),
+        Form::token("AWS Bedrock key", &["ABSK"], is_base64, |t| sure(t.rest.len() >= 100 && random(t.rest))),
+        Form::token("AWS Bedrock key", &["bedrock-api-key-"], is_base64, |t| sure(long(t.rest, 100))),
+    ],
+);

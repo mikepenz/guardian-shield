@@ -101,9 +101,13 @@ impl Sites {
         let mut here = self.0.iter().filter(|s| s.host.eq_ignore_ascii_case(host));
         // On a server with packages, a path that can be read in two ways could lead to one.
         let plain = path.split(['?', '#']).next().and_then(guardian_registry::plain);
-        let Some(plain) = plain else { return here.clone().find(|s| s.base().is_some_and(|b| path.starts_with(b))).or_else(|| here.next()) };
+        let Some(plain) = plain else {
+            return here.clone().find(|s| s.base().is_some_and(|b| path.starts_with(b))).or_else(|| here.next());
+        };
         // Files can be outside of the address, next to it. Then their name tells what they are.
-        here.clone().find(|s| s.base().is_some_and(|b| path.starts_with(b) || plain.starts_with(b))).or_else(|| here.find(|s| matches!(s.classify(path), Request::Artifact { .. })))
+        here.clone()
+            .find(|s| s.base().is_some_and(|b| path.starts_with(b) || plain.starts_with(b)))
+            .or_else(|| here.find(|s| matches!(s.classify(path), Request::Artifact { .. })))
     }
 }
 
@@ -128,7 +132,11 @@ mod tests {
             own("gone", "https://n.test/"),
         ]);
         let what = |host: &str, path: &str| sites.find(host, path).map(|s| (s.eco.id(), s.classify(path)));
-        let artifact = |package: &str, version: &str, file: &str| Request::Artifact { package: package.into(), version: version.into(), file: file.into() };
+        let artifact = |package: &str, version: &str, file: &str| Request::Artifact {
+            package: package.into(),
+            version: version.into(),
+            file: file.into(),
+        };
         let listing = |package: &str| Request::Listing { package: package.into(), checksum: None };
         for (host, path, expected) in [
             ("N.test", "/repository/npm/@a%2fb", Some(("npm", listing("@a/b")))),
@@ -136,7 +144,11 @@ mod tests {
             ("n.test", "/repository/maven/com/x/lib/1.0/lib-1.0.jar", Some(("maven", artifact("com.x:lib", "1.0", "lib-1.0.jar")))),
             ("n.test", "/repository/maven/inner/com/x/lib/1.0/lib-1.0.jar", Some(("maven", artifact("com.x:lib", "1.0", "lib-1.0.jar")))),
             ("n.test", "/repository/py/simple/a/", Some(("pypi", listing("a")))),
-            ("n.test", "/repository/py/packages/a/1.0/a-1.0-py3-none-any.whl", Some(("pypi", artifact("a", "1.0", "a-1.0-py3-none-any.whl")))),
+            (
+                "n.test",
+                "/repository/py/packages/a/1.0/a-1.0-py3-none-any.whl",
+                Some(("pypi", artifact("a", "1.0", "a-1.0-py3-none-any.whl"))),
+            ),
             ("c.test:8443", "/index/se/rd/serde", Some(("cargo", listing("serde")))),
             ("c.test:8443", "/index/config.json", Some(("cargo", Request::Other))),
             ("c.test", "/index/se/rd/serde", None),
@@ -154,7 +166,10 @@ mod tests {
             assert_eq!(what(host, path), expected, "{path}");
         }
         let maven = sites.find("n.test", "/repository/maven/x").unwrap();
-        assert_eq!(maven.probe_path("/repository/maven/com/x/lib/maven-metadata.xml", "com.x:lib", "2.0").unwrap(), "/repository/maven/com/x/lib/2.0/lib-2.0.pom");
+        assert_eq!(
+            maven.probe_path("/repository/maven/com/x/lib/maven-metadata.xml", "com.x:lib", "2.0").unwrap(),
+            "/repository/maven/com/x/lib/2.0/lib-2.0.pom"
+        );
         let npm = sites.find("n.test", "/repository/npm/a").unwrap();
         assert_eq!(npm.listing_url("@a/b").unwrap().1, "/repository/npm/@a%2fb");
         assert_ne!(npm.files(), Site::public(npm.eco, "registry.npmjs.org").files());

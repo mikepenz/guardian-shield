@@ -111,12 +111,18 @@ impl Store {
     pub fn compared(&self, eco: &dyn Ecosystem, package: &str, version: &str) -> Result<Compared> {
         let of = [eco.id(), package, version];
         let c = lock(&self.read);
-        let found: Option<(Option<bool>, bool)> = c.prepare_cached("SELECT matches, present FROM downloaded WHERE eco=? AND package=? AND version=?")?.query_row(of, |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let found: Option<(Option<bool>, bool)> = c
+            .prepare_cached("SELECT matches, present FROM downloaded WHERE eco=? AND package=? AND version=?")?
+            .query_row(of, |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
         Ok(match found {
             Some((Some(true), _)) => Compared::Matches,
             Some((Some(false), true)) => Compared::Differs,
             _ => {
-                let listed: Option<String> = c.prepare_cached("SELECT sha256 FROM listed WHERE eco=? AND package=? AND version=?")?.query_row(of, |r| r.get(0)).optional()?;
+                let listed: Option<String> = c
+                    .prepare_cached("SELECT sha256 FROM listed WHERE eco=? AND package=? AND version=?")?
+                    .query_row(of, |r| r.get(0))
+                    .optional()?;
                 if listed.is_some_and(|s| s.is_empty()) { Compared::NoChecksum } else { Compared::Unchecked }
             }
         })
@@ -124,7 +130,11 @@ impl Store {
 
     /// Files that are there and differ, found so since this moment: ecosystem, package and version.
     pub fn differing(&self, since: i64) -> Result<Vec<(String, String, String)>> {
-        self.query("SELECT eco, package, version FROM downloaded WHERE present=1 AND matches=0 AND at > ? ORDER BY at DESC, package", [since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        self.query(
+            "SELECT eco, package, version FROM downloaded WHERE present=1 AND matches=0 AND at > ? ORDER BY at DESC, package",
+            [since],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
     }
 }
 
@@ -139,10 +149,17 @@ mod tests {
         let store = Store::open(&dir.path().join("a.db")).unwrap();
         let eco = by_id("homebrew").unwrap();
         let (a, b) = ("a".repeat(64), "b".repeat(64));
-        let found = |package: &str, version: &str, sha256: &str| Download { package: package.into(), version: version.into(), sha256: sha256.into(), at: 1 };
+        let found = |package: &str, version: &str, sha256: &str| Download {
+            package: package.into(),
+            version: version.into(),
+            sha256: sha256.into(),
+            at: 1,
+        };
         let list = dir.path().join("list");
         let write = |app: &str, version: &str| {
-            let body = format!(r#"[{{"token":"{app}","version":"{version}","sha256":"{a}"}},{{"token":"free","version":"latest","sha256":"no_check"}}]"#);
+            let body = format!(
+                r#"[{{"token":"{app}","version":"{version}","sha256":"{a}"}},{{"token":"free","version":"latest","sha256":"no_check"}}]"#
+            );
             std::fs::write(&list, body).unwrap();
         };
         let compared = |package: &str| store.compared(eco, package, "1").unwrap();

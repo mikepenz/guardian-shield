@@ -102,7 +102,8 @@ impl Server {
             let (engine, origin, added, public, host) = (self.engine.clone(), origin.clone(), added.clone(), public.clone(), host.clone());
             async move {
                 // Otherwise a request could be checked for one registry and answered by another.
-                let named = request.uri().authority().map(|a| a.as_str()).or_else(|| request.headers().get(http::header::HOST)?.to_str().ok());
+                let named =
+                    request.uri().authority().map(|a| a.as_str()).or_else(|| request.headers().get(http::header::HOST)?.to_str().ok());
                 let named = named.map(|n| n.strip_suffix(":443").unwrap_or(n).to_owned()).unwrap_or_default();
                 let same = match &public {
                     Some(site) => registry(&named).is_some_and(|(_, h)| *h == *site.host),
@@ -140,7 +141,11 @@ impl Server {
             let this = self.clone();
             tokio::spawn(async move {
                 let service = service_fn(|request| this.clone().connect(request));
-                let _ = hyper::server::conn::http1::Builder::new().timer(TokioTimer::new()).serve_connection(TokioIo::new(stream), service).with_upgrades().await;
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .timer(TokioTimer::new())
+                    .serve_connection(TokioIo::new(stream), service)
+                    .with_upgrades()
+                    .await;
             });
         }
     }

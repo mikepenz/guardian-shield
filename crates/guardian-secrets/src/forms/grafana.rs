@@ -11,8 +11,11 @@ fn service_account(t: &Token) -> Option<bool> {
     (secret.len() == 32 && sum.len() == 8).then_some(right)
 }
 
-pub(super) const ISSUER: Issuer = Issuer::stops("Grafana", &[
-    Form::token(KIND, &["glsa_"], |b| is_alphanumeric(b) || b == b'_', service_account),
-    // Keys of the hosted service and older ones, both JSON in base64.
-    Form::token(KIND, &["glc_eyJ", "eyJrIjoi"], is_base64, |t| sure(long(t.rest, 40))),
-]);
+pub(super) const ISSUER: Issuer = Issuer::stops(
+    "Grafana",
+    &[
+        Form::token(KIND, &["glsa_"], |b| is_alphanumeric(b) || b == b'_', service_account),
+        // Keys of the hosted service and older ones, both JSON in base64.
+        Form::token(KIND, &["glc_eyJ", "eyJrIjoi"], is_base64, |t| sure(long(t.rest, 40))),
+    ],
+);

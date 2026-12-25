@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, plan::{Step, Vault}, values};
+use crate::{
+    Finding,
+    plan::{Step, Vault},
+    values,
+};
 
 pub struct Gradle;
 
@@ -60,6 +64,8 @@ impl Source for Gradle {
         steps
     }
     fn rotate(&self, _: &Finding) -> Step {
-        Step::say("Where the secret was issued (repository, signing or service account), make a new one, put it into the item and revoke the old one.")
+        Step::say(
+            "Where the secret was issued (repository, signing or service account), make a new one, put it into the item and revoke the old one.",
+        )
     }
 }

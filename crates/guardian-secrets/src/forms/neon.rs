@@ -2,4 +2,5 @@
 
 use super::*;
 
-pub(super) const ISSUER: Issuer = Issuer::stops("Neon", &[Form::token("Neon key", &["napi_"], is_alphanumeric, |t| sure(t.rest.len() == 64 && random(t.rest)))]);
+pub(super) const ISSUER: Issuer =
+    Issuer::stops("Neon", &[Form::token("Neon key", &["napi_"], is_alphanumeric, |t| sure(t.rest.len() == 64 && random(t.rest)))]);

@@ -63,7 +63,16 @@ fn hosts(all: &[Repository]) -> BTreeSet<&str> {
 
 impl Repositories {
     pub fn open(store: Arc<Store>, server: Server, dir: &Path, main: &str) -> Result<Self, Error> {
-        let this = Self { store, server, dir: dir.to_owned(), main: main.to_owned(), known: RwLock::default(), places: watch::channel(String::new()).0, plain: watch::channel(BTreeSet::new()).0, changing: Mutex::default() };
+        let this = Self {
+            store,
+            server,
+            dir: dir.to_owned(),
+            main: main.to_owned(),
+            known: RwLock::default(),
+            places: watch::channel(String::new()).0,
+            plain: watch::channel(BTreeSet::new()).0,
+            changing: Mutex::default(),
+        };
         this.refresh()?;
         // Whatever is wrong with an added repository, the public registries have to be checked.
         if let Err(e) = this.serve() {
@@ -89,12 +98,28 @@ impl Repositories {
     pub fn refresh(&self) -> Result<(), Error> {
         let known = self.store.repositories()?;
         let strict = self.store.policy().require_https;
-        let mut places: BTreeSet<(&str, u16)> = server::hosts().into_iter().flat_map(|h| [(h, 443), (h, 80)]).filter(|(_, port)| strict || *port == 443).collect();
-        places.extend(known.iter().filter(|r| r.decision == Decision::Covered || (strict && self.refused(r))).map(|r| (r.address.host.as_str(), r.address.port)));
+        let mut places: BTreeSet<(&str, u16)> =
+            server::hosts().into_iter().flat_map(|h| [(h, 443), (h, 80)]).filter(|(_, port)| strict || *port == 443).collect();
+        places.extend(
+            known
+                .iter()
+                .filter(|r| r.decision == Decision::Covered || (strict && self.refused(r)))
+                .map(|r| (r.address.host.as_str(), r.address.port)),
+        );
         let plain = known.iter().filter(|r| self.refused(r)).map(|r| r.address.port).chain([80]).filter(|_| strict).collect();
-        self.plain.send_if_modified(|old| *old != plain && { *old = plain; true });
+        self.plain.send_if_modified(|old| {
+            *old != plain && {
+                *old = plain;
+                true
+            }
+        });
         let line = json!({ "places": places }).to_string();
-        self.places.send_if_modified(|old| *old != line && { old.clone_from(&line); true });
+        self.places.send_if_modified(|old| {
+            *old != line && {
+                old.clone_from(&line);
+                true
+            }
+        });
         *self.known.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(known);
         Ok(())
     }
@@ -107,9 +132,19 @@ impl Repositories {
     fn serve(&self) -> Result<(), Error> {
         let known = self.known();
         let covered: Vec<Repository> = known.iter().filter(|r| r.decision == Decision::Covered).cloned().collect();
-        let authority = if covered.is_empty() { None } else { Some(Authority::open(&self.folder(), NAME, &hosts(&covered).into_iter().collect::<Vec<_>>())?) };
-        crate::write_trust(&self.dir, &[Some(self.main.as_str()), authority.as_ref().map(|a| a.root_pem.as_str())].into_iter().flatten().collect::<Vec<_>>())?;
-        self.server.add(covered.into_iter().map(|r| Own { ecosystem: r.ecosystem, address: r.address, waits: r.waits }).collect(), authority.as_ref());
+        let authority = if covered.is_empty() {
+            None
+        } else {
+            Some(Authority::open(&self.folder(), NAME, &hosts(&covered).into_iter().collect::<Vec<_>>())?)
+        };
+        crate::write_trust(
+            &self.dir,
+            &[Some(self.main.as_str()), authority.as_ref().map(|a| a.root_pem.as_str())].into_iter().flatten().collect::<Vec<_>>(),
+        )?;
+        self.server.add(
+            covered.into_iter().map(|r| Own { ecosystem: r.ecosystem, address: r.address, waits: r.waits }).collect(),
+            authority.as_ref(),
+        );
         Ok(())
     }
 
@@ -237,7 +272,9 @@ impl Repositories {
         }
         let known = self.known();
         let below = |base: &str| path.starts_with(base) || path.split('?').next() == Some(base.trim_end_matches('/'));
-        let r = known.iter().find(|r| self.refused(r) && r.address.port == port && r.address.host.eq_ignore_ascii_case(host) && below(&r.address.path))?;
+        let r = known
+            .iter()
+            .find(|r| self.refused(r) && r.address.port == port && r.address.host.eq_ignore_ascii_case(host) && below(&r.address.path))?;
         let eco = by_id(&r.ecosystem)?;
         Some(match guardian_registry::classify_below(eco, &r.address.path, path) {
             Request::Artifact { package, version, .. } => (eco.id(), package, version),
@@ -272,12 +309,21 @@ mod tests {
     async fn a_repository_is_checked_only_with_the_certificate_that_was_shown() {
         let dir = tempfile::tempdir().unwrap();
         let r = open(dir.path());
-        r.found(vec![found("npm", "https://npm.corp.test/r/"), found("maven", "https://jitpack.example"), found("npm", "https://10.0.0.1/r"), found("npm", "https://localhost/r"), found("gone", "https://x.test")]).unwrap();
+        r.found(vec![
+            found("npm", "https://npm.corp.test/r/"),
+            found("maven", "https://jitpack.example"),
+            found("npm", "https://10.0.0.1/r"),
+            found("npm", "https://localhost/r"),
+            found("gone", "https://x.test"),
+        ])
+        .unwrap();
         assert_eq!(r.known().len(), 3);
         let (a, b, ip) = (id(&r, "npm.corp.test"), id(&r, "jitpack.example"), id(&r, "10.0.0.1"));
         assert!(tokio::task::block_in_place(|| r.prepare(&[99])).is_err(), "not known");
         let address = |t: &str| Address::parse(t).unwrap();
-        assert!(can_be_checked(&r.known().iter().find(|k| k.id == ip).unwrap().address) && can_be_checked(&address("https://[fd00::1]:8443/r")));
+        assert!(
+            can_be_checked(&r.known().iter().find(|k| k.id == ip).unwrap().address) && can_be_checked(&address("https://[fd00::1]:8443/r"))
+        );
         for not in ["http://10.0.0.1/", "https://[fe80::1]/", "https://224.0.0.1/", "https://127.0.0.1/", "https://registry.npmjs.org/"] {
             assert!(!can_be_checked(&address(not)), "{not}");
         }
@@ -313,7 +359,14 @@ mod tests {
         let jar = "/repository/maven/com/x/lib/1.0/lib-1.0.jar";
         assert_eq!(r.asks("Nexus.corp.test", 8081, jar), Some(("maven", "com.x:lib".into(), "1.0".into())));
         assert_eq!(r.asks("nexus.corp.test", 8081, "/repository/maven"), Some(("maven", String::new(), String::new())));
-        for (host, port, path) in [("nexus.corp.test", 80, jar), ("nexus.corp.test", 8081, "/repository/maven-other/x"), ("nexus.corp.test", 8081, "/"), ("example.com", 80, "/"), ("pypi.org", 80, "/"), ("dl.google.com", 80, "/chrome/x.dmg")] {
+        for (host, port, path) in [
+            ("nexus.corp.test", 80, jar),
+            ("nexus.corp.test", 8081, "/repository/maven-other/x"),
+            ("nexus.corp.test", 8081, "/"),
+            ("example.com", 80, "/"),
+            ("pypi.org", 80, "/"),
+            ("dl.google.com", 80, "/chrome/x.dmg"),
+        ] {
             assert_eq!(r.asks(host, port, path), None, "{host}:{port}{path}");
         }
         assert_eq!(r.asks("repo1.maven.org", 80, "/maven2/com/x/lib/1.0/lib-1.0.jar"), Some(("maven", "com.x:lib".into(), "1.0".into())));

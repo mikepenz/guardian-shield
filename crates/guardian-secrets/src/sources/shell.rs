@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, parse, plan::{Step, Vault, variable}, values};
+use crate::{
+    Finding, parse,
+    plan::{Step, Vault, variable},
+    values,
+};
 
 pub struct Shell;
 
@@ -11,7 +15,14 @@ impl Source for Shell {
         "Shell profile"
     }
     fn places(&self) -> &'static [Place] {
-        &[Place::File(".zshrc"), Place::File(".zshenv"), Place::File(".zprofile"), Place::File(".bashrc"), Place::File(".bash_profile"), Place::File(".profile")]
+        &[
+            Place::File(".zshrc"),
+            Place::File(".zshenv"),
+            Place::File(".zprofile"),
+            Place::File(".bashrc"),
+            Place::File(".bash_profile"),
+            Place::File(".profile"),
+        ]
     }
     fn find(&self, text: &str) -> Result<Vec<Hit>, &'static str> {
         let exported = parse::assignments(text, true).into_iter().filter(|a| a.exported && !a.is_expanded());
@@ -20,7 +31,9 @@ impl Source for Shell {
     fn steps(&self, finding: &Finding, vault: Vault) -> Vec<Step> {
         let name = if values::is_variable_name(&finding.key) { finding.key.clone() } else { variable(&[&finding.key]) };
         let mut steps = vault.keep_as_variables(&[&name], "YOUR_COMMAND");
-        steps.push(Step::say("Delete the `export` line from the profile and open a new terminal. Only the commands started as above get the secret."));
+        steps.push(Step::say(
+            "Delete the `export` line from the profile and open a new terminal. Only the commands started as above get the secret.",
+        ));
         steps
     }
     fn rotate(&self, _: &Finding) -> Step {

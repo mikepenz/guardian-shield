@@ -19,7 +19,10 @@ pub use sources::is_env_file;
 
 use serde::Serialize;
 use sources::{ALL, Place, Source};
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -106,7 +109,9 @@ pub fn scan(home: &Path, projects: &[PathBuf]) -> Report {
             let found = match place {
                 Place::File(path) => vec![home.join(path)],
                 Place::FilesIn(folder) => files::in_folder(&home.join(folder), &mut report.unread),
-                Place::InProjects(wanted) => walked.iter().filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(wanted)).cloned().collect(),
+                Place::InProjects(wanted) => {
+                    walked.iter().filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(wanted)).cloned().collect()
+                }
             };
             for file in found {
                 look(source, file, &mut report);
@@ -149,6 +154,9 @@ fn look(source: &dyn Source, file: PathBuf, report: &mut Report) {
 /// FNV-1a, which unlike the standard hasher gives the same answer in every build.
 fn id(source: &str, file: &Path, key: &str, nth: usize) -> String {
     let parts = [file.as_os_str().as_encoded_bytes(), key.as_bytes(), &nth.to_le_bytes()];
-    let hash = parts.iter().flat_map(|p| p.iter().chain(&[0])).fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    let hash = parts
+        .iter()
+        .flat_map(|p| p.iter().chain(&[0]))
+        .fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     format!("{source}-{hash:016x}")
 }

@@ -2,7 +2,10 @@
 
 use super::*;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use std::{fs, os::unix::fs::{PermissionsExt as _, symlink}};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt as _, symlink},
+};
 
 /// Random-looking, so that no part of one turns up in ordinary words.
 const A: &str = "Qz7vK9mWp2Rt4Yb8Nc3Hd6Jf1Ls5Xg0Te";
@@ -56,15 +59,39 @@ fn everything() -> (Vec<(&'static str, String)>, Vec<String>) {
         (".cargo/credentials.toml", format!("[registry]\ntoken = \"{A}\" # {B}\n[registries.mine]\ntoken = '{B}'\n")),
         (".cargo/credentials", format!("[registry]\ntoken = \"{B}\"\n")),
         (".gradle/gradle.properties", format!("mavenPassword={B}\nsigning.key={A}\\\n  {B}=\nservice.apiKey: {A}\n")),
-        (".m2/settings.xml", format!("<settings><servers><server><id>central</id><password>{B}</password></server></servers></settings>\n")),
+        (
+            ".m2/settings.xml",
+            format!("<settings><servers><server><id>central</id><password>{B}</password></server></servers></settings>\n"),
+        ),
         (".netrc", format!("machine example.org login me password {A}\nmacdef init\npassword {B}\n\ndefault login me password {B}\n")),
-        (".aws/credentials", format!("[default]\naws_access_key_id = {}\naws_secret_access_key = {A}\naws_session_token = {B}\n", concat!("AK", "IAEXAMPLEEXAMPLE"))),
-        (".docker/config.json", format!("{{\"auths\": {{\n\"ghcr.io\": {{\"auth\": \"{login}\"}},\n\"https://index.docker.io/v1/\": {{\"identitytoken\": \"{A}\"}}}}}}\n")),
-        (".config/gh/hosts.yml", format!("github.com:\n    users:\n        me:\n            oauth_token: {github}\n    oauth_token: {github}\n")),
+        (
+            ".aws/credentials",
+            format!(
+                "[default]\naws_access_key_id = {}\naws_secret_access_key = {A}\naws_session_token = {B}\n",
+                concat!("AK", "IAEXAMPLEEXAMPLE")
+            ),
+        ),
+        (
+            ".docker/config.json",
+            format!(
+                "{{\"auths\": {{\n\"ghcr.io\": {{\"auth\": \"{login}\"}},\n\"https://index.docker.io/v1/\": {{\"identitytoken\": \"{A}\"}}}}}}\n"
+            ),
+        ),
+        (
+            ".config/gh/hosts.yml",
+            format!("github.com:\n    users:\n        me:\n            oauth_token: {github}\n    oauth_token: {github}\n"),
+        ),
         (".zshrc", format!("export GITHUB_TOKEN={github}\nexport {github}=1\nexport DB_PASSWORD='{B}' OTHER_SECRET=\"{A}\"\n")),
         (".ssh/id_ed25519", ssh),
         (".ssh/id_rsa", pem("RSA ", A)),
-        ("work/app/.env", format!("API_KEY={A}\nDATABASE_URL=postgres://me:{B}@db.example.org/x\nPRIVATE_KEY=\"{}\"\n{}", pem("", &format!("{B}\n{A}=")), pem("", &format!("{B}=")))),
+        (
+            "work/app/.env",
+            format!(
+                "API_KEY={A}\nDATABASE_URL=postgres://me:{B}@db.example.org/x\nPRIVATE_KEY=\"{}\"\n{}",
+                pem("", &format!("{B}\n{A}=")),
+                pem("", &format!("{B}="))
+            ),
+        ),
     ];
     let secrets = vec![A.into(), B.into(), npm, github, pypi, login, ssh_body];
     (files, secrets)
@@ -150,26 +177,47 @@ fn finds_each_secret() {
     }
     let pgp = format!("signingKey=-----BEGIN PGP {0} KEY BLOCK-----\\n{A}", "PRIVATE");
     assert_eq!(found(".gradle/gradle.properties", &pgp)[0].1, Kind::Secret);
-    assert_eq!(found(".netrc", "# password x9\nmachine a.org\n  login password\n  password Zk3q9\n"), [("a.org.password".into(), Kind::Password, 4)]);
-    assert_eq!(found(".m2/settings.xml", "<!-- <password>Zk3q9</password>\n-->\n<proxy>\n<password>Zk3q9</password>\n<id>out</id>\n</proxy>"), [("proxy.out.password".into(), Kind::Password, 4)]);
+    assert_eq!(
+        found(".netrc", "# password x9\nmachine a.org\n  login password\n  password Zk3q9\n"),
+        [("a.org.password".into(), Kind::Password, 4)]
+    );
+    assert_eq!(
+        found(".m2/settings.xml", "<!-- <password>Zk3q9</password>\n-->\n<proxy>\n<password>Zk3q9</password>\n<id>out</id>\n</proxy>"),
+        [("proxy.out.password".into(), Kind::Password, 4)]
+    );
     assert_eq!(found(".docker/config.json", "{\n \"auths\": {\n  \"a.io\": {\n   \"auth\": \"Zk3q9\"\n  }\n }\n}")[0].2, 4);
 }
 
 #[test]
 fn passes_over_what_is_no_secret() {
     let none: &[(&str, &str)] = &[
-        (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n# _auth=Zk3q9\n; _password=Zk3q9\nregistry=https://example.org\n_authToken=\n_auth=changeme"),
+        (
+            ".npmrc",
+            "//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n# _auth=Zk3q9\n; _password=Zk3q9\nregistry=https://example.org\n_authToken=\n_auth=changeme",
+        ),
         (".pypirc", "[pypi]\npassword = <your token>\n#password = Zk3q9"),
         (".cargo/credentials.toml", "[registry]\ntoken = \"\"\n# token = \"Zk3q9\"\nsecret-key = \"op://Private/x/password\""),
-        (".gradle/gradle.properties", "signing.keyId=0A1B2C3D\nsigning.secretKeyRingFile=/x/ring.gpg\norg.gradle.jvmargs=-Xmx2g\nmavenPassword=\n! token=Zk3q9\ncache.key=true"),
-        (".m2/settings.xml", "<password>{COQLCE6DU6GtcS5P=}</password><password>${env.PW}</password><privateKey>/x</privateKey><passphrase></passphrase>"),
+        (
+            ".gradle/gradle.properties",
+            "signing.keyId=0A1B2C3D\nsigning.secretKeyRingFile=/x/ring.gpg\norg.gradle.jvmargs=-Xmx2g\nmavenPassword=\n! token=Zk3q9\ncache.key=true",
+        ),
+        (
+            ".m2/settings.xml",
+            "<password>{COQLCE6DU6GtcS5P=}</password><password>${env.PW}</password><privateKey>/x</privateKey><passphrase></passphrase>",
+        ),
         (".aws/credentials", "[default]\n# aws_secret_access_key = Zk3q9\naws_access_key_id = Zk3q9\naws_secret_access_key = xxxxxxxx"),
         (".docker/config.json", "{\"auths\": {\"ghcr.io\": {}}, \"credsStore\": \"osxkeychain\"}"),
         (".config/gh/hosts.yml", "github.com:\n    git_protocol: ssh\n    # oauth_token: Zk3q9\n"),
-        (".zshrc", "export PATH=\"$HOME/bin:$PATH\"\nexport TOKEN=$OTHER\nexport API_TOKEN=\"$(cat ~/x)\"\nexport A_SECRET=\"pre-$B\"\nexport C_TOKEN=`x`\n# export D_TOKEN=Zk3q9\nMY_TOKEN=Zk3q9\nexport KEY_FILE=/x\nexport SSH_AUTH_SOCK=/tmp/s\nexport TOKEN_URL=https://example.org\nexport E_KEY=pass://a/b/c\nexport MAX_KEY=10\nexport F_TOKEN=your-token-here"),
+        (
+            ".zshrc",
+            "export PATH=\"$HOME/bin:$PATH\"\nexport TOKEN=$OTHER\nexport API_TOKEN=\"$(cat ~/x)\"\nexport A_SECRET=\"pre-$B\"\nexport C_TOKEN=`x`\n# export D_TOKEN=Zk3q9\nMY_TOKEN=Zk3q9\nexport KEY_FILE=/x\nexport SSH_AUTH_SOCK=/tmp/s\nexport TOKEN_URL=https://example.org\nexport E_KEY=pass://a/b/c\nexport MAX_KEY=10\nexport F_TOKEN=your-token-here",
+        ),
         (".ssh/config", "Host *\n  # -----BEGIN PRIVATE KEY-----\n"),
         (".ssh/id_ed25519.pub", "ssh-ed25519 AAAA me"),
-        ("work/.env", "PASSWORD=\nAPI_KEY=${KEY}\nTOKEN=op://a/b/c # Zk3q9\nDATABASE_URL=postgres://postgres:postgres@localhost/x\nOTHER_URL=postgres://me:${PW}@h/x\nDEBUG=true\nNAME=Zk3q9"),
+        (
+            "work/.env",
+            "PASSWORD=\nAPI_KEY=${KEY}\nTOKEN=op://a/b/c # Zk3q9\nDATABASE_URL=postgres://postgres:postgres@localhost/x\nOTHER_URL=postgres://me:${PW}@h/x\nDEBUG=true\nNAME=Zk3q9",
+        ),
     ];
     for (file, text) in none {
         assert_eq!(keys(file, text), Vec::<String>::new(), "{file}");
@@ -187,7 +235,18 @@ fn walks_project_folders() {
     for file in [".env", ".env.local", "a/b/.env.production"] {
         write(project.path(), file, &text);
     }
-    for file in [".env.example", ".env.local.sample", ".env.template", ".envrc", "node_modules/x/.env", "target/.env", "build/.env", ".git/.env", ".venv/.env", "1/2/3/4/5/6/7/.env"] {
+    for file in [
+        ".env.example",
+        ".env.local.sample",
+        ".env.template",
+        ".envrc",
+        "node_modules/x/.env",
+        "target/.env",
+        "build/.env",
+        ".git/.env",
+        ".venv/.env",
+        "1/2/3/4/5/6/7/.env",
+    ] {
         write(project.path(), file, &text);
     }
     write(outside.path(), ".env", &text);
@@ -218,7 +277,11 @@ fn keeps_ids_and_tells_who_can_read() {
 #[test]
 fn shows_only_the_public_start() {
     let home = tempfile::tempdir().unwrap();
-    write(home.path(), ".zshrc", &format!("export A_TOKEN={}{A}\nexport B_TOKEN={A}\nexport C_PASSWORD={}ab\n", concat!("github", "_pat_"), concat!("gh", "p_")));
+    write(
+        home.path(),
+        ".zshrc",
+        &format!("export A_TOKEN={}{A}\nexport B_TOKEN={A}\nexport C_PASSWORD={}ab\n", concat!("github", "_pat_"), concat!("gh", "p_")),
+    );
     let hints: Vec<_> = scan(home.path(), &[]).findings.into_iter().map(|f| f.hint).collect();
     assert_eq!(hints, [concat!("github", "_pat_…"), "…", "…"]);
 }

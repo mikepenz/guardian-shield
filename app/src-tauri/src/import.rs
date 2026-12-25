@@ -105,7 +105,9 @@ pub fn repeat(app: AppHandle) {
         loop {
             if !load(&app).folders.is_empty() {
                 run(&app);
-            } else if let Err(e) = app.path().home_dir().map_err(|e| e.to_string()).and_then(|h| tell_repositories(guardian_import::settings(&h))) {
+            } else if let Err(e) =
+                app.path().home_dir().map_err(|e| e.to_string()).and_then(|h| tell_repositories(guardian_import::settings(&h)))
+            {
                 guardian_log::warn!("the repositories in your settings are not known: {e}");
             }
             std::thread::sleep(EVERY);
@@ -149,13 +151,16 @@ fn look(app: &AppHandle) -> Result<(), String> {
     import.projects = groups.keys().filter(|(_, p)| !p.is_empty()).map(|(_, p)| p).collect::<std::collections::HashSet<_>>().len();
     import.packages = groups.values().map(|(_, pins)| pins.len()).sum();
     for ((ecosystem, project), (at, pins)) in groups {
-        tauri::async_runtime::block_on(service::ask(json!({ "command": "import", "ecosystem": ecosystem, "project": project, "at": at, "pins": pins })))?;
+        tauri::async_runtime::block_on(service::ask(
+            json!({ "command": "import", "ecosystem": ecosystem, "project": project, "at": at, "pins": pins }),
+        ))?;
     }
     // All of an ecosystem at once, so that no project counts as seen before another. An older service does not know this.
     let mut of = HashMap::<&str, Vec<&Stamped>>::new();
     stamps.iter().for_each(|s| of.entry(s.ecosystem).or_default().push(s));
     for (ecosystem, found) in of {
-        if let Err(e) = tauri::async_runtime::block_on(service::ask(json!({ "command": "stamps", "ecosystem": ecosystem, "found": found }))) {
+        if let Err(e) = tauri::async_runtime::block_on(service::ask(json!({ "command": "stamps", "ecosystem": ecosystem, "found": found })))
+        {
             guardian_log::warn!("the service was not told what versions stand for: {e}");
         }
     }
@@ -166,7 +171,8 @@ fn look(app: &AppHandle) -> Result<(), String> {
 }
 
 fn tell_repositories(all: Vec<Repository>) -> Result<(), String> {
-    let found: Vec<_> = all.iter().map(|r| json!({ "ecosystem": r.ecosystem, "address": r.address.to_string(), "places": r.places })).collect();
+    let found: Vec<_> =
+        all.iter().map(|r| json!({ "ecosystem": r.ecosystem, "address": r.address.to_string(), "places": r.places })).collect();
     tauri::async_runtime::block_on(service::ask(json!({ "command": "found-repositories", "found": found }))).map(drop)
 }
 
@@ -189,7 +195,13 @@ mod tests {
 
     #[test]
     fn lockfiles_of_one_project_count_together() {
-        let item = |project: &str, package: &str, at| Item { ecosystem: "npm", project: project.into(), package: package.into(), version: "1.0.0".into(), at };
+        let item = |project: &str, package: &str, at| Item {
+            ecosystem: "npm",
+            project: project.into(),
+            package: package.into(),
+            version: "1.0.0".into(),
+            at,
+        };
         let groups = group(vec![item("/a", "x", 5), item("/a", "y", 9), item("/b", "x", 1)]);
         assert_eq!((groups.len(), groups[&("npm", "/a".to_owned())].0, groups[&("npm", "/a".to_owned())].1.len()), (2, 9, 2));
     }

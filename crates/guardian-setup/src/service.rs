@@ -24,7 +24,9 @@ pub const APP: &str = "/Applications/Guardian Shield.app";
 const PROGRAMS: [(&str, &str); 2] = [("guardiand", LABEL), ("guardian", "com.mikepenz.guardianshield.cli")];
 
 fn signed(identifier: &str) -> String {
-    format!("=anchor apple generic and identifier \"{identifier}\" and certificate leaf[subject.OU] = \"6H5PB3KS9X\" and !(entitlement[\"com.apple.security.get-task-allow\"] exists)")
+    format!(
+        "=anchor apple generic and identifier \"{identifier}\" and certificate leaf[subject.OU] = \"6H5PB3KS9X\" and !(entitlement[\"com.apple.security.get-task-allow\"] exists)"
+    )
 }
 
 /// A shell script that runs `guardian` for an administrator. Arguments: a folder only root can use, the folder with our
@@ -37,7 +39,9 @@ pub fn run_checked() -> String {
             format!("/bin/cp \"$from/{name}\" \"$d/{name}\"\n/usr/bin/codesign --verify --strict -R '{}' \"$d/{name}\" 2>/dev/null || {{ echo '{name} is not signed by us. Nothing was changed.' >&2; exit 1; }}\n", signed(id))
         })
         .collect();
-    format!("set -e\nd=$(/usr/bin/mktemp -d \"$1/guardian.XXXXXXXX\")\ntrap '/bin/rm -rf \"$d\"' EXIT\nfrom=$2\nshift 2\n{each}\"$d/guardian\" \"$@\"\n")
+    format!(
+        "set -e\nd=$(/usr/bin/mktemp -d \"$1/guardian.XXXXXXXX\")\ntrap '/bin/rm -rf \"$d\"' EXIT\nfrom=$2\nshift 2\n{each}\"$d/guardian\" \"$@\"\n"
+    )
 }
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -66,7 +70,14 @@ fn plist_path() -> PathBuf {
 }
 
 fn plist() -> String {
-    let arguments = [format!("{FOLDER}/bin/guardiand"), "--data".into(), FOLDER.into(), "--extension".into(), format!("{FOLDER}/extension.sock"), "--containers".into()];
+    let arguments = [
+        format!("{FOLDER}/bin/guardiand"),
+        "--data".into(),
+        FOLDER.into(),
+        "--extension".into(),
+        format!("{FOLDER}/extension.sock"),
+        "--containers".into(),
+    ];
     let arguments: String = arguments.iter().map(|a| format!("\t\t<string>{a}</string>\n")).collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
@@ -201,7 +212,10 @@ fn trusted<T>(with: impl FnOnce(&Path, Vec<(String, bool)>) -> Result<T>) -> Res
             Err(e) => return Err(e),
         };
         let ours = |hash: &str| {
-            let issuer = run("/usr/bin/plutil", &["-extract".as_ref(), format!("trustList.{hash}.issuerName").as_ref(), "raw".as_ref(), file.as_os_str()]);
+            let issuer = run(
+                "/usr/bin/plutil",
+                &["-extract".as_ref(), format!("trustList.{hash}.issuerName").as_ref(), "raw".as_ref(), file.as_os_str()],
+            );
             is_our_name(&BASE64_STANDARD.decode(issuer.unwrap_or_default().trim()).unwrap_or_default())
         };
         with(&file, list.lines().map(|h| (h.to_owned(), ours(h))).collect())
@@ -341,7 +355,8 @@ pub fn remove() -> Result<()> {
     // The app puts it into the keychain of the person.
     if let Some((uid, gid, home)) = caller() {
         for hash in hashes {
-            let _ = Command::new("/usr/bin/security").args(["delete-certificate", "-Z", &hash]).uid(uid).gid(gid).env("HOME", &home).output();
+            let _ =
+                Command::new("/usr/bin/security").args(["delete-certificate", "-Z", &hash]).uid(uid).gid(gid).env("HOME", &home).output();
         }
     }
     Ok(())
@@ -406,7 +421,8 @@ mod tests {
             fs::write(from.path().join(name), format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
             fs::set_permissions(from.path().join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let out = Command::new("/bin/sh").args(["-c", &run_checked(), "sh"]).args([safe.path(), from.path()]).arg("service").output().unwrap();
+        let out =
+            Command::new("/bin/sh").args(["-c", &run_checked(), "sh"]).args([safe.path(), from.path()]).arg("service").output().unwrap();
         assert!(!out.status.success() && !mark.exists());
         assert!(String::from_utf8_lossy(&out.stderr).contains("not signed by us"));
         assert_eq!(fs::read_dir(safe.path()).unwrap().count(), 0, "nothing is left behind");
@@ -418,7 +434,8 @@ mod tests {
         let file = dir.path().join("a.plist");
         fs::write(&file, plist()).unwrap();
         run("/usr/bin/plutil", &["-lint".as_ref(), file.as_os_str()]).unwrap();
-        let first = run("/usr/bin/plutil", &["-extract".as_ref(), "ProgramArguments.0".as_ref(), "raw".as_ref(), file.as_os_str()]).unwrap();
+        let first =
+            run("/usr/bin/plutil", &["-extract".as_ref(), "ProgramArguments.0".as_ref(), "raw".as_ref(), file.as_os_str()]).unwrap();
         assert_eq!(first.trim(), "/Library/GuardianShield/bin/guardiand");
     }
 

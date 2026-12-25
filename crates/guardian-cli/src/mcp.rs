@@ -23,15 +23,41 @@ fn tools() -> Value {
     };
     json!([
         tool("status", "Whether package downloads on this Mac are checked, and how long new versions wait.", json!({}), json!([]), true),
-        tool("list_vulnerabilities", "Known problems in packages that were downloaded on this Mac, worst first, with the version that fixes each.",
-            json!({ "project": text("Absolute path of a project folder. Without it, all projects") }), json!([]), true),
-        tool("explain_block", "Why a package version was refused or is missing, and which version can be used instead. Use this when an install fails with 403 or cannot find a version.",
-            package, json!(["ecosystem", "package", "version"]), true),
-        tool("whats_new", "Alerts, blocked downloads, new packages and tools that are not set up, for the last days.",
-            json!({ "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Default 1" } }), json!([]), true),
-        tool("check_mac", "How well macOS and the package managers of this person are set up, with what to change. Explain what you find. Leave settings of macOS to the person, and change a settings file of a tool only if they ask for it.", json!({}), json!([]), true),
-        tool("request_approval", "Asks the person to allow a version that waits. This does not allow it. Prefer an older version whenever one works.",
-            request, json!(["ecosystem", "package", "version", "reason"]), false),
+        tool(
+            "list_vulnerabilities",
+            "Known problems in packages that were downloaded on this Mac, worst first, with the version that fixes each.",
+            json!({ "project": text("Absolute path of a project folder. Without it, all projects") }),
+            json!([]),
+            true
+        ),
+        tool(
+            "explain_block",
+            "Why a package version was refused or is missing, and which version can be used instead. Use this when an install fails with 403 or cannot find a version.",
+            package,
+            json!(["ecosystem", "package", "version"]),
+            true
+        ),
+        tool(
+            "whats_new",
+            "Alerts, blocked downloads, new packages and tools that are not set up, for the last days.",
+            json!({ "days": { "type": "integer", "minimum": 1, "maximum": 90, "description": "Default 1" } }),
+            json!([]),
+            true
+        ),
+        tool(
+            "check_mac",
+            "How well macOS and the package managers of this person are set up, with what to change. Explain what you find. Leave settings of macOS to the person, and change a settings file of a tool only if they ask for it.",
+            json!({}),
+            json!([]),
+            true
+        ),
+        tool(
+            "request_approval",
+            "Asks the person to allow a version that waits. This does not allow it. Prefer an older version whenever one works.",
+            request,
+            json!(["ecosystem", "package", "version", "reason"]),
+            false
+        ),
     ])
 }
 
@@ -42,7 +68,9 @@ fn question(name: &str, a: &Value) -> Option<Value> {
         "explain_block" => json!({ "command": "explain", "ecosystem": a["ecosystem"], "package": a["package"], "version": a["version"] }),
         "whats_new" => json!({ "command": "whats-new", "since": crate::now() - a["days"].as_i64().unwrap_or(1).clamp(1, 90) * 86_400 }),
         "check_mac" => json!({ "command": "check" }),
-        "request_approval" => json!({ "command": "request-approval", "ecosystem": a["ecosystem"], "package": a["package"], "version": a["version"], "reason": a["reason"] }),
+        "request_approval" => {
+            json!({ "command": "request-approval", "ecosystem": a["ecosystem"], "package": a["package"], "version": a["version"], "reason": a["reason"] })
+        }
         _ => return None,
     })
 }
@@ -98,7 +126,10 @@ mod tests {
         for t in list["result"]["tools"].as_array().unwrap() {
             let name = t["name"].as_str().unwrap();
             let command = question(name, &json!({})).unwrap()["command"].clone();
-            assert!(["status", "vulnerabilities", "explain", "whats-new", "check", "request-approval"].contains(&command.as_str().unwrap()), "{name} sends {command}");
+            assert!(
+                ["status", "vulnerabilities", "explain", "whats-new", "check", "request-approval"].contains(&command.as_str().unwrap()),
+                "{name} sends {command}"
+            );
         }
         for name in ["allow", "trust", "protection", "set"] {
             let r = reply(&json!({ "id": 1, "method": "tools/call", "params": { "name": name } }), |_| unreachable!()).unwrap();
@@ -109,7 +140,8 @@ mod tests {
     #[test]
     fn speaks_the_protocol() {
         assert_eq!(reply(&json!({ "method": "notifications/initialized" }), |_| unreachable!()), None);
-        let r = reply(&json!({ "id": 7, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }), |_| unreachable!()).unwrap();
+        let r =
+            reply(&json!({ "id": 7, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }), |_| unreachable!()).unwrap();
         assert_eq!((&r["id"], &r["result"]["protocolVersion"]), (&json!(7), &json!("2025-03-26")));
         let r = reply(&json!({ "id": 8, "method": "tools/call", "params": { "name": "status" } }), |_| Err("not running".into())).unwrap();
         assert_eq!((&r["result"]["isError"], &r["result"]["content"][0]["text"]), (&json!(true), &json!("not running")));

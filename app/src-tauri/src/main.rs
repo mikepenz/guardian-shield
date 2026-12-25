@@ -19,7 +19,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tauri::{
-    ActivationPolicy, AppHandle, Theme, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    ActivationPolicy, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, Theme, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
     image::Image,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     window::{Effect, EffectState, EffectsBuilder},
@@ -43,7 +44,43 @@ fn main() {
     }
     let command = std::env::args().nth(1).filter(|a| matches!(a.as_str(), "on" | "off"));
     let app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![ask, checks, apply_fix, early, open_pane, report, secrets, commit_check, set_commit_check, protection, open_screen, open_settings, menu_size, setup_state, setup_apply, install_service, install_command, remove_command, install_container, remove_container, setup_undo, uninstall::uninstall, uninstall::leave, skill_state, skill_install, skill_remove, open_link, theme, confirm_with, login, choose_folder, import::import_state, import::import_run, import::import_stop, check_repositories])
+        .invoke_handler(tauri::generate_handler![
+            ask,
+            checks,
+            apply_fix,
+            early,
+            open_pane,
+            report,
+            secrets,
+            commit_check,
+            set_commit_check,
+            protection,
+            open_screen,
+            open_settings,
+            menu_size,
+            setup_state,
+            setup_apply,
+            install_service,
+            install_command,
+            remove_command,
+            install_container,
+            remove_container,
+            setup_undo,
+            uninstall::uninstall,
+            uninstall::leave,
+            skill_state,
+            skill_install,
+            skill_remove,
+            open_link,
+            theme,
+            confirm_with,
+            login,
+            choose_folder,
+            import::import_state,
+            import::import_run,
+            import::import_stop,
+            check_repositories
+        ])
         .menu(menus::for_app)
         .on_menu_event(|app, event| menus::chosen(app, event.id().as_ref()))
         .on_window_event(|window, event| match event {
@@ -62,10 +99,13 @@ fn main() {
             if let Some(command) = command.clone() {
                 // For `guardian on` and `guardian off`: no window, one line as the answer.
                 tauri::async_runtime::spawn(async move {
-                    println!("{}", match protection(command == "on").await {
-                        Ok(()) => "ok".to_owned(),
-                        Err(e) => explain(&e),
-                    });
+                    println!(
+                        "{}",
+                        match protection(command == "on").await {
+                            Ok(()) => "ok".to_owned(),
+                            Err(e) => explain(&e),
+                        }
+                    );
                     app.exit(0);
                 });
                 return Ok(());
@@ -176,7 +216,9 @@ fn place_menu(app: &AppHandle) {
     let (mut left, mut gap) = (x - f64::from(size.width) / 2.0, 6.0);
     // On the screen with the icon, and never beyond its right edge.
     let screens = w.available_monitors().unwrap_or_default();
-    if let Some(m) = screens.iter().find(|m| (f64::from(m.position().x)..f64::from(m.position().x) + f64::from(m.size().width)).contains(&x)) {
+    if let Some(m) =
+        screens.iter().find(|m| (f64::from(m.position().x)..f64::from(m.position().x) + f64::from(m.size().width)).contains(&x))
+    {
         gap *= m.scale_factor();
         left = left.min(f64::from(m.position().x) + f64::from(m.size().width) - f64::from(size.width) - gap);
     }
@@ -256,7 +298,13 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
     }
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
     let list = |k: &str| n[k].as_array().cloned().unwrap_or_default();
-    let place = |v: &Value| v["project"].as_str().and_then(|p| p.rsplit('/').next()).filter(|p| !p.is_empty()).map_or("Something on this Mac".to_owned(), str::to_owned);
+    let place = |v: &Value| {
+        v["project"]
+            .as_str()
+            .and_then(|p| p.rsplit('/').next())
+            .filter(|p| !p.is_empty())
+            .map_or("Something on this Mac".to_owned(), str::to_owned)
+    };
     let mut out = Vec::new();
     for w in list("waiting").iter().take(3) {
         let old = w["used"].as_str().map_or(String::new(), |v| format!(" {v} still works."));
@@ -266,20 +314,45 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
             "other-signer" => "signed with a new key",
             _ => "not signed",
         };
-        out.push(("waiting", w.clone(), format!("{} {} waits", text(w, "package"), text(w, "version")), format!("{agent}{} asked for it, but it is {why}.{old}", place(w))));
+        out.push((
+            "waiting",
+            w.clone(),
+            format!("{} {} waits", text(w, "package"), text(w, "version")),
+            format!("{agent}{} asked for it, but it is {why}.{old}", place(w)),
+        ));
     }
     for b in list("blocked").iter().take(3) {
         let why = if b["reason"] == "malware" { "It is known malware." } else { "It was changed after it was published." };
-        out.push(("bad", b.clone(), format!("{} {} was blocked", text(b, "package"), text(b, "version")), format!("{why} {} asked for it.", place(b))));
+        out.push((
+            "bad",
+            b.clone(),
+            format!("{} {} was blocked", text(b, "package"), text(b, "version")),
+            format!("{why} {} asked for it.", place(b)),
+        ));
     }
     if n["confirmation_reset"] == true {
-        out.push(("bad", json!({ "screen": "settings" }), "Your password can confirm again".into(), "An administrator removed “Fingerprint only” or the PIN. If that wasn’t you, look into it.".into()));
+        out.push((
+            "bad",
+            json!({ "screen": "settings" }),
+            "Your password can confirm again".into(),
+            "An administrator removed “Fingerprint only” or the PIN. If that wasn’t you, look into it.".into(),
+        ));
     }
     if n["changed_outside"] == true {
-        out.push(("bad", json!({ "screen": "history" }), "Something changed the rules".into(), "Not this app, but another program with administrator rights. See the history and check your settings.".into()));
+        out.push((
+            "bad",
+            json!({ "screen": "history" }),
+            "Something changed the rules".into(),
+            "Not this app, but another program with administrator rights. See the history and check your settings.".into(),
+        ));
     }
     if n["protection_lost"] == true {
-        out.push(("bad", json!({ "screen": "setup" }), "Packages are no longer checked".into(), "The network extension is off or doesn’t answer. Open Guardian Shield to turn it on again.".into()));
+        out.push((
+            "bad",
+            json!({ "screen": "setup" }),
+            "Packages are no longer checked".into(),
+            "The network extension is off or doesn’t answer. Open Guardian Shield to turn it on again.".into(),
+        ));
     }
     if n["containers_lost"] == true {
         out.push(("bad", json!({ "screen": "history" }), "Containers are no longer checked".into(), "Another program changed the packet filter of macOS, and Guardian Shield could not put its rules back. Restart the Mac, or that program.".into()));
@@ -296,17 +369,35 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
     }
     let alerts = list("alerts");
     for a in alerts.iter().filter(|a| a["malware"] == true).take(3) {
-        out.push(("bad", a.clone(), format!("{} {} is malware", text(a, "package"), text(a, "version")), "You downloaded it before this was known. See which projects use it.".into()));
+        out.push((
+            "bad",
+            a.clone(),
+            format!("{} {} is malware", text(a, "package"), text(a, "version")),
+            "You downloaded it before this was known. See which projects use it.".into(),
+        ));
     }
     // Many at once say one thing: have a look.
     let rest = alerts.iter().filter(|a| a["malware"] != true).count();
     if rest > 0 {
-        out.push(("bad", json!({ "screen": "packages" }), format!("{rest} new known {}", if rest == 1 { "problem" } else { "problems" }), "In packages your projects use.".into()));
+        out.push((
+            "bad",
+            json!({ "screen": "packages" }),
+            format!("{rest} new known {}", if rest == 1 { "problem" } else { "problems" }),
+            "In packages your projects use.".into(),
+        ));
     }
     for (kind, about, title, body) in out {
         // What opens a screen is told apart by its title.
-        let id = if about["screen"].is_string() { title.clone() } else { format!("{}{}{}", text(&about, "ecosystem"), text(&about, "package"), text(&about, "version")) };
-        let _ = bridge::call("notify", &json!({ "id": id, "kind": kind, "title": title, "body": body, "about": about.to_string() }).to_string()).await;
+        let id = if about["screen"].is_string() {
+            title.clone()
+        } else {
+            format!("{}{}{}", text(&about, "ecosystem"), text(&about, "package"), text(&about, "version"))
+        };
+        let _ = bridge::call(
+            "notify",
+            &json!({ "id": id, "kind": kind, "title": title, "body": body, "about": about.to_string() }).to_string(),
+        )
+        .await;
     }
     look_again(app, n["paused_until"].as_i64().unwrap_or(0));
     if n["off"] == true || n["protection"] == "off" {
@@ -324,7 +415,8 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
 fn chosen(answer: &str) {
     let (action, about) = answer.split_once(' ').unwrap_or((answer, "{}"));
     let about: Value = serde_json::from_str(about).unwrap_or_default();
-    let command = |name: &str| json!({ "command": name, "ecosystem": about["ecosystem"], "package": about["package"], "version": about["version"] });
+    let command =
+        |name: &str| json!({ "command": name, "ecosystem": about["ecosystem"], "package": about["package"], "version": about["version"] });
     let command = match action {
         "allow" => command("allow"),
         "wait" => command("keep-waiting"),
@@ -344,7 +436,9 @@ fn explain(e: &str) -> String {
         "not-removed-off" => "Nothing was removed, but protection is still off. Turn it on again.".into(),
         "cancelled" => "Cancelled. Nothing was changed.".into(),
         "not-running" => "The background service is not running.".into(),
-        "needs-approval" => "macOS asks for your permission first: System Settings > General > Login Items & Extensions > Network Extensions.".into(),
+        "needs-approval" => {
+            "macOS asks for your permission first: System Settings > General > Login Items & Extensions > Network Extensions.".into()
+        }
         "needs-restart" => "Restart the Mac to finish.".into(),
         "no-fingerprint" => "Touch ID is not available. If it stays that way: sudo guardian reset-confirmation".into(),
         "fingerprints-changed" => "The fingerprints of this Mac changed. If that was you: sudo guardian reset-confirmation".into(),
@@ -449,9 +543,22 @@ async fn report() -> Result<String> {
 async fn secrets() -> Result<Value> {
     // Without the service, the usual places are still worth a look.
     let projects = service::ask(json!({ "command": "projects" })).await;
-    let folders: Vec<PathBuf> = projects.as_ref().ok().and_then(Value::as_array).into_iter().flatten().filter(|p| p["gone"].is_null() || p["gone"] == false).filter_map(|p| p["path"].as_str()).filter(|p| p.starts_with('/')).map(PathBuf::from).collect();
+    let folders: Vec<PathBuf> = projects
+        .as_ref()
+        .ok()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|p| p["gone"].is_null() || p["gone"] == false)
+        .filter_map(|p| p["path"].as_str())
+        .filter(|p| p.starts_with('/'))
+        .map(PathBuf::from)
+        .collect();
     let home = home()?;
-    let (count, report) = (folders.len(), tauri::async_runtime::spawn_blocking(move || guardian_secrets::scan(&home, &folders)).await.map_err(|e| e.to_string())?);
+    let (count, report) = (
+        folders.len(),
+        tauri::async_runtime::spawn_blocking(move || guardian_secrets::scan(&home, &folders)).await.map_err(|e| e.to_string())?,
+    );
     let findings: Vec<Value> = report.findings.iter().map(|f| json!({ "finding": f, "plan": guardian_secrets::plan(f) })).collect();
     Ok(json!({ "findings": findings, "unread": report.unread, "projects": count }))
 }
@@ -473,7 +580,8 @@ async fn commit_check() -> Result<Value> {
         json!({ "file": file.display().to_string(), "lines": lines })
     };
     let gits = tauri::async_runtime::spawn_blocking(git_hook::gits).await.map_err(|e| e.to_string())?;
-    let gits: Vec<Value> = gits.iter().map(|g| json!({ "path": g.path.display().to_string(), "version": g.version, "covered": g.covered })).collect();
+    let gits: Vec<Value> =
+        gits.iter().map(|g| json!({ "path": g.path.display().to_string(), "version": g.version, "covered": g.covered })).collect();
     let services: Vec<Value> = guardian_secrets::forms::services().map(|(name, stops)| json!({ "name": name, "stops": stops })).collect();
     Ok(json!({
         "on": on, "strict": extras.strict, "named": extras.named, "current": current, "problem": problem, "gits": gits, "services": services,
@@ -572,7 +680,9 @@ fn look(name: &str) -> Option<Theme> {
 fn theme(app: AppHandle, name: Option<String>) -> Result<String> {
     if let Some(name) = name {
         let file = theme_file(&app).ok_or("no folder for settings")?;
-        std::fs::create_dir_all(file.parent().ok_or("no folder for settings")?).and_then(|()| std::fs::write(&file, &name)).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(file.parent().ok_or("no folder for settings")?)
+            .and_then(|()| std::fs::write(&file, &name))
+            .map_err(|e| e.to_string())?;
         app.set_theme(look(&name));
     }
     Ok(saved_theme(&app))
@@ -641,7 +751,8 @@ fn setup_apply(only: Option<String>) -> Result<()> {
 
 /// Gives programs outside of a terminal the certificate too, or takes it back.
 fn session() {
-    let done = home().and_then(|home| guardian_setup::session::follow(&home, &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string()));
+    let done =
+        home().and_then(|home| guardian_setup::session::follow(&home, &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string()));
     if let Err(e) = done {
         guardian_log::warn!("the certificate for programs outside of a terminal is not set: {e}");
     }
@@ -656,7 +767,8 @@ async fn confirm_with(way: String) -> Result<Value> {
 async fn install_service() -> Result<()> {
     use guardian_setup::service;
     as_admin("service install without-trust", "Guardian Shield installs its background service.").await?;
-    let trusted = tauri::async_runtime::spawn_blocking(|| if service::is_trusted() { Ok(()) } else { service::trust().map_err(|e| e.to_string()) });
+    let trusted =
+        tauri::async_runtime::spawn_blocking(|| if service::is_trusted() { Ok(()) } else { service::trust().map_err(|e| e.to_string()) });
     trusted.await.map_err(|e| e.to_string())?.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))?;
     trust_no_other().await;
     Ok(())
@@ -664,7 +776,10 @@ async fn install_service() -> Result<()> {
 
 /// macOS may still trust certificates that were replaced. Everything works with them there, so a refusal is no error.
 async fn trust_no_other() {
-    let done = tauri::async_runtime::spawn_blocking(|| guardian_setup::service::trust_only(&guardian_setup::service::certificates()).map_err(|e| e.to_string())).await;
+    let done = tauri::async_runtime::spawn_blocking(|| {
+        guardian_setup::service::trust_only(&guardian_setup::service::certificates()).map_err(|e| e.to_string())
+    })
+    .await;
     if let Err(e) = done.map_err(|e| e.to_string()).flatten() {
         guardian_log::warn!("an old certificate is still trusted: {e}");
     }
@@ -675,10 +790,14 @@ async fn trust_no_other() {
 #[tauri::command]
 async fn check_repositories(ids: Vec<i64>) -> Result<()> {
     use guardian_setup::service as setup;
-    let blocking = |f: fn() -> std::result::Result<(), String>| async move { tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())? };
+    let blocking = |f: fn() -> std::result::Result<(), String>| async move {
+        tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+    };
     let made = service::act(json!({ "command": "prepare-repositories", "ids": ids })).await?;
     if made["certificate"].is_string() {
-        blocking(|| setup::trust_in(&setup::prepared()).map_err(|e| e.to_string())).await.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))?;
+        blocking(|| setup::trust_in(&setup::prepared()).map_err(|e| e.to_string()))
+            .await
+            .inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))?;
     }
     service::act(json!({ "command": "cover-repositories", "ids": ids })).await?;
     trust_no_other().await;
@@ -746,7 +865,11 @@ fn skill_state() -> Result<Vec<Value>> {
         State::Old => "old",
         State::Missing => "missing",
     };
-    Ok(Skill::new(&home()?).places().iter().map(|p| json!({ "agent": p.agent, "file": p.file.display().to_string(), "state": state(p.state) })).collect())
+    Ok(Skill::new(&home()?)
+        .places()
+        .iter()
+        .map(|p| json!({ "agent": p.agent, "file": p.file.display().to_string(), "state": state(p.state) }))
+        .collect())
 }
 
 #[tauri::command]
@@ -764,8 +887,12 @@ async fn as_admin(command: &'static str, prompt: &'static str) -> Result<()> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let folder = program.parent().ok_or("no folder")?.to_owned();
     // The script and the path go in as arguments and are quoted there, so nothing in them can become a command.
-    let script = format!("on run a\ndo shell script \"/bin/sh -c \" & quoted form of (item 1 of a) & \" sh /private/var/root \" & quoted form of (item 2 of a) & \" {command}\" with prompt \"{prompt}\" with administrator privileges\nend run");
-    let run = move || std::process::Command::new("/usr/bin/osascript").args(["-e", &script, &guardian_setup::service::run_checked()]).arg(folder).output();
+    let script = format!(
+        "on run a\ndo shell script \"/bin/sh -c \" & quoted form of (item 1 of a) & \" sh /private/var/root \" & quoted form of (item 2 of a) & \" {command}\" with prompt \"{prompt}\" with administrator privileges\nend run"
+    );
+    let run = move || {
+        std::process::Command::new("/usr/bin/osascript").args(["-e", &script, &guardian_setup::service::run_checked()]).arg(folder).output()
+    };
     let out = tauri::async_runtime::spawn_blocking(run).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     if out.status.success() {
         return Ok(());

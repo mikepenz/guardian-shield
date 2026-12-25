@@ -75,7 +75,8 @@ pub fn updates(git: &Git, updates: &str, now: i64) -> io::Result<Check> {
         .filter(|(old, new, name)| is_id(new) && old != new && (*name == "HEAD" || name.starts_with("refs/heads/")))
         .collect();
     // Commits are made on the branch that is checked out. A fetch into another branch is none.
-    let branch = if moves.iter().any(|m| m.2 != "HEAD") { git.text(&["symbolic-ref", "-q", "HEAD"]).unwrap_or_default() } else { String::new() };
+    let branch =
+        if moves.iter().any(|m| m.2 != "HEAD") { git.text(&["symbolic-ref", "-q", "HEAD"]).unwrap_or_default() } else { String::new() };
     let moves: Vec<_> = moves.into_iter().filter(|m| m.2 == "HEAD" || m.2 == branch).collect();
     let mut check = Check::default();
     if moves.is_empty() {

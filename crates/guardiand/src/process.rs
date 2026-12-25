@@ -34,7 +34,9 @@ pub fn path(pid: i32) -> Option<String> {
     let mut b = [0u8; 4096];
     // SAFETY: the buffer length is passed along.
     let n = unsafe { proc_pidpath(pid, b.as_mut_ptr().cast(), b.len() as u32) };
-    if n <= 0 { return None; }
+    if n <= 0 {
+        return None;
+    }
     // SAFETY: proc_pidpath terminates the string.
     Some(unsafe { CStr::from_ptr(b.as_ptr().cast::<c_char>()) }.to_string_lossy().into_owned())
 }
@@ -71,7 +73,9 @@ pub fn is_temporary(path: &Path) -> bool {
 /// Whatever else is below it belongs together.
 pub fn scratch_root(path: &Path) -> Option<PathBuf> {
     // Below `folders`, macOS has three levels of its own. Agents sort by person and then by session.
-    let (base, own) = [("/private/tmp", 3), ("/tmp", 3), ("/private/var/folders", 4), ("/var/folders", 4)].into_iter().find(|(b, _)| path.starts_with(b))?;
+    let (base, own) = [("/private/tmp", 3), ("/tmp", 3), ("/private/var/folders", 4), ("/var/folders", 4)]
+        .into_iter()
+        .find(|(b, _)| path.starts_with(b))?;
     let root: PathBuf = path.components().take(Path::new(base).components().count() + own).collect();
     (root != path && root.starts_with(base)).then_some(root)
 }
@@ -130,14 +134,19 @@ pub fn project(start: &Path) -> Option<PathBuf> {
     let mut manifest = None;
     // A home folder can be a Git repository with settings, but it is not a project.
     for dir in start.ancestors().take_while(|d| d.parent().is_some_and(|p| p != Path::new("/Users"))) {
-        if dir.join(".git").exists() { return Some(dir.to_path_buf()); }
-        if has_manifest(dir) { manifest = Some(dir.to_path_buf()); }
+        if dir.join(".git").exists() {
+            return Some(dir.to_path_buf());
+        }
+        if has_manifest(dir) {
+            manifest = Some(dir.to_path_buf());
+        }
     }
     manifest
 }
 
 fn has_manifest(dir: &Path) -> bool {
-    std::fs::read_dir(dir).is_ok_and(|mut files| files.any(|f| f.is_ok_and(|f| f.file_name().to_str().is_some_and(guardian_registry::is_manifest))))
+    std::fs::read_dir(dir)
+        .is_ok_and(|mut files| files.any(|f| f.is_ok_and(|f| f.file_name().to_str().is_some_and(guardian_registry::is_manifest))))
 }
 
 #[cfg(test)]
@@ -160,8 +169,12 @@ mod tests {
         let root = dir.path().canonicalize().unwrap();
         let (main, tree) = (root.join("shop"), root.join("trees/new-cart"));
         let git = |at: &Path, args: &[&str]| {
-            let clean = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
-            assert!(std::process::Command::new("git").current_dir(at).args(clean).args(args).output().unwrap().status.success(), "{args:?}");
+            let clean =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"];
+            assert!(
+                std::process::Command::new("git").current_dir(at).args(clean).args(args).output().unwrap().status.success(),
+                "{args:?}"
+            );
         };
         std::fs::create_dir(&main).unwrap();
         git(&main, &["init", "-q"]);

@@ -19,12 +19,40 @@ const ALIASES: [(&str, &str); 3] =
 
 /// Words that a platform such as `x86_64-linux-musl` or `universal-java-11` can have for its system.
 const SYSTEMS: [&str; 15] = [
-    "linux", "darwin", "java", "jruby", "mingw", "mswin", "freebsd", "openbsd", "netbsdelf", "solaris", "aix", "cygwin", "macruby",
-    "dalvik", "dotnet",
+    "linux",
+    "darwin",
+    "java",
+    "jruby",
+    "mingw",
+    "mswin",
+    "freebsd",
+    "openbsd",
+    "netbsdelf",
+    "solaris",
+    "aix",
+    "cygwin",
+    "macruby",
+    "dalvik",
+    "dotnet",
 ];
 const PROCESSORS: [&str; 17] = [
-    "x86", "x64", "amd64", "i386", "i486", "i586", "i686", "arm", "aarch64", "universal", "powerpc", "ppc", "sparc", "s390",
-    "riscv", "mips", "loongarch",
+    "x86",
+    "x64",
+    "amd64",
+    "i386",
+    "i486",
+    "i586",
+    "i686",
+    "arm",
+    "aarch64",
+    "universal",
+    "powerpc",
+    "ppc",
+    "sparc",
+    "s390",
+    "riscv",
+    "mips",
+    "loongarch",
 ];
 const LIBRARIES: [&str; 6] = ["gnu", "musl", "eabi", "android", "ucrt", "uclibc"];
 
@@ -106,15 +134,31 @@ fn lines(body: &[u8]) -> impl Iterator<Item = &[u8]> {
 }
 
 impl Ecosystem for Ruby {
-    fn id(&self) -> &'static str { "rubygems" }
-    fn name(&self) -> &'static str { "Ruby" }
-    fn osv(&self) -> &'static str { "RubyGems" }
-    fn hosts(&self) -> &'static [&'static str] { &HOSTS }
-    fn aliases(&self) -> &'static [(&'static str, &'static str)] { &ALIASES }
-    fn manifests(&self) -> &'static [&'static str] { &["Gemfile", "gems.rb"] }
-    fn compare(&self, a: &str, b: &str) -> Ordering { version::compare(a, b) }
+    fn id(&self) -> &'static str {
+        "rubygems"
+    }
+    fn name(&self) -> &'static str {
+        "Ruby"
+    }
+    fn osv(&self) -> &'static str {
+        "RubyGems"
+    }
+    fn hosts(&self) -> &'static [&'static str] {
+        &HOSTS
+    }
+    fn aliases(&self) -> &'static [(&'static str, &'static str)] {
+        &ALIASES
+    }
+    fn manifests(&self) -> &'static [&'static str] {
+        &["Gemfile", "gems.rb"]
+    }
+    fn compare(&self, a: &str, b: &str) -> Ordering {
+        version::compare(a, b)
+    }
     /// A letter makes a preview, and Gem::Version reads a hyphen as `.pre.`.
-    fn is_preview(&self, version: &str) -> bool { version.contains(|c: char| c.is_ascii_alphabetic() || c == '-') }
+    fn is_preview(&self, version: &str) -> bool {
+        version.contains(|c: char| c.is_ascii_alphabetic() || c == '-')
+    }
 
     fn page(&self, package: &str, version: &str) -> String {
         let versions = if version.is_empty() { "" } else { "versions" };
@@ -164,7 +208,9 @@ impl Ecosystem for Ruby {
         Some(out)
     }
 
-    fn etag(&self, body: &[u8]) -> Option<String> { Some(etag::md5(body)) }
+    fn etag(&self, body: &[u8]) -> Option<String> {
+        Some(etag::md5(body))
+    }
 
     fn proof(&self, listing: &[u8], _package: &str, _version: &str, file: &str) -> Option<Proof> {
         let rest = file.strip_suffix(".gem")?;
@@ -173,7 +219,9 @@ impl Ecosystem for Ruby {
         Some(Proof { algorithm: Algorithm::Sha256, digest, signature: None })
     }
 
-    fn registries(&self) -> &'static [Registry] { &[Registry { name: "RubyGems", hosts: &HOSTS }] }
+    fn registries(&self) -> &'static [Registry] {
+        &[Registry { name: "RubyGems", hosts: &HOSTS }]
+    }
     /// Gems and indexes. Search, the pages for people and the interfaces for accounts stay with the public registry.
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
         match crate::classify(self, host, path) {
@@ -188,15 +236,31 @@ impl Ecosystem for Ruby {
         }
     }
 
-    fn lockfiles(&self) -> &'static [&'static str] { local::LOCKFILES }
-    fn locked(&self, _file: &str, body: &[u8]) -> Vec<Pin> { local::locked(body) }
-    fn caches(&self) -> &'static [Cache] { local::CACHES }
-    fn cached(&self, cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> { local::cached(cache, path) }
+    fn lockfiles(&self) -> &'static [&'static str] {
+        local::LOCKFILES
+    }
+    fn locked(&self, _file: &str, body: &[u8]) -> Vec<Pin> {
+        local::locked(body)
+    }
+    fn caches(&self) -> &'static [Cache] {
+        local::CACHES
+    }
+    fn cached(&self, cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> {
+        local::cached(cache, path)
+    }
 
-    fn is_settings(&self, file: &str) -> bool { repositories::is_settings(file) }
-    fn hidden_settings(&self) -> &'static [&'static str] { repositories::PROJECT }
-    fn home_settings(&self) -> &'static [&'static str] { repositories::HOME }
-    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
+    fn is_settings(&self, file: &str) -> bool {
+        repositories::is_settings(file)
+    }
+    fn hidden_settings(&self) -> &'static [&'static str] {
+        repositories::PROJECT
+    }
+    fn home_settings(&self) -> &'static [&'static str] {
+        repositories::HOME
+    }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> {
+        repositories::repositories(file, body)
+    }
 }
 
 #[cfg(test)]
@@ -285,12 +349,15 @@ mod tests {
     fn hides_lines_and_keeps_the_rest_as_it_is() {
         let l = Ruby.parse(BODY).unwrap();
         let found: Vec<_> = l.releases.iter().map(|r| (r.version.as_str(), r.file.as_deref().unwrap(), r.published)).collect();
-        assert_eq!(found, [
-            ("1.0.0", "1.0.0.gem", Some(1_704_067_200)),
-            ("1.1.0", "1.1.0.gem", Some(1_797_724_800)),
-            ("1.1.0", "1.1.0-arm64-darwin.gem", None),
-            ("2.0.0.rc1", "2.0.0.rc1.gem", None),
-        ]);
+        assert_eq!(
+            found,
+            [
+                ("1.0.0", "1.0.0.gem", Some(1_704_067_200)),
+                ("1.1.0", "1.1.0.gem", Some(1_797_724_800)),
+                ("1.1.0", "1.1.0-arm64-darwin.gem", None),
+                ("2.0.0.rc1", "2.0.0.rc1.gem", None),
+            ]
+        );
         assert_eq!(Ruby.hide(BODY, &[false; 4]).unwrap(), BODY);
         assert_eq!(Ruby.hide(BODY, &[true; 4]).unwrap(), b"---\n");
         let out = Ruby.hide(BODY, &[false, true, false, true]).unwrap();

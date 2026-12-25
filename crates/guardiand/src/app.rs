@@ -21,7 +21,12 @@ use guardian_proxy::{Error, now, sync::INTERVAL};
 use guardian_registry::by_id;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
@@ -35,45 +40,120 @@ enum Command {
     Watch,
     Overview,
     /// What to notify about since a moment.
-    Notices { since: i64 },
-    Packages { search: String, ecosystem: Option<String>, project: Option<String>, state: String },
+    Notices {
+        since: i64,
+    },
+    Packages {
+        search: String,
+        ecosystem: Option<String>,
+        project: Option<String>,
+        state: String,
+    },
     /// Everything about one version, or about a package if the version is empty.
-    Details { ecosystem: String, package: String, version: String },
+    Details {
+        ecosystem: String,
+        package: String,
+        version: String,
+    },
     /// Searches the whole advisory database.
-    Advisories { search: String, ecosystem: Option<String> },
+    Advisories {
+        search: String,
+        ecosystem: Option<String>,
+    },
     Projects,
     /// Everything the lockfiles of a project name, or what lies in a cache if the project is empty.
-    Import { ecosystem: String, project: String, at: i64, pins: Vec<(String, String)> },
+    Import {
+        ecosystem: String,
+        project: String,
+        at: i64,
+        pins: Vec<(String, String)>,
+    },
     Imported,
     /// Every download that did not pass through us and is on the Mac now, to compare with the list of its source.
-    Downloads { ecosystem: String, files: Vec<Download> },
+    Downloads {
+        ecosystem: String,
+        files: Vec<Download>,
+    },
     /// What versions stand for according to all lockfiles that were just read, at once, so none counts as seen first.
-    Stamps { ecosystem: String, found: Vec<Stamped> },
+    Stamps {
+        ecosystem: String,
+        found: Vec<Stamped>,
+    },
     /// Says that what a moved version stands for now is fine, or without a reason that it is not.
-    MovedFine { ecosystem: String, package: String, version: String, stands_for: Vec<String>, reason: Option<String> },
+    MovedFine {
+        ecosystem: String,
+        package: String,
+        version: String,
+        stands_for: Vec<String>,
+        reason: Option<String>,
+    },
     /// Names a project folder. Without `part_of`, what it belongs to stays as it is.
-    NameProject { path: String, name: String, part_of: Option<String> },
+    NameProject {
+        path: String,
+        name: String,
+        part_of: Option<String>,
+    },
     /// Marks an advisory as not relevant for a project, or without a reason as relevant again.
-    NotRelevant { project: String, ecosystem: String, package: String, advisory: String, reason: Option<String> },
-    Statistics { days: i64 },
+    NotRelevant {
+        project: String,
+        ecosystem: String,
+        package: String,
+        advisory: String,
+        reason: Option<String>,
+    },
+    Statistics {
+        days: i64,
+    },
     Settings,
-    History { days: i64 },
+    History {
+        days: i64,
+    },
 
-    KeepWaiting { ecosystem: String, package: String, version: String },
+    KeepWaiting {
+        ecosystem: String,
+        package: String,
+        version: String,
+    },
     /// Takes everything off the list of approvals, without a decision.
     ClearWaiting,
     /// Takes the failed downloads of one program off the list, or all of them.
-    ForgetFailed { program: Option<String> },
-    Allow { ecosystem: String, package: String, version: String },
-    AllowAll { minutes: i64 },
+    ForgetFailed {
+        program: Option<String>,
+    },
+    Allow {
+        ecosystem: String,
+        package: String,
+        version: String,
+    },
+    AllowAll {
+        minutes: i64,
+    },
     Resume,
-    Revoke { id: i64 },
-    Trust { ecosystem: String, pattern: String },
-    Untrust { ecosystem: String, pattern: String },
+    Revoke {
+        id: i64,
+    },
+    Trust {
+        ecosystem: String,
+        pattern: String,
+    },
+    Untrust {
+        ecosystem: String,
+        pattern: String,
+    },
     /// Never allows packages (`deny`), or allows them without a signature (`unsigned`).
-    Rule { kind: String, ecosystem: String, pattern: String, on: bool },
-    Set { key: String, value: i64 },
-    Protection { on: bool },
+    Rule {
+        kind: String,
+        ecosystem: String,
+        pattern: String,
+        on: bool,
+    },
+    Set {
+        key: String,
+        value: i64,
+    },
+    Protection {
+        on: bool,
+    },
     /// The check for secrets before commits, the one of commits that skip hooks (`skipped`), or its warnings about
     /// passwords by name (`named`). The app changes the settings of Git, which are the person's. This checks who agreed
     /// and keeps it in the history.
@@ -86,32 +166,60 @@ enum Command {
     },
     /// The fingerprints known to macOS, if only those may confirm. Without them, the password of the Mac counts as well.
     /// With a PIN, only that one counts.
-    ConfirmWith { fingerprints: Option<String>, pin: Option<String> },
+    ConfirmWith {
+        fingerprints: Option<String>,
+        pin: Option<String>,
+    },
     /// Whether a person knows the PIN.
-    CheckPin { pin: String },
+    CheckPin {
+        pin: String,
+    },
     /// How well this Mac is set up. Not for agents, since it tells where the Mac is weak.
     Posture,
     /// Every registry and the mirror that stands in for it.
     Mirrors,
     /// Without an address, the public registry is used again.
-    SetMirror { registry: String, url: Option<String>, login: Login },
+    SetMirror {
+        registry: String,
+        url: Option<String>,
+        login: Login,
+    },
     /// Repositories besides the public ones, and what is done about each.
     Repositories,
-    FoundRepositories { found: Vec<Found> },
+    FoundRepositories {
+        found: Vec<Found>,
+    },
     /// Makes the certificate for checking exactly these. It changes nothing until a person trusts it.
-    PrepareRepositories { ids: Vec<i64> },
+    PrepareRepositories {
+        ids: Vec<i64>,
+    },
     /// Checks exactly these from now on.
-    CoverRepositories { ids: Vec<i64> },
+    CoverRepositories {
+        ids: Vec<i64>,
+    },
     /// Whether one may be used without encryption.
-    AllowRepository { id: i64, on: bool },
+    AllowRepository {
+        id: i64,
+        on: bool,
+    },
     /// Whether new versions of one have to wait.
-    RepositoryWaits { id: i64, on: bool },
+    RepositoryWaits {
+        id: i64,
+        on: bool,
+    },
     /// What stopped commits, and what a person let through.
     Commits,
     /// Lets what stopped a commit through, in its file or everywhere.
-    AllowSecret { id: String, everywhere: bool },
-    DisallowSecret { id: String },
-    DismissStopped { id: String },
+    AllowSecret {
+        id: String,
+        everywhere: bool,
+    },
+    DisallowSecret {
+        id: String,
+    },
+    DismissStopped {
+        id: String,
+    },
 }
 
 /// State: empty when the password may confirm too.
@@ -128,7 +236,13 @@ pub fn reset_confirmation(store: &Store) -> Result<Value, Error> {
     Ok(json!({ "ok": true }))
 }
 
-pub async fn serve(listener: UnixListener, health: Arc<Health>, mirrors: Arc<Mirrors>, repositories: Arc<Repositories>, changes: watch::Receiver<()>) {
+pub async fn serve(
+    listener: UnixListener,
+    health: Arc<Health>,
+    mirrors: Arc<Mirrors>,
+    repositories: Arc<Repositories>,
+    changes: watch::Receiver<()>,
+) {
     loop {
         let stream = crate::accept(&listener).await;
         let Some(app) = App::new(&stream) else {
@@ -141,7 +255,14 @@ pub async fn serve(listener: UnixListener, health: Arc<Health>, mirrors: Arc<Mir
     }
 }
 
-async fn talk(stream: UnixStream, app: App, health: Arc<Health>, mirrors: Arc<Mirrors>, repositories: Arc<Repositories>, mut changes: watch::Receiver<()>) -> std::io::Result<()> {
+async fn talk(
+    stream: UnixStream,
+    app: App,
+    health: Arc<Health>,
+    mirrors: Arc<Mirrors>,
+    repositories: Arc<Repositories>,
+    mut changes: watch::Receiver<()>,
+) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     stream.write_all(format!("{}\n", json!({ "word": app.word })).as_bytes()).await?;
     let mut line = String::new();
@@ -240,7 +361,10 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
     let done = Ok(json!({ "ok": true }));
     match command {
         Command::Watch | Command::Mirrors | Command::SetMirror { .. } => unreachable!("answered by the caller"),
-        Command::Repositories | Command::FoundRepositories { .. } | Command::PrepareRepositories { .. } | Command::CoverRepositories { .. } => unreachable!("answered by the caller"),
+        Command::Repositories
+        | Command::FoundRepositories { .. }
+        | Command::PrepareRepositories { .. }
+        | Command::CoverRepositories { .. } => unreachable!("answered by the caller"),
         Command::AllowRepository { .. } | Command::RepositoryWaits { .. } => unreachable!("answered by the caller"),
         Command::Commits => commits::list(store, now),
         Command::AllowSecret { id, everywhere } => {
@@ -259,7 +383,9 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         }
         Command::Overview => overview(store, now),
         Command::Notices { since } => notices(store, since, now),
-        Command::Packages { search, ecosystem, project, state } => packages(store, &search, ecosystem.as_deref(), project.as_deref(), &state, now),
+        Command::Packages { search, ecosystem, project, state } => {
+            packages(store, &search, ecosystem.as_deref(), project.as_deref(), &state, now)
+        }
         Command::Details { ecosystem, package, version } => details(store, &ecosystem, &package, &version),
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
         Command::Projects => projects(store),
@@ -446,10 +572,21 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         "SELECT eco, (at - ?1) / 3600, result IN ('ok','warn'), result, COUNT(*), SUM(bytes) FROM event
          WHERE at > ?1 AND result != 'untrusted' GROUP BY 1, 2, 4",
         [since],
-        |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?)),
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        },
     )?;
     let projects: HashMap<String, i64> = store
-        .query("SELECT eco, COUNT(DISTINCT project) FROM event WHERE at > ?1 AND project != '' GROUP BY 1", [since], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query("SELECT eco, COUNT(DISTINCT project) FROM event WHERE at > ?1 AND project != '' GROUP BY 1", [since], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
         .into_iter()
         .collect();
     let bytes: i64 = rows.iter().filter(|r| r.2).map(|r| r.5).sum();
@@ -515,7 +652,11 @@ fn deleted(store: &Store) -> Result<HashMap<String, i64>, Error> {
 
 /// Lets go of projects some time after their folder was deleted, which is common for scratch folders.
 fn tidy(store: &Store, now: i64) -> Result<(), Error> {
-    let mut gone = store.query("SELECT DISTINCT project FROM used WHERE project != '' UNION SELECT project FROM held WHERE project != ''", [], |r| r.get::<_, String>(0))?;
+    let mut gone = store.query(
+        "SELECT DISTINCT project FROM used WHERE project != '' UNION SELECT project FROM held WHERE project != ''",
+        [],
+        |r| r.get::<_, String>(0),
+    )?;
     gone.retain(|p| is_gone(p));
     store.note_deleted(&gone, now)?;
     let (since, keep) = (deleted(store)?, keep_deleted(store)? * DAY);
@@ -552,12 +693,15 @@ struct Marked {
 /// The findings that matter, and those that were marked as not relevant.
 fn judged(store: &Store, project: Option<&str>) -> Result<(Vec<Finding>, Vec<Marked>), Error> {
     let owners: HashMap<_, _> = store.folders()?.into_iter().filter(|f| !f.part_of.is_empty()).map(|f| (f.path, f.part_of)).collect();
-    let marks: HashMap<_, _> = store.irrelevant()?.into_iter().map(|i| ((i.project, i.ecosystem, i.package, i.advisory), i.reason)).collect();
+    let marks: HashMap<_, _> =
+        store.irrelevant()?.into_iter().map(|i| ((i.project, i.ecosystem, i.package, i.advisory), i.reason)).collect();
     let mut marked = Vec::new();
     let (deleted, mut found) = (deleted(store)?, store.findings(project)?);
     let late: HashMap<_, _> = match deleted.values().min() {
         Some(first) => store
-            .query("SELECT eco, package, version, advisory, at FROM alert WHERE at >= ?", [first], |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?), r.get(4)?)))?
+            .query("SELECT eco, package, version, advisory, at FROM alert WHERE at >= ?", [first], |r| {
+                Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?), r.get(4)?))
+            })?
             .into_iter()
             .collect::<HashMap<(String, String, String, String), i64>>(),
         None => HashMap::new(),
@@ -571,9 +715,16 @@ fn judged(store: &Store, project: Option<&str>) -> Result<(Vec<Finding>, Vec<Mar
         f.projects.retain(|p| deleted.get(p).is_none_or(|since| reported.is_some_and(|at| at >= since)));
         if !marks.is_empty() {
             for p in std::mem::take(&mut f.projects) {
-                let mark = [Some(&p), owners.get(&p)].into_iter().flatten().find_map(|from| marks.get_key_value(&(from.clone(), f.ecosystem.into(), f.package.clone(), f.advisory.clone())));
+                let mark = [Some(&p), owners.get(&p)]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|from| marks.get_key_value(&(from.clone(), f.ecosystem.into(), f.package.clone(), f.advisory.clone())));
                 match mark {
-                    Some((key, reason)) => marked.push(Marked { finding: Finding { projects: vec![p], ..f.clone() }, reason: reason.clone(), from: key.0.clone() }),
+                    Some((key, reason)) => marked.push(Marked {
+                        finding: Finding { projects: vec![p], ..f.clone() },
+                        reason: reason.clone(),
+                        from: key.0.clone(),
+                    }),
                     None => f.projects.push(p),
                 }
             }
@@ -593,10 +744,17 @@ fn find_owners(store: &Store) -> Result<(), Error> {
         if let Some(main) = process::worktree(folder) {
             store.link_folder(path, &main.to_string_lossy(), "worktree")?;
         } else if process::is_temporary(folder) {
-            let named = || new.iter().filter(|p| !process::is_temporary(Path::new(p))).find(|p| folder.iter().any(|part| part == process::folder_name(p).as_str()));
+            let named = || {
+                new.iter()
+                    .filter(|p| !process::is_temporary(Path::new(p)))
+                    .find(|p| folder.iter().any(|part| part == process::folder_name(p).as_str()))
+            };
             let beside = || {
                 let root = process::scratch_root(folder)?;
-                known.iter().find(|f| !f.part_of.is_empty() && f.kind != "worktree" && Path::new(&f.path).starts_with(&root)).map(|f| &f.part_of)
+                known
+                    .iter()
+                    .find(|f| !f.part_of.is_empty() && f.kind != "worktree" && Path::new(&f.path).starts_with(&root))
+                    .map(|f| &f.part_of)
             };
             if let Some(owner) = named().or_else(beside) {
                 store.link_folder(path, owner, "scratch")?;
@@ -614,7 +772,13 @@ fn downloads(store: &Store, ecosystem: &str, files: Vec<Download>, now: i64) -> 
         .into_iter()
         .take(2000)
         .map(|f| Download { package: eco.normalize(&f.package), sha256: f.sha256.to_ascii_lowercase(), ..f })
-        .filter(|f| eco.is_outside(&f.package) && fits(&f.package) && fits(&f.version) && f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_hexdigit()))
+        .filter(|f| {
+            eco.is_outside(&f.package)
+                && fits(&f.package)
+                && fits(&f.version)
+                && f.sha256.len() == 64
+                && f.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+        })
         .collect();
     Ok(store.found_downloads(eco, &found, now)?)
 }
@@ -632,7 +796,13 @@ fn stamps(store: &Store, ecosystem: &str, found: Vec<Stamped>, now: i64) -> Resu
         .into_iter()
         .take(50_000)
         .map(|s| Stamped { package: eco.normalize(&s.package), ..s })
-        .filter(|s| fits(&s.project, 4096) && fits(&s.package, 200) && fits(&s.version, 64) && eco.is_version(&s.version) && fits(&s.stands_for, 128))
+        .filter(|s| {
+            fits(&s.project, 4096)
+                && fits(&s.package, 200)
+                && fits(&s.version, 64)
+                && eco.is_version(&s.version)
+                && fits(&s.stands_for, 128)
+        })
         .collect();
     Ok(store.remember_stamps(eco, &found, now)?)
 }
@@ -640,7 +810,12 @@ fn stamps(store: &Store, ecosystem: &str, found: Vec<Stamped>, now: i64) -> Resu
 /// Versions that wait for a person because they stand for something else now, found so since this moment.
 fn moved(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
     let news = |m: &Moved| m.open() && m.sights.iter().skip(1).any(|s| s.fine.is_none() && s.seen > since);
-    Ok(store.moved(None)?.iter().filter(|m| news(m)).map(|m| json!({ "name": name(&m.ecosystem), "ecosystem": m.ecosystem, "package": m.package, "version": m.version })).collect())
+    Ok(store
+        .moved(None)?
+        .iter()
+        .filter(|m| news(m))
+        .map(|m| json!({ "name": name(&m.ecosystem), "ecosystem": m.ecosystem, "package": m.package, "version": m.version }))
+        .collect())
 }
 
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
@@ -654,13 +829,15 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     let alerts = store.query("SELECT eco, package, version, advisory, malware FROM alert WHERE at > ?1 AND done = 0", [since], |r| {
         Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? }))
     })?;
-    Ok(json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
+    Ok(
+        json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
         "changed_outside": store.changed_outside()?.is_some_and(|t| t > since),
         // Not if a person turned it off here.
         "protection_lost": !store.policy().off && store.state(STATE)?.as_deref().and_then(|s| s.strip_prefix("off ")?.parse::<i64>().ok()).is_some_and(|t| t > since),
         "containers_lost": store.state(crate::containers::LOST)?.and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t > since),
-        "confirmation_reset": store.state(RESET)?.and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t > since) }))
+        "confirmation_reset": store.state(RESET)?.and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t > since) }),
+    )
 }
 
 /// At most this many rows are shown. The search finds the rest.
@@ -669,7 +846,9 @@ const ROWS: usize = 200;
 fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str>, state: &str, now: i64) -> Result<Value, Error> {
     let fits = |id: &str, package: &str, projects: &[String]| {
         let s = search.to_lowercase();
-        eco.is_none_or(|e| e == id) && project.is_none_or(|p| projects.iter().any(|q| q == p)) && (package.to_lowercase().contains(&s) || projects.iter().any(|p| p.to_lowercase().contains(&s)))
+        eco.is_none_or(|e| e == id)
+            && project.is_none_or(|p| projects.iter().any(|q| q == p))
+            && (package.to_lowercase().contains(&s) || projects.iter().any(|p| p.to_lowercase().contains(&s)))
     };
     let mut rows = Vec::new();
     if state == "all" || state == "problem" {
@@ -719,7 +898,8 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
                 rows.push(json!({ "ecosystem": m.ecosystem, "name": name(&m.ecosystem), "package": m.package, "version": m.version, "projects": projects, "state": "ok" }));
             }
         }
-        let known: std::collections::HashSet<String> = rows.iter().map(|r| format!("{} {} {}", r["ecosystem"], r["package"], r["version"])).collect();
+        let known: std::collections::HashSet<String> =
+            rows.iter().map(|r| format!("{} {} {}", r["ecosystem"], r["package"], r["version"])).collect();
         let used = store.query(
             "SELECT eco, package, version, json_group_array(project), MAX(last), COUNT(*) OVER () FROM used
              WHERE gone = 0 AND (?1 IS NULL OR eco = ?1) AND (?4 IS NULL OR project = ?4) AND (package LIKE ?2 ESCAPE '\\' OR project LIKE ?2 ESCAPE '\\') GROUP BY 1,2,3 ORDER BY 5 DESC LIMIT ?3",
@@ -750,8 +930,12 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
         }
     }
     let count = |sql: &str| store.query(sql, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)));
-    let used: HashMap<String, i64> = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM used WHERE gone = 0) GROUP BY 1")?.into_iter().collect();
-    let projects = count("SELECT project, COUNT(*) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 500")?;
+    let used: HashMap<String, i64> =
+        count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM used WHERE gone = 0) GROUP BY 1")?
+            .into_iter()
+            .collect();
+    let projects =
+        count("SELECT project, COUNT(*) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 500")?;
     Ok(json!({ "total": total, "packages": rows,
         "ecosystems": shown(store)?.iter().map(|e| json!({ "id": e.id(), "name": e.name(), "n": used.get(e.id()).unwrap_or(&0) })).collect::<Vec<_>>(),
         "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n })).collect::<Vec<_>>() }))
@@ -774,11 +958,16 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
         (eco.id(), &package, version),
         |r| Ok(json!({ "project": r.get::<_, String>(0)?, "version": r.get::<_, String>(1)?, "first": r.get::<_, i64>(2)?, "last": r.get::<_, i64>(3)? })),
     )?;
-    let marked: Vec<_> = store.irrelevant()?.into_iter().filter(|i| i.ecosystem == eco.id() && i.package == package)
-        .map(|i| json!({ "project": i.project, "advisory": i.advisory, "reason": i.reason })).collect();
+    let marked: Vec<_> = store
+        .irrelevant()?
+        .into_iter()
+        .filter(|i| i.ecosystem == eco.id() && i.package == package)
+        .map(|i| json!({ "project": i.project, "advisory": i.advisory, "reason": i.reason }))
+        .collect();
     // What went past us can be looked at, but neither blocked nor made to wait.
     let outside = eco.is_outside(&package);
-    let check = if outside && eco.outside().is_some() && !version.is_empty() { Some(store.compared(eco, &package, version)?) } else { None };
+    let check =
+        if outside && eco.outside().is_some() && !version.is_empty() { Some(store.compared(eco, &package, version)?) } else { None };
     let moved = store.moved(Some((eco.id(), &package, version)))?.pop().map(|m| {
         let mut seen = json!(m);
         for (i, later) in m.sights.iter().enumerate().skip(1) {
@@ -788,8 +977,10 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
         seen
     });
     let versioned = version.is_empty() || eco.is_version(version);
-    Ok(json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "moved": moved, "versioned": versioned, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
-        "reports": all.iter().take(if version.is_empty() { 50 } else { 500 }).map(|a| report(eco, a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }))
+    Ok(
+        json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "moved": moved, "versioned": versioned, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
+        "reports": all.iter().take(if version.is_empty() { 50 } else { 500 }).map(|a| report(eco, a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }),
+    )
 }
 
 fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, Error> {
@@ -803,7 +994,8 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
     let mut rows = Vec::with_capacity(found.len());
     for (id, package, a) in found {
         let Some(eco) = by_id(&id) else { continue };
-        let used = store.query("SELECT DISTINCT version FROM used WHERE eco=?1 AND package=?2", (&id, &package), |r| r.get::<_, String>(0))?;
+        let used =
+            store.query("SELECT DISTINCT version FROM used WHERE eco=?1 AND package=?2", (&id, &package), |r| r.get::<_, String>(0))?;
         let mut row = report(eco, &a, None);
         row["ecosystem"] = id.into();
         row["name"] = eco.name().into();
@@ -847,11 +1039,17 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
         (since, form),
         |r| Ok(json!({ "at": r.get::<_, String>(0)?, "ecosystem": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "n": r.get::<_, i64>(3)?, "bytes": r.get::<_, i64>(4)? })),
     )?;
-    let count = |sql: &str| -> Result<HashMap<String, i64>, Error> { Ok(store.query(sql, [since], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect()) };
+    let count = |sql: &str| -> Result<HashMap<String, i64>, Error> {
+        Ok(store.query(sql, [since], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect())
+    };
     let checked = count("SELECT eco, COUNT(*) FROM event WHERE at > ?1 AND result IN ('ok','warn') GROUP BY 1")?;
-    let first = count("SELECT eco, COUNT(*) FROM (SELECT eco FROM used GROUP BY eco, package, version HAVING MIN(first) > ?1 AND MAX(count) > 0) GROUP BY 1")?;
+    let first = count(
+        "SELECT eco, COUNT(*) FROM (SELECT eco FROM used GROUP BY eco, package, version HAVING MIN(first) > ?1 AND MAX(count) > 0) GROUP BY 1",
+    )?;
     let held = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM held WHERE first > ?1) GROUP BY 1")?;
-    let malware = count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM event WHERE at > ?1 AND result = 'malware') GROUP BY 1")?;
+    let malware = count(
+        "SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM event WHERE at > ?1 AND result = 'malware') GROUP BY 1",
+    )?;
     let bytes = count("SELECT eco, SUM(bytes) FROM event WHERE at > ?1 AND result IN ('ok','warn') GROUP BY 1")?;
     let mut problems: HashMap<&str, std::collections::HashSet<(String, String)>> = HashMap::new();
     for f in findings(store, None)? {
@@ -871,7 +1069,9 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
         [since],
         |r| Ok(json!({ "project": r.get::<_, String>(0)?, "n": r.get::<_, i64>(1)?, "bytes": r.get::<_, i64>(2)? })),
     )?;
-    Ok(json!({ "now": now, "step": step, "series": series, "ecosystems": ecosystems, "projects": busiest, "traffic": traffic(store, since)? }))
+    Ok(
+        json!({ "now": now, "step": step, "series": series, "ecosystems": ecosystems, "projects": busiest, "traffic": traffic(store, since)? }),
+    )
 }
 
 /// How much came through, and how much of that had come before, which a cache that lasts could have saved.
@@ -881,12 +1081,25 @@ fn traffic(store: &Store, since: i64) -> Result<Value, Error> {
          json_group_array(DISTINCT project) FILTER (WHERE project != '') AS projects
          FROM event WHERE at > ?1 AND bytes > 0 AND result IN ('ok','warn') GROUP BY 1,2,3,4";
     let (total, first) = store
-        .query("SELECT COALESCE(SUM(bytes), 0), MIN(at) FROM event WHERE at > ?1 AND bytes > 0 AND result IN ('ok','warn')", [since], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)))?
+        .query(
+            "SELECT COALESCE(SUM(bytes), 0), MIN(at) FROM event WHERE at > ?1 AND bytes > 0 AND result IN ('ok','warn')",
+            [since],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
+        )?
         .pop()
         .unwrap_or_default();
-    let again: i64 = store.query(&format!("SELECT COALESCE(SUM(again), 0) FROM ({FILES}) WHERE file != ''"), [since], |r| r.get(0))?.pop().unwrap_or(0);
+    let again: i64 =
+        store.query(&format!("SELECT COALESCE(SUM(again), 0) FROM ({FILES}) WHERE file != ''"), [since], |r| r.get(0))?.pop().unwrap_or(0);
     let rows = store.query(&format!("{FILES} HAVING file != '' AND n > 1 ORDER BY again DESC LIMIT 10"), [since], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, String>(7)?))
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, i64>(4)?,
+            r.get::<_, i64>(5)?,
+            r.get::<_, String>(7)?,
+        ))
     })?;
     let mut repeated = Vec::with_capacity(rows.len());
     for (eco, package, version, file, n, bytes, projects) in rows {
@@ -945,12 +1158,18 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     let package = eco.normalize(package);
     store.flush();
     let last = store
-        .query("SELECT result, detail, at FROM event WHERE eco=?1 AND package=?2 AND version=?3 ORDER BY id DESC LIMIT 1", (eco.id(), &package, version), |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
-        })?
+        .query(
+            "SELECT result, detail, at FROM event WHERE eco=?1 AND package=?2 AND version=?3 ORDER BY id DESC LIMIT 1",
+            (eco.id(), &package, version),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
+        )?
         .pop();
     let waiting = store.waiting(now)?.into_iter().find(|w| w.ecosystem == eco.id() && w.package == package && w.version == version);
-    let older = store.query("SELECT version FROM used WHERE eco=?1 AND package=?2 AND version != ?3 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 20", (eco.id(), &package, version), |r| r.get::<_, String>(0))?;
+    let older = store.query(
+        "SELECT version FROM used WHERE eco=?1 AND package=?2 AND version != ?3 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 20",
+        (eco.id(), &package, version),
+        |r| r.get::<_, String>(0),
+    )?;
     let bad = store.advisories(eco, &package)?;
     let safe = older.into_iter().filter(|v| !bad.iter().any(|a| a.affects(eco, v))).max_by(|a, b| eco.compare(a, b));
     if !eco.passes_through() {
@@ -963,10 +1182,14 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
         return Ok(json!({ "explanation": text, "allowed_at": null, "used_before_and_fine": safe }));
     }
     let text = match (&waiting, &last) {
-        (Some(w), _) if w.why == "other-signer" => Reason::OtherSigner { key: last.map(|l| l.1).unwrap_or_default() }.explain(eco.name(), &package, version, now),
+        (Some(w), _) if w.why == "other-signer" => {
+            Reason::OtherSigner { key: last.map(|l| l.1).unwrap_or_default() }.explain(eco.name(), &package, version, now)
+        }
         (Some(w), _) if !w.why.is_empty() => Reason::Unsigned.explain(eco.name(), &package, version, now),
         (Some(w), _) => match w.published {
-            Some(published) => Reason::TooNew { published, allowed_at: w.allowed_at.unwrap_or(now) }.explain(eco.name(), &package, version, now),
+            Some(published) => {
+                Reason::TooNew { published, allowed_at: w.allowed_at.unwrap_or(now) }.explain(eco.name(), &package, version, now)
+            }
             None => Reason::UnknownDate.explain(eco.name(), &package, version, now),
         },
         (None, Some((result, detail, _))) => match result.as_str() {
@@ -982,7 +1205,9 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     };
     // Without a known date, only a decision of a person lets it through. A tool with a wait of its own may still refuse it.
     let early = waiting.is_none() && !store.policy().evaluate(eco, &package, version, Date::Unknown, &bad, now).is_block();
-    Ok(json!({ "explanation": text, "allowed_at": waiting.and_then(|w| w.allowed_at), "allowed_early": early, "used_before_and_fine": safe }))
+    Ok(
+        json!({ "explanation": text, "allowed_at": waiting.and_then(|w| w.allowed_at), "allowed_early": early, "used_before_and_fine": safe }),
+    )
 }
 
 #[cfg(test)]
@@ -998,7 +1223,17 @@ mod tests {
     });
 
     fn event(package: &str, version: &str, result: &'static str, published: Option<i64>) -> Event {
-        Event { at: now() - 60, eco: "npm", package: package.into(), version: version.into(), result, project: SHOP.clone(), tool: "npm".into(), published, ..Default::default() }
+        Event {
+            at: now() - 60,
+            eco: "npm",
+            package: package.into(),
+            version: version.into(),
+            result,
+            project: SHOP.clone(),
+            tool: "npm".into(),
+            published,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -1029,7 +1264,12 @@ mod tests {
             assert_eq!(ask(&with(c, json!({ "confirmed": "the PIN", "proof": "111222" }))), Err("pin-wrong 4".into()));
             assert_eq!(ask(&with(c, json!({ "proof": "482913" }))), Ok("a person, with the PIN".into()));
         }
-        for c in [json!({ "command": "overview" }), json!({ "command": "protection", "on": true }), json!({ "command": "check-pin", "pin": "1" }), json!({ "command": "set", "key": "min_age", "value": 90 * DAY })] {
+        for c in [
+            json!({ "command": "overview" }),
+            json!({ "command": "protection", "on": true }),
+            json!({ "command": "check-pin", "pin": "1" }),
+            json!({ "command": "set", "key": "min_age", "value": 90 * DAY }),
+        ] {
             assert_eq!(ask(&c), Ok("the app".into()), "{c}");
         }
     }
@@ -1050,7 +1290,10 @@ mod tests {
         assert_eq!(ids(&s["ecosystems"]), ["cargo"]);
         assert_eq!((&s["traffic"]["total"], &s["traffic"]["again"], &s["ecosystems"][0]["bytes"]), (&json!(317), &json!(200), &json!(317)));
         let r = s["traffic"]["repeated"].as_array().unwrap();
-        assert_eq!((r.len(), &r[0]["file"], &r[0]["n"], &r[0]["bytes"], &r[0]["projects"]), (1, &json!("a.crate"), &json!(3), &json!(300), &json!([*SHOP])));
+        assert_eq!(
+            (r.len(), &r[0]["file"], &r[0]["n"], &r[0]["bytes"], &r[0]["projects"]),
+            (1, &json!("a.crate"), &json!(3), &json!(300), &json!([*SHOP]))
+        );
         assert_eq!(run(json!({ "command": "overview" }))["bytes"], json!(317));
     }
 
@@ -1059,14 +1302,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("t.db")).unwrap();
         let refused = |ago: i64, eco: &'static str, tool: &str| Event {
-            at: now() - ago, eco, result: "untrusted", detail: "registry.example".into(), project: SHOP.clone(), tool: tool.into(), ..Default::default()
+            at: now() - ago,
+            eco,
+            result: "untrusted",
+            detail: "registry.example".into(),
+            project: SHOP.clone(),
+            tool: tool.into(),
+            ..Default::default()
         };
         let tools = || {
             let o = answer(&store, serde_json::from_value(json!({ "command": "overview" })).unwrap()).unwrap();
             o["not_set_up"].as_array().unwrap().iter().map(|t| t["tool"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
         };
         // The download of `event` is by npm, a minute ago.
-        for e in [refused(2 * DAY, "maven", "gradle"), refused(90, "npm", "npm"), refused(90, "maven", "npm"), event("a", "1.0.0", "ok", None)] {
+        for e in
+            [refused(2 * DAY, "maven", "gradle"), refused(90, "npm", "npm"), refused(90, "maven", "npm"), event("a", "1.0.0", "ok", None)]
+        {
             store.record(e);
         }
         assert_eq!(tools(), ["npm"], "only the one for Maven: the other works now, and Gradle's was long ago");
@@ -1079,7 +1330,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("t.db")).unwrap();
         let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
-        let waiting = || run(json!({ "command": "overview" }))["waiting"].as_array().unwrap().iter().map(|w| (w["version"].clone(), w["asked"].clone())).collect::<Vec<_>>();
+        let waiting = || {
+            run(json!({ "command": "overview" }))["waiting"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| (w["version"].clone(), w["asked"].clone()))
+                .collect::<Vec<_>>()
+        };
         let failed = || run(json!({ "command": "overview" }))["not_set_up"].as_array().unwrap().len();
         store.record(event("a", "1.1.0", "too-new", Some(now() - DAY)));
         for tool in ["zsh > curl", "curl", "zsh > java"] {
@@ -1106,7 +1364,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("t.db")).unwrap();
         let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
-        for e in [event("a", "1.0.0", "ok", None), event("a", "1.1.0", "too-new", Some(now() - DAY)), event("@s/b", "2.0.0", HELD, Some(now() - DAY)), event("c", "3.0.0", "malware", None)] {
+        for e in [
+            event("a", "1.0.0", "ok", None),
+            event("a", "1.1.0", "too-new", Some(now() - DAY)),
+            event("@s/b", "2.0.0", HELD, Some(now() - DAY)),
+            event("c", "3.0.0", "malware", None),
+        ] {
             store.record(e);
         }
         let o = run(json!({ "command": "overview" }));
@@ -1139,29 +1402,49 @@ mod tests {
         assert_eq!(run(json!({ "command": "notices", "since": 0 }))["paused_until"], Value::Null);
         assert_eq!(run(json!({ "command": "overview" }))["status"]["paused_until"], Value::Null);
 
-        assert_eq!(run(json!({ "command": "packages", "search": "SHOP", "ecosystem": null, "state": "all" }))["packages"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            run(json!({ "command": "packages", "search": "SHOP", "ecosystem": null, "state": "all" }))["packages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(run(json!({ "command": "packages", "search": "", "ecosystem": "cargo", "state": "blocked" }))["packages"], json!([]));
         assert_eq!(run(json!({ "command": "projects" }))["projects"][0]["packages"], 1);
         run(json!({ "command": "name-project", "path": *SHOP, "name": " Web shop " }));
         store.link_folder(&SHOP, "/p/main", "worktree").unwrap();
         run(json!({ "command": "name-project", "path": *SHOP, "name": "Web shop", "part_of": "" }));
         store.link_folder(&SHOP, "/p/main", "worktree").unwrap();
-        assert_eq!(run(json!({ "command": "overview" }))["folders"], json!([{ "path": *SHOP, "name": "Web shop", "part_of": "", "kind": "chosen" }]), "a person has the last word");
+        assert_eq!(
+            run(json!({ "command": "overview" }))["folders"],
+            json!([{ "path": *SHOP, "name": "Web shop", "part_of": "", "kind": "chosen" }]),
+            "a person has the last word"
+        );
         let own = json!({ "command": "name-project", "path": *SHOP, "name": "", "part_of": *SHOP });
         assert!(answer(&store, serde_json::from_value(own).unwrap()).is_err());
         let s = run(json!({ "command": "statistics", "days": 7 }));
-        assert_eq!((&s["series"][0]["n"], s["ecosystems"].as_array().unwrap().iter().map(|e| e["held"].as_i64().unwrap()).sum::<i64>()), (&json!(1), 2));
+        assert_eq!(
+            (&s["series"][0]["n"], s["ecosystems"].as_array().unwrap().iter().map(|e| e["held"].as_i64().unwrap()).sum::<i64>()),
+            (&json!(1), 2)
+        );
         assert!(explain(&store, "npm", "a", "1.1.0").unwrap()["explanation"].as_str().unwrap().contains("Approve it"));
         assert_eq!(explain(&store, "npm", "a", "1.1.0").unwrap()["used_before_and_fine"], "1.0.0");
 
         store.update_advisories(&["GHSA-1", "GHSA-2"].map(|id| guardian_core::advisory::parse(json!({ "id": id, "summary": "Reads too much", "affected": [{ "package": { "ecosystem": "npm", "name": "a" },
             "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": if id == "GHSA-1" { "1.0.5" } else { "1.2.0" } }] }] }] }).to_string().as_bytes()).unwrap())).unwrap();
         let p = run(json!({ "command": "packages", "search": "", "project": *SHOP, "state": "problem" }));
-        assert_eq!((p["packages"].as_array().unwrap().len(), &p["packages"][0]["problems"], &p["packages"][0]["fixed_in"]), (1, &json!(2), &json!("1.2.0")), "one row per version");
+        assert_eq!(
+            (p["packages"].as_array().unwrap().len(), &p["packages"][0]["problems"], &p["packages"][0]["fixed_in"]),
+            (1, &json!(2), &json!("1.2.0")),
+            "one row per version"
+        );
         assert_eq!(p["projects"], json!([{ "path": *SHOP, "n": 1 }]));
         assert_eq!(run(json!({ "command": "packages", "search": "", "project": "/p", "state": "all" }))["packages"], json!([]));
         let d = run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "1.0.0" }));
-        assert_eq!((&d["update_to"], &d["reports"][0]["summary"], &d["uses"][0]["project"]), (&json!("1.2.0"), &json!("Reads too much"), &json!(*SHOP)));
+        assert_eq!(
+            (&d["update_to"], &d["reports"][0]["summary"], &d["uses"][0]["project"]),
+            (&json!("1.2.0"), &json!("Reads too much"), &json!(*SHOP))
+        );
         let found = run(json!({ "command": "advisories", "search": "reads" }));
         assert_eq!((&found["found"][0]["affected"], &found["more"]), (&json!(["1.0.0"]), &json!(false)));
     }
@@ -1170,7 +1453,11 @@ mod tests {
     fn what_is_not_relevant_is_left_out() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("t.db")).unwrap();
-        let place = |n: &str| { let p = dir.path().join(n); std::fs::create_dir(&p).unwrap(); p.to_str().unwrap().to_owned() };
+        let place = |n: &str| {
+            let p = dir.path().join(n);
+            std::fs::create_dir(&p).unwrap();
+            p.to_str().unwrap().to_owned()
+        };
         let (main, tree, other) = (place("main"), place("tree"), place("other"));
         for p in [&main, &tree] {
             store.record(Event { project: p.clone(), ..event("a", "1.0.0", "ok", None) });
@@ -1178,11 +1465,14 @@ mod tests {
         store.flush();
         store.link_folder(&tree, &main, "worktree").unwrap();
         for id in ["GHSA-1", "MAL-1"] {
-            let body = format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"a"}},"versions":["1.0.0","1.1.0"]}}]}}"#);
+            let body =
+                format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"a"}},"versions":["1.0.0","1.1.0"]}}]}}"#);
             store.update_advisories(&[guardian_core::advisory::parse(body.as_bytes()).unwrap()]).unwrap();
         }
         assert_eq!(store.find_alerts(10).unwrap().len(), 2);
-        let mark = |advisory: &str, reason: Option<&str>| answer(&store, serde_json::from_value(json!({ "command": "not-relevant", "project": main, "ecosystem": "npm", "package": "a", "advisory": advisory, "reason": reason })).unwrap());
+        let mark = |advisory: &str, reason: Option<&str>| {
+            answer(&store, serde_json::from_value(json!({ "command": "not-relevant", "project": main, "ecosystem": "npm", "package": "a", "advisory": advisory, "reason": reason })).unwrap())
+        };
         assert!(mark("MAL-1", Some("no")).is_err(), "malware is always relevant");
         assert!(mark("GHSA-1", Some(" ")).is_err() && mark("GHSA-2", Some("x")).is_err());
         mark("GHSA-1", Some("Only used while building")).unwrap();
@@ -1219,7 +1509,14 @@ mod tests {
             let body = format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"a"}},"versions":["1.0.0"]}}]}}"#);
             store.update_advisories(&[guardian_core::advisory::parse(body.as_bytes()).unwrap()]).unwrap();
         };
-        let concerns = |p: &str| findings(&store, None).unwrap().into_iter().filter(|f| f.projects.iter().any(|q| q == p)).map(|f| f.advisory).collect::<Vec<_>>();
+        let concerns = |p: &str| {
+            findings(&store, None)
+                .unwrap()
+                .into_iter()
+                .filter(|f| f.projects.iter().any(|q| q == p))
+                .map(|f| f.advisory)
+                .collect::<Vec<_>>()
+        };
         report("GHSA-before");
         store.find_alerts(90).unwrap();
         tidy(&store, 100).unwrap();
@@ -1245,7 +1542,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("t.db")).unwrap();
         let session = "/private/tmp/agent-1/s/42/scratchpad";
-        for p in ["/Users/me/web.shop".to_owned(), format!("{session}/a"), format!("{session}/b/c"), "/private/tmp/agent-1/s/43/x".into(), "/private/tmp/agent-1/-Users-me-web-shop/7/y".into()] {
+        for p in [
+            "/Users/me/web.shop".to_owned(),
+            format!("{session}/a"),
+            format!("{session}/b/c"),
+            "/private/tmp/agent-1/s/43/x".into(),
+            "/private/tmp/agent-1/-Users-me-web-shop/7/y".into(),
+        ] {
             store.record(Event { project: p, ..event("a", "1.0.0", "ok", None) });
         }
         store.flush();
@@ -1265,9 +1568,18 @@ mod tests {
         let early = |package: &str| explain(&store, "npm", package, "1.0.0").unwrap()["allowed_early"].clone();
         store.record(event("fresh", "1.0.0", "too-new", Some(now() - 3600)));
         assert_eq!((early("fresh"), early("never-seen")), (json!(false), json!(false)));
-        answer(&store, serde_json::from_value(json!({ "command": "allow", "ecosystem": "npm", "package": "fresh", "version": "1.0.0" })).unwrap()).unwrap();
+        answer(
+            &store,
+            serde_json::from_value(json!({ "command": "allow", "ecosystem": "npm", "package": "fresh", "version": "1.0.0" })).unwrap(),
+        )
+        .unwrap();
         assert_eq!((early("fresh"), early("never-seen")), (json!(true), json!(false)));
-        answer(&store, serde_json::from_value(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": "fresh", "on": true })).unwrap()).unwrap();
+        answer(
+            &store,
+            serde_json::from_value(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": "fresh", "on": true }))
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(early("fresh"), false, "never allowed wins");
     }
 
@@ -1292,7 +1604,13 @@ mod tests {
         assert!(run(json!({ "command": "notices", "since": now() }))["moved"].as_array().unwrap().is_empty());
         assert_eq!(run(json!({ "command": "projects" }))["projects"][0]["moved"], moved);
         assert!(run(json!({ "command": "statistics", "days": 7 }))["ecosystems"].as_array().unwrap().iter().all(|e| e["id"] != "swift"));
-        assert!(run(json!({ "command": "settings" }))["waits"].as_array().unwrap().iter().all(|e| e["id"] != "swift" && e["ecosystem"] != "swift"));
+        assert!(
+            run(json!({ "command": "settings" }))["waits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["id"] != "swift" && e["ecosystem"] != "swift")
+        );
 
         let rows = run(json!({ "command": "packages", "search": "", "state": "all" }));
         let row = |name: &str| rows["packages"].as_array().unwrap().iter().find(|r| r["package"] == name).unwrap().clone();
@@ -1312,7 +1630,11 @@ mod tests {
         fine["reason"] = "The authors wrote why".into();
         run(fine);
         assert!(run(json!({ "command": "overview" }))["moved"].as_array().unwrap().is_empty());
-        assert_eq!(run(json!({ "command": "details", "ecosystem": "swift", "package": "github.com/x/a", "version": "1.0.0" }))["moved"]["sights"][1]["fine"], "The authors wrote why");
+        assert_eq!(
+            run(json!({ "command": "details", "ecosystem": "swift", "package": "github.com/x/a", "version": "1.0.0" }))["moved"]["sights"]
+                [1]["fine"],
+            "The authors wrote why"
+        );
     }
 
     #[test]
@@ -1327,17 +1649,29 @@ mod tests {
         assert!(run(json!({ "command": "downloads", "ecosystem": "npm", "files": [] })).is_err(), "everything of npm passes through us");
 
         let list = dir.path().join("list");
-        std::fs::write(&list, format!(r#"[{{"token":"free","version":"1","sha256":"no_check"}},{{"token":"bad","version":"1","sha256":"{a}"}}]"#)).unwrap();
+        std::fs::write(
+            &list,
+            format!(r#"[{{"token":"free","version":"1","sha256":"no_check"}},{{"token":"bad","version":"1","sha256":"{a}"}}]"#),
+        )
+        .unwrap();
         store.import_listed(by_id("homebrew").unwrap(), &list, now()).unwrap();
         let rows = run(json!({ "command": "packages", "search": "", "state": "all" })).unwrap();
-        let mut seen: Vec<_> = rows["packages"].as_array().unwrap().iter().map(|r| (r["package"].as_str().unwrap().to_owned(), r["check"].as_str().unwrap().to_owned())).collect();
+        let mut seen: Vec<_> = rows["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["package"].as_str().unwrap().to_owned(), r["check"].as_str().unwrap().to_owned()))
+            .collect();
         seen.sort();
         assert_eq!(seen, [("cask/bad".into(), "differs".into()), ("cask/free".into(), "no-checksum".into())]);
         let differing = json!([{ "ecosystem": "homebrew", "name": "Homebrew", "package": "cask/bad", "version": "1" }]);
         assert_eq!(run(json!({ "command": "overview" })).unwrap()["differing"], differing);
         assert_eq!(run(json!({ "command": "notices", "since": 0 })).unwrap()["differing"], differing);
         let details = run(json!({ "command": "details", "ecosystem": "homebrew", "package": "cask/bad", "version": "1" })).unwrap();
-        assert_eq!((&details["check"], &details["outside"], &details["page"]), (&json!("differs"), &json!(true), &json!("https://formulae.brew.sh/cask/bad")));
+        assert_eq!(
+            (&details["check"], &details["outside"], &details["page"]),
+            (&json!("differs"), &json!(true), &json!("https://formulae.brew.sh/cask/bad"))
+        );
     }
 
     #[test]
@@ -1346,7 +1680,10 @@ mod tests {
         let store = Store::open(&dir.path().join("t.db")).unwrap();
         let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap());
         for pattern in ["*", "@/*", "acme*", "a b", "", "a*b"] {
-            assert!(run(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": pattern, "on": true })).is_err(), "{pattern}");
+            assert!(
+                run(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": pattern, "on": true })).is_err(),
+                "{pattern}"
+            );
         }
         run(json!({ "command": "rule", "kind": "deny", "ecosystem": "npm", "pattern": " @acme/* ", "on": true })).unwrap();
         run(json!({ "command": "rule", "kind": "unsigned", "ecosystem": "npm", "pattern": "left-pad", "on": true })).unwrap();

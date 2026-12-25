@@ -85,10 +85,13 @@ mod tests {
             let fake = dir.path().join(name);
             std::fs::copy("/bin/sleep", &fake).unwrap();
             // macOS does not start a copy of its own programs unless it is signed anew.
-            assert!(std::process::Command::new("codesign").args(["-f", "-s", "-", "-i", name]).arg(&fake).output().unwrap().status.success());
+            assert!(
+                std::process::Command::new("codesign").args(["-f", "-s", "-", "-i", name]).arg(&fake).output().unwrap().status.success()
+            );
             let mut child = std::process::Command::new(&fake).arg("20").spawn().unwrap();
             let pid = child.id() as i32;
-            let looks = process::path(pid).is_some_and(|p| p.ends_with(name)) && peer::is_signed(&Who::by_pid(pid), &format!("identifier \"{name}\""));
+            let looks = process::path(pid).is_some_and(|p| p.ends_with(name))
+                && peer::is_signed(&Who::by_pid(pid), &format!("identifier \"{name}\""));
             let accepted = of(pid, &Who::by_pid(pid));
             child.kill().unwrap();
             child.wait().unwrap();

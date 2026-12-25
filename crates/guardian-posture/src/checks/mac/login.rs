@@ -4,10 +4,18 @@ use std::io;
 pub struct Login;
 
 impl Check for Login {
-    fn id(&self) -> &'static str { "mac-login" }
-    fn title(&self) -> &'static str { "Password at startup" }
-    fn why(&self) -> &'static str { "Without it, whoever turns on your Mac is signed in as you." }
-    fn pane(&self) -> Option<&'static str> { Some("x-apple.systempreferences:com.apple.Users-Groups-Settings.extension") }
+    fn id(&self) -> &'static str {
+        "mac-login"
+    }
+    fn title(&self) -> &'static str {
+        "Password at startup"
+    }
+    fn why(&self) -> &'static str {
+        "Without it, whoever turns on your Mac is signed in as you."
+    }
+    fn pane(&self) -> Option<&'static str> {
+        Some("x-apple.systempreferences:com.apple.Users-Groups-Settings.extension")
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let said = mac.ask("/usr/bin/defaults", &["read", "/Library/Preferences/com.apple.loginwindow", "autoLoginUser"])?;

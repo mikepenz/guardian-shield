@@ -26,7 +26,18 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { min_age: 7 * DAY, block_critical: false, off: false, require_https: true, signed: Vec::new(), hasty: Vec::new(), trusted: Vec::new(), denied: Vec::new(), unsigned: Vec::new(), approvals: Vec::new() }
+        Self {
+            min_age: 7 * DAY,
+            block_critical: false,
+            off: false,
+            require_https: true,
+            signed: Vec::new(),
+            hasty: Vec::new(),
+            trusted: Vec::new(),
+            denied: Vec::new(),
+            unsigned: Vec::new(),
+            approvals: Vec::new(),
+        }
     }
 }
 
@@ -61,16 +72,25 @@ pub enum Date {
 pub enum Verdict {
     Allow,
     /// Allowed, with a known problem to show.
-    Warn { advisory: String },
+    Warn {
+        advisory: String,
+    },
     Block(Reason),
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reason {
-    Malware { advisory: String },
-    TooNew { published: i64, allowed_at: i64 },
+    Malware {
+        advisory: String,
+    },
+    TooNew {
+        published: i64,
+        allowed_at: i64,
+    },
     UnknownDate,
-    Vulnerable { advisory: String },
+    Vulnerable {
+        advisory: String,
+    },
     BadSignature,
     Unrecognized,
     /// It was asked for over HTTP.
@@ -78,7 +98,9 @@ pub enum Reason {
     /// Nobody signed it, and the person wants only signed ones.
     Unsigned,
     /// Signed, but by someone who never signed for this publisher before. Holds the fingerprint of the key.
-    OtherSigner { key: String },
+    OtherSigner {
+        key: String,
+    },
     /// The person never wants it.
     Denied,
 }
@@ -108,7 +130,11 @@ impl Policy {
             return allowed;
         }
         // Without a wait there is nothing to compare a date with.
-        if self.min_age > 0 && !self.hasty.iter().any(|e| e == eco.id()) && !approved(true) && !self.trusted.iter().any(|t| t.covers(eco.id(), package)) {
+        if self.min_age > 0
+            && !self.hasty.iter().any(|e| e == eco.id())
+            && !approved(true)
+            && !self.trusted.iter().any(|t| t.covers(eco.id(), package))
+        {
             match date {
                 Date::At(t) | Date::Before(t) if t <= now - self.min_age => {}
                 Date::At(t) => return Verdict::Block(Reason::TooNew { published: t, allowed_at: t + self.min_age }),
@@ -116,7 +142,9 @@ impl Policy {
             }
         }
         match worst {
-            Some(a) if self.block_critical && a.severity == Severity::Critical => Verdict::Block(Reason::Vulnerable { advisory: a.id.clone() }),
+            Some(a) if self.block_critical && a.severity == Severity::Critical => {
+                Verdict::Block(Reason::Vulnerable { advisory: a.id.clone() })
+            }
             _ => allowed,
         }
     }
@@ -151,7 +179,8 @@ impl Trust {
             && match self.pattern.strip_suffix('*') {
                 // `androidx.*` covers `androidx.core:core` and `androidx:x`, but not `androidxevil:x`.
                 Some(prefix) if prefix.ends_with(['.', '/', ':']) => {
-                    package.starts_with(prefix) || (prefix.ends_with('.') && package.strip_prefix(prefix.trim_end_matches('.')).is_some_and(|r| r.starts_with(':')))
+                    package.starts_with(prefix)
+                        || (prefix.ends_with('.') && package.strip_prefix(prefix.trim_end_matches('.')).is_some_and(|r| r.starts_with(':')))
                 }
                 Some(_) => false,
                 None => self.pattern == package,
@@ -164,7 +193,8 @@ impl Trust {
     pub fn is_pattern(pattern: &str) -> bool {
         let name = pattern.strip_suffix('*').unwrap_or(pattern);
         let cut = name.len() == pattern.len() || name.ends_with(['.', '/', ':']);
-        cut && !name.trim_matches(['.', '/', ':', '@']).is_empty() && !name.contains(|c: char| c == '*' || c.is_whitespace() || c.is_control())
+        cut && !name.trim_matches(['.', '/', ':', '@']).is_empty()
+            && !name.contains(|c: char| c == '*' || c.is_whitespace() || c.is_control())
     }
 }
 
@@ -192,16 +222,26 @@ impl Reason {
             Self::Malware { advisory } => format!("{what} is known malware ({advisory}). Do not install it."),
             Self::TooNew { published, allowed_at } => {
                 let (age, left) = (span(now - published), span(allowed_at - now));
-                format!("{what} was published {age} ago. New {name} versions wait, this one for another {left}. Approve it in Guardian Shield or use an older version.")
+                format!(
+                    "{what} was published {age} ago. New {name} versions wait, this one for another {left}. Approve it in Guardian Shield or use an older version."
+                )
             }
             Self::UnknownDate => format!("{what} has no known publish date, so its age cannot be checked. Approve it in Guardian Shield."),
             Self::Vulnerable { advisory } => format!("{what} has a critical known problem ({advisory}). Use a fixed version."),
             Self::BadSignature => format!("{what} does not match the signature or checksum of its registry. Do not install it."),
             Self::Unrecognized => "This download address does not name a package version that can be checked.".into(),
-            Self::Unsigned => format!("{what} has no signature that could be checked, and your settings allow only signed {name} packages. Approve it in Guardian Shield or use another version."),
-            Self::OtherSigner { key } => format!("{what} is signed with another key than before ({key}). That can be a new person in the team, or someone who took over. Look into it, then approve it in Guardian Shield or use another version."),
-            Self::Denied => format!("{what} is on your list of packages that are never allowed. Remove it from that list in Guardian Shield to use it."),
-            Self::Insecure => format!("{what} was requested over http://, where anyone on the way could change it. Use an https:// address for this repository, or allow it in Guardian Shield."),
+            Self::Unsigned => format!(
+                "{what} has no signature that could be checked, and your settings allow only signed {name} packages. Approve it in Guardian Shield or use another version."
+            ),
+            Self::OtherSigner { key } => format!(
+                "{what} is signed with another key than before ({key}). That can be a new person in the team, or someone who took over. Look into it, then approve it in Guardian Shield or use another version."
+            ),
+            Self::Denied => {
+                format!("{what} is on your list of packages that are never allowed. Remove it from that list in Guardian Shield to use it.")
+            }
+            Self::Insecure => format!(
+                "{what} was requested over http://, where anyone on the way could change it. Use an https:// address for this repository, or allow it in Guardian Shield."
+            ),
         }
     }
     pub fn id(&self) -> &'static str {
@@ -238,7 +278,15 @@ mod tests {
     const NOW: i64 = 1_800_000_000;
 
     fn advisory(malware: bool, severity: Severity) -> Advisory {
-        Advisory { id: "X".into(), malware, severity, ranges: vec![(String::new(), End::Open)], versions: vec![], summary: String::new(), cves: vec![] }
+        Advisory {
+            id: "X".into(),
+            malware,
+            severity,
+            ranges: vec![(String::new(), End::Open)],
+            versions: vec![],
+            summary: String::new(),
+            cves: vec![],
+        }
     }
 
     #[test]
@@ -278,7 +326,13 @@ mod tests {
         assert!(needs(&p, "npm") && !needs(&p, "pypi"));
         p.approvals = vec![Approval::default()];
         assert!(needs(&p, "npm"), "a pause");
-        p.approvals.push(Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: Some("1.0.0".into()), expires: None, published: None });
+        p.approvals.push(Approval {
+            eco: Some("npm".into()),
+            package: Some("@a/b".into()),
+            version: Some("1.0.0".into()),
+            expires: None,
+            published: None,
+        });
         assert!(!needs(&p, "npm"));
         p.approvals.clear();
         p.trusted = vec![Trust { eco: "npm".into(), pattern: "@a/*".into() }];
@@ -295,7 +349,16 @@ mod tests {
     fn denied_is_denied() {
         let npm = guardian_registry::by_id("npm").unwrap();
         let all = || vec![Trust { eco: "npm".into(), pattern: "@a/*".into() }];
-        let approvals = vec![Approval { eco: Some("npm".into()), package: Some("@a/b".into()), version: Some("1.0.0".into()), expires: None, published: None }, Approval::default()];
+        let approvals = vec![
+            Approval {
+                eco: Some("npm".into()),
+                package: Some("@a/b".into()),
+                version: Some("1.0.0".into()),
+                expires: None,
+                published: None,
+            },
+            Approval::default(),
+        ];
         let p = Policy { min_age: 0, denied: all(), trusted: all(), approvals, ..Policy::default() };
         assert_eq!(p.evaluate(npm, "@a/b", "1.0.0", Date::At(0), &[], NOW), Verdict::Block(Reason::Denied));
         assert_eq!(p.evaluate(npm, "@b/b", "1.0.0", Date::At(0), &[], NOW), Verdict::Allow);

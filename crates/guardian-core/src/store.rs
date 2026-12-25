@@ -8,8 +8,8 @@ mod stamps;
 
 pub use commits::{Passed, Stopped};
 pub use downloads::{Compared, Download};
-pub use stamps::{Moved, Sight, Stamped};
 pub use repositories::{Decision, Repository};
+pub use stamps::{Moved, Sight, Stamped};
 
 use crate::{
     Advisory, DAY, Policy, Reason, Verdict,
@@ -242,7 +242,9 @@ impl Store {
             write.execute_batch("ALTER TABLE held ADD COLUMN why TEXT NOT NULL DEFAULT ''")?;
         }
         if write.prepare("SELECT bytes FROM event").is_err() {
-            write.execute_batch("ALTER TABLE event ADD COLUMN file TEXT NOT NULL DEFAULT ''; ALTER TABLE event ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0")?;
+            write.execute_batch(
+                "ALTER TABLE event ADD COLUMN file TEXT NOT NULL DEFAULT ''; ALTER TABLE event ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0",
+            )?;
         }
         approvals::migrate(&write)?;
         let policy = load_policy(&write)?;
@@ -328,7 +330,9 @@ impl Store {
     }
     pub fn set(&self, key: &str, value: i64) -> Result<()> {
         let old = self.setting(key)?.map_or("the default".to_owned(), |v| v.to_string());
-        self.change("setting", &format!("{key} from {old} to {value}"), |c| c.execute("INSERT OR REPLACE INTO setting VALUES(?,?)", params![key, value]).map(drop))
+        self.change("setting", &format!("{key} from {old} to {value}"), |c| {
+            c.execute("INSERT OR REPLACE INTO setting VALUES(?,?)", params![key, value]).map(drop)
+        })
     }
     /// Sets something for every ecosystem, also those that are added later. What was chosen for a single one is forgotten.
     pub fn set_for_all(&self, key: &str, value: i64) -> Result<()> {
@@ -360,7 +364,9 @@ impl Store {
     }
 
     pub fn folders(&self) -> Result<Vec<Folder>> {
-        self.query("SELECT path, name, part_of, kind FROM folder ORDER BY path", [], |r| Ok(Folder { path: r.get(0)?, name: r.get(1)?, part_of: r.get(2)?, kind: r.get(3)? }))
+        self.query("SELECT path, name, part_of, kind FROM folder ORDER BY path", [], |r| {
+            Ok(Folder { path: r.get(0)?, name: r.get(1)?, part_of: r.get(2)?, kind: r.get(3)? })
+        })
     }
     /// Remembers what a folder belongs to, unless that is known already.
     pub fn link_folder(&self, path: &str, part_of: &str, kind: &str) -> Result<()> {
@@ -398,13 +404,17 @@ impl Store {
         Ok(())
     }
     pub fn trust(&self, eco: &str, pattern: &str) -> Result<()> {
-        self.change("trust", &format!("{eco} {pattern}"), |c| c.execute("INSERT OR IGNORE INTO trust VALUES(?,?)", [eco, pattern]).map(drop))
+        self.change("trust", &format!("{eco} {pattern}"), |c| {
+            c.execute("INSERT OR IGNORE INTO trust VALUES(?,?)", [eco, pattern]).map(drop)
+        })
     }
     /// Adds or removes a pattern of one of the [`RULES_FOR`].
     pub fn rule(&self, kind: &str, eco: &str, pattern: &str, on: bool) -> Result<()> {
         debug_assert!(RULES_FOR.contains(&kind));
         let sql = if on { "INSERT OR IGNORE INTO rule VALUES(?,?,?)" } else { "DELETE FROM rule WHERE kind=? AND eco=? AND pattern=?" };
-        self.change(&format!("{}{kind}", if on { "" } else { "no-longer-" }), &format!("{eco} {pattern}"), |c| c.execute(sql, [kind, eco, pattern]).map(drop))
+        self.change(&format!("{}{kind}", if on { "" } else { "no-longer-" }), &format!("{eco} {pattern}"), |c| {
+            c.execute(sql, [kind, eco, pattern]).map(drop)
+        })
     }
     /// The keys that signed a package or for a publisher before.
     pub fn signers(&self, eco: &str, who: &str) -> Result<Vec<String>> {
@@ -416,26 +426,46 @@ impl Store {
         self.send(Job::Signer([eco.into(), who.into(), key.into()], now));
     }
     pub fn untrust(&self, eco: &str, pattern: &str) -> Result<bool> {
-        self.change("untrust", &format!("{eco} {pattern}"), |c| Ok(c.execute("DELETE FROM trust WHERE eco=? AND pattern=?", [eco, pattern])? > 0))
+        self.change("untrust", &format!("{eco} {pattern}"), |c| {
+            Ok(c.execute("DELETE FROM trust WHERE eco=? AND pattern=?", [eco, pattern])? > 0)
+        })
     }
     pub fn approve(&self, a: &Approval) -> Result<()> {
         let part = |p: &Option<String>| p.clone().unwrap_or_else(|| "any".into());
         let until = a.expires.map_or(String::new(), |e| format!(" until {e}"));
-        self.change("allow", &format!("{} {} {}{until}", part(&a.eco), part(&a.package), part(&a.version)), |c| c.execute("INSERT INTO approval(eco,package,version,expires,published) VALUES(?,?,?,?,?)", params![a.eco, a.package, a.version, a.expires, a.published]).map(drop))
+        self.change("allow", &format!("{} {} {}{until}", part(&a.eco), part(&a.package), part(&a.version)), |c| {
+            c.execute(
+                "INSERT INTO approval(eco,package,version,expires,published) VALUES(?,?,?,?,?)",
+                params![a.eco, a.package, a.version, a.expires, a.published],
+            )
+            .map(drop)
+        })
     }
     /// Approvals that still count: id and what it covers.
     pub fn approvals(&self, now: i64) -> Result<Vec<(i64, Approval)>> {
-        self.query("SELECT id, eco, package, version, expires, published FROM approval WHERE expires IS NULL OR expires > ? ORDER BY id DESC", [now], |r| {
-            Ok((r.get(0)?, Approval { eco: r.get(1)?, package: r.get(2)?, version: r.get(3)?, expires: r.get(4)?, published: r.get(5)? }))
-        })
+        self.query(
+            "SELECT id, eco, package, version, expires, published FROM approval WHERE expires IS NULL OR expires > ? ORDER BY id DESC",
+            [now],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    Approval { eco: r.get(1)?, package: r.get(2)?, version: r.get(3)?, expires: r.get(4)?, published: r.get(5)? },
+                ))
+            },
+        )
     }
     pub fn revoke(&self, id: i64) -> Result<bool> {
-        let what = self.query("SELECT concat_ws(' ', eco, package, version) FROM approval WHERE id=?", [id], |r| r.get::<_, String>(0))?.pop().unwrap_or_default();
+        let what = self
+            .query("SELECT concat_ws(' ', eco, package, version) FROM approval WHERE id=?", [id], |r| r.get::<_, String>(0))?
+            .pop()
+            .unwrap_or_default();
         self.change("revoke", &what, |c| Ok(c.execute("DELETE FROM approval WHERE id=?", [id])? > 0))
     }
     /// Ends a pause: every approval that covers all packages.
     pub fn resume(&self) -> Result<()> {
-        self.change("resume", "new versions wait again", |c| c.execute("DELETE FROM approval WHERE eco IS NULL AND package IS NULL AND version IS NULL", []).map(drop))
+        self.change("resume", "new versions wait again", |c| {
+            c.execute("DELETE FROM approval WHERE eco IS NULL AND package IS NULL AND version IS NULL", []).map(drop)
+        })
     }
     /// The person has seen that this waits.
     pub fn keep_waiting(&self, eco: &str, package: &str, version: &str) -> Result<()> {
@@ -458,14 +488,20 @@ impl Store {
     pub fn forget_untrusted(&self, program: Option<&str>) -> Result<()> {
         self.flush();
         // A tool is the chain of programs that led to it, so the program is the end of it.
-        lock(&self.write).execute("DELETE FROM event WHERE result='untrusted' AND (?1 IS NULL OR tool=?1 OR substr(tool, -length(?1)-3) = ' > ' || ?1)", [program])?;
+        lock(&self.write).execute(
+            "DELETE FROM event WHERE result='untrusted' AND (?1 IS NULL OR tool=?1 OR substr(tool, -length(?1)-3) = ' > ' || ?1)",
+            [program],
+        )?;
         self.tell();
         Ok(())
     }
     /// Adds an agent's reason to something that waits. Asking again brings it back to attention only once.
     pub fn ask_for(&self, eco: &str, package: &str, version: &str, note: &str) -> Result<bool> {
         self.flush();
-        let n = lock(&self.write).execute("UPDATE held SET asked=1, note=?, last=unixepoch() WHERE eco=? AND package=? AND version=?", [note, eco, package, version])?;
+        let n = lock(&self.write).execute(
+            "UPDATE held SET asked=1, note=?, last=unixepoch() WHERE eco=? AND package=? AND version=?",
+            [note, eco, package, version],
+        )?;
         self.tell();
         Ok(n > 0)
     }
@@ -511,7 +547,9 @@ impl Store {
             let verdict = policy.evaluate(eco, &w.package, &w.version, date, &known, now);
             if w.why.is_empty() {
                 let Verdict::Block(Reason::TooNew { .. } | Reason::UnknownDate) = verdict else { continue };
-            } else if matches!(verdict, Verdict::Block(Reason::Malware { .. } | Reason::Denied)) || !policy.needs_signature(eco.id(), &w.package, &w.version, now) {
+            } else if matches!(verdict, Verdict::Block(Reason::Malware { .. } | Reason::Denied))
+                || !policy.needs_signature(eco.id(), &w.package, &w.version, now)
+            {
                 continue;
             }
             if let Some(used) = &w.used {
@@ -537,7 +575,9 @@ impl Store {
     }
     pub fn published_at(&self, source: &str, package: &str, version: &str) -> Result<Option<i64>> {
         let c = lock(&self.read);
-        c.prepare_cached("SELECT at FROM published WHERE source=? AND package=? AND version=?")?.query_row([source, package, version], |r| r.get(0)).optional()
+        c.prepare_cached("SELECT at FROM published WHERE source=? AND package=? AND version=?")?
+            .query_row([source, package, version], |r| r.get(0))
+            .optional()
     }
     /// Dates and checksums can come from a mirror. They count only as long as it is used.
     pub fn forget_files(&self, eco: &str, hosts: &[&str]) -> Result<()> {
@@ -580,7 +620,9 @@ impl Store {
     pub fn listing(&self, key: &str) -> Result<Option<Listing>> {
         let c = lock(&self.read);
         c.prepare_cached("SELECT etag, modified, gzip, fresh_until, body FROM listing WHERE key=?")?
-            .query_row([key], |r| Ok(Listing { etag: r.get(0)?, modified: r.get(1)?, gzip: r.get(2)?, fresh_until: r.get(3)?, body: r.get(4)? }))
+            .query_row([key], |r| {
+                Ok(Listing { etag: r.get(0)?, modified: r.get(1)?, gzip: r.get(2)?, fresh_until: r.get(3)?, body: r.get(4)? })
+            })
             .optional()
     }
     pub fn save_listing(&self, key: &str, listing: Listing, now: i64) {
@@ -625,7 +667,11 @@ impl Store {
                 (e.package, e.advisory.id, data)
             }));
         };
-        let bad = if eco.advisory_file().is_some() { advisory::read_list(archive, &mut keep) } else { advisory::read_archive(archive, &mut keep) }?;
+        let bad = if eco.advisory_file().is_some() {
+            advisory::read_list(archive, &mut keep)
+        } else {
+            advisory::read_archive(archive, &mut keep)
+        }?;
         // In key order the table is written front to back.
         rows.sort_unstable();
         let mut c = lock(&self.write);
@@ -662,7 +708,12 @@ impl Store {
             tx.prepare_cached("DELETE FROM advisory WHERE id=?")?.execute([&r.id])?;
             for e in &r.entries {
                 let data = serde_json::to_string(&e.advisory).unwrap_or_default();
-                tx.prepare_cached("INSERT OR REPLACE INTO advisory VALUES(?,?,?,?)")?.execute(params![e.eco.id(), e.package, r.id, data])?;
+                tx.prepare_cached("INSERT OR REPLACE INTO advisory VALUES(?,?,?,?)")?.execute(params![
+                    e.eco.id(),
+                    e.package,
+                    r.id,
+                    data
+                ])?;
             }
         }
         tx.commit()?;
@@ -683,21 +734,31 @@ impl Store {
                 .collect::<Result<std::collections::HashSet<(String, String, String)>>>()?;
             // Only packages that have an advisory at all are read, so this stays fast with a long history.
             let mut q = tx.prepare("SELECT eco, package, version, MAX(gone = 0 AND (project != '' OR count > 0)) FROM used u WHERE EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package) GROUP BY 1,2,3")?;
-            let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)))?;
+            let rows =
+                q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)))?;
             for row in rows {
                 let (id, package, version, in_use) = row?;
                 let Some(eco) = by_id(&id) else { continue };
                 for a in advisories(&tx, &id, &package)?.into_iter().filter(|a| (a.malware || in_use) && a.affects(eco, &version)) {
                     if !a.malware
                         && marked.contains(&(id.clone(), package.clone(), a.id.clone()))
-                        && !tx.prepare_cached(&format!("SELECT {CONCERNS}"))?.query_row([&id, &package, &version, &a.id], |r| r.get::<_, bool>(0))?
+                        && !tx
+                            .prepare_cached(&format!("SELECT {CONCERNS}"))?
+                            .query_row([&id, &package, &version, &a.id], |r| r.get::<_, bool>(0))?
                     {
                         continue;
                     }
-                    let new = tx.prepare_cached("INSERT OR IGNORE INTO alert(eco,package,version,advisory,malware,at) VALUES(?,?,?,?,?,?)")?
+                    let new = tx
+                        .prepare_cached("INSERT OR IGNORE INTO alert(eco,package,version,advisory,malware,at) VALUES(?,?,?,?,?,?)")?
                         .execute(params![id, package, version, a.id, a.malware, now])?;
                     if new > 0 {
-                        alerts.push(Alert { eco: id.clone(), package: package.clone(), version: version.clone(), advisory: a.id, malware: a.malware });
+                        alerts.push(Alert {
+                            eco: id.clone(),
+                            package: package.clone(),
+                            version: version.clone(),
+                            advisory: a.id,
+                            malware: a.malware,
+                        });
                     }
                 }
             }
@@ -718,12 +779,15 @@ impl Store {
             "SELECT eco, package, version, json_group_array(project) FILTER (WHERE gone = 0), MAX(count > 0 AND gone = 0) FROM used u WHERE (?1 IS NULL OR project=?1)
              AND EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package) GROUP BY eco, package, version",
         )?;
-        let rows = q.query_map([project], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, bool>(4)?)))?;
+        let rows = q.query_map([project], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, bool>(4)?))
+        })?;
         let mut found = Vec::new();
         for row in rows {
             let (id, package, version, projects, downloaded) = row?;
             let Some(eco) = by_id(&id) else { continue };
-            let projects: Vec<String> = serde_json::from_str::<Vec<String>>(&projects).unwrap_or_default().into_iter().filter(|p| !p.is_empty()).collect();
+            let projects: Vec<String> =
+                serde_json::from_str::<Vec<String>>(&projects).unwrap_or_default().into_iter().filter(|p| !p.is_empty()).collect();
             for a in advisories(&c, &id, &package)?.into_iter().filter(|a| a.affects(eco, &version)) {
                 found.push(Finding {
                     ecosystem: eco.id(),
@@ -783,10 +847,16 @@ impl Store {
                 .query_map([eco, package, advisory], |r| r.get::<_, String>(0))?
                 .collect::<Result<Vec<_>>>()?;
             for v in versions {
-                tx.execute(&format!("UPDATE alert SET done=1 WHERE eco=?1 AND package=?2 AND version=?3 AND advisory=?4 AND NOT {CONCERNS}"), [eco, package, &v, advisory])?;
+                tx.execute(
+                    &format!("UPDATE alert SET done=1 WHERE eco=?1 AND package=?2 AND version=?3 AND advisory=?4 AND NOT {CONCERNS}"),
+                    [eco, package, &v, advisory],
+                )?;
             }
             audit(&tx, "not-relevant", &format!("{about}: {reason}"))?;
-        } else if tx.execute("DELETE FROM irrelevant WHERE project=? AND eco=? AND package=? AND advisory=?", [project, eco, package, advisory])? > 0 {
+        } else if tx
+            .execute("DELETE FROM irrelevant WHERE project=? AND eco=? AND package=? AND advisory=?", [project, eco, package, advisory])?
+            > 0
+        {
             audit(&tx, "relevant-again", &about)?;
         }
         tx.commit()?;
@@ -863,7 +933,8 @@ impl Store {
              ORDER BY package = ?3 COLLATE NOCASE DESC, package LIKE ?2 ESCAPE '\\' DESC, length(package), package, id DESC LIMIT ?4",
         )?;
         q.query_map(params![eco, like, text, limit as i64], |r| {
-            let mut a: Advisory = serde_json::from_str(r.get_ref(3)?.as_str()?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, e.into()))?;
+            let mut a: Advisory = serde_json::from_str(r.get_ref(3)?.as_str()?)
+                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(3, rusqlite::types::Type::Text, e.into()))?;
             a.id = r.get(2)?;
             Ok((r.get(0)?, r.get(1)?, a))
         })?
@@ -888,7 +959,8 @@ impl Drop for Store {
 fn advisories(c: &Connection, eco: &str, package: &str) -> Result<Vec<Advisory>> {
     let mut q = c.prepare_cached("SELECT id, data FROM advisory WHERE eco=? AND package=?")?;
     let rows = q.query_map([eco, package], |r| {
-        let mut a: Advisory = serde_json::from_str(r.get_ref(1)?.as_str()?).map_err(|e| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, e.into()))?;
+        let mut a: Advisory = serde_json::from_str(r.get_ref(1)?.as_str()?)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, e.into()))?;
         a.id = r.get(0)?;
         Ok(a)
     })?;
@@ -945,8 +1017,15 @@ fn rules(c: &Connection) -> Result<String> {
         |r| r.get(0),
     )?;
     // Added only when there are any, so the checksum of a database from before stays the same.
-    let secrets: Option<String> = c.query_row("SELECT group_concat(json_array(id, everywhere), ',') FROM (SELECT * FROM commit_allowed ORDER BY id)", [], |r| r.get(0))?;
-    let dates: Option<String> = c.query_row("SELECT group_concat(json_array(id, published), ',') FROM (SELECT * FROM approval WHERE published IS NOT NULL ORDER BY id)", [], |r| r.get(0))?;
+    let secrets: Option<String> =
+        c.query_row("SELECT group_concat(json_array(id, everywhere), ',') FROM (SELECT * FROM commit_allowed ORDER BY id)", [], |r| {
+            r.get(0)
+        })?;
+    let dates: Option<String> = c.query_row(
+        "SELECT group_concat(json_array(id, published), ',') FROM (SELECT * FROM approval WHERE published IS NOT NULL ORDER BY id)",
+        [],
+        |r| r.get(0),
+    )?;
     Ok(digest(&(all + &secrets.unwrap_or_default() + &dates.map(|d| format!("dates {d}")).unwrap_or_default())))
 }
 
@@ -994,9 +1073,15 @@ fn seal(before: &str, at: i64, actor: &str, action: &str, detail: &str) -> Strin
 
 fn audit(c: &Connection, action: &str, detail: &str) -> Result<()> {
     let actor = ACTOR.with_borrow(|a| if a.is_empty() { "the service".to_owned() } else { a.clone() });
-    let (id, before) = c.query_row("SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.unwrap_or((0i64, String::new()));
+    let (id, before) = c
+        .query_row("SELECT id, hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .unwrap_or((0i64, String::new()));
     let at: i64 = c.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
-    c.execute("INSERT INTO audit VALUES(?,?,?,?,?,?)", params![id + 1, at, actor, action, detail, seal(&before, at, &actor, action, detail)])?;
+    c.execute(
+        "INSERT INTO audit VALUES(?,?,?,?,?,?)",
+        params![id + 1, at, actor, action, detail, seal(&before, at, &actor, action, detail)],
+    )?;
     guardian_log::info!(actor, action, detail, "changed");
     Ok(())
 }
@@ -1004,12 +1089,21 @@ fn audit(c: &Connection, action: &str, detail: &str) -> Result<()> {
 fn load_policy(c: &Connection) -> Result<Policy> {
     let setting = |k: &str| c.query_row("SELECT value FROM setting WHERE key=?", [k], |r| r.get::<_, i64>(0)).optional();
     let default = Policy::default();
-    let trusted = c.prepare("SELECT eco, pattern FROM trust")?.query_map([], |r| Ok(Trust { eco: r.get(0)?, pattern: r.get(1)? }))?.collect::<Result<_>>()?;
+    let trusted = c
+        .prepare("SELECT eco, pattern FROM trust")?
+        .query_map([], |r| Ok(Trust { eco: r.get(0)?, pattern: r.get(1)? }))?
+        .collect::<Result<_>>()?;
     let approvals = c
         .prepare("SELECT eco, package, version, expires, published FROM approval")?
-        .query_map([], |r| Ok(Approval { eco: r.get(0)?, package: r.get(1)?, version: r.get(2)?, expires: r.get(3)?, published: r.get(4)? }))?
+        .query_map([], |r| {
+            Ok(Approval { eco: r.get(0)?, package: r.get(1)?, version: r.get(2)?, expires: r.get(3)?, published: r.get(4)? })
+        })?
         .collect::<Result<_>>()?;
-    let rule = |kind: &str| -> Result<Vec<Trust>> { c.prepare("SELECT eco, pattern FROM rule WHERE kind=?")?.query_map([kind], |r| Ok(Trust { eco: r.get(0)?, pattern: r.get(1)? }))?.collect() };
+    let rule = |kind: &str| -> Result<Vec<Trust>> {
+        c.prepare("SELECT eco, pattern FROM rule WHERE kind=?")?
+            .query_map([kind], |r| Ok(Trust { eco: r.get(0)?, pattern: r.get(1)? }))?
+            .collect()
+    };
     let chosen = |what: &str, usual: fn(&dyn Ecosystem) -> bool| -> Result<Vec<String>> {
         let all = setting(what)?;
         let on = |e: &&dyn Ecosystem| Ok(setting(&format!("{what}:{}", e.id()))?.or(all).map_or(usual(*e), |v| v != 0));
@@ -1069,15 +1163,18 @@ fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
                 if held {
                     continue;
                 }
-                tx.prepare_cached("INSERT INTO event(at,eco,package,version,result,detail,project,tool,file,bytes) VALUES(?,?,?,?,?,?,?,?,?,?)")?
-                    .execute(params![e.at, e.eco, e.package, e.version, e.result, e.detail, e.project, e.tool, e.file, e.bytes])?;
+                tx.prepare_cached(
+                    "INSERT INTO event(at,eco,package,version,result,detail,project,tool,file,bytes) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                )?
+                .execute(params![e.at, e.eco, e.package, e.version, e.result, e.detail, e.project, e.tool, e.file, e.bytes])?;
                 if matches!(e.result, "ok" | "warn") {
                     tx.prepare_cached("INSERT INTO used(eco,package,version,project,first,last,count) VALUES(?1,?2,?3,?4,?5,?5,1) ON CONFLICT DO UPDATE SET last=?5, count=count+1, gone=0")?
                         .execute(params![e.eco, e.package, e.version, e.project, e.at])?;
                 }
                 if e.result == "ok" || e.result == "warn" {
                     // A signature turned up, or its key is known by now.
-                    tx.prepare_cached("DELETE FROM held WHERE why != '' AND eco=? AND package=? AND version=?")?.execute(params![e.eco, e.package, e.version])?;
+                    tx.prepare_cached("DELETE FROM held WHERE why != '' AND eco=? AND package=? AND version=?")?
+                        .execute(params![e.eco, e.package, e.version])?;
                 }
                 if tx.last_insert_rowid() % 4096 == 0 {
                     tx.execute("DELETE FROM event WHERE at < ?", [e.at - 365 * DAY])?;
@@ -1146,12 +1243,15 @@ mod tests {
     #[test]
     fn advisories_are_found_by_name_number_and_words() {
         let (_dir, s) = temp();
-        let record = |id: &str, package: &str, more: &str| advisory::parse(format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"{package}"}},"ranges":[{{"type":"SEMVER","events":[{{"introduced":"0"}},{{"fixed":"2.0.0"}}]}}]}}]{more}}}"#).as_bytes()).unwrap();
+        let record = |id: &str, package: &str, more: &str| {
+            advisory::parse(format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"{package}"}},"ranges":[{{"type":"SEMVER","events":[{{"introduced":"0"}},{{"fixed":"2.0.0"}}]}}]}}]{more}}}"#).as_bytes()).unwrap()
+        };
         s.update_advisories(&[
             record("GHSA-1", "left_pad", r#","summary":"Reads files outside the folder","aliases":["CVE-2026-1","PYSEC-1"]"#),
             record("GHSA-2", "left_pad-extra", r#","details":"\n## A crash\nmore""#),
             record("MAL-1", "leftXpad", r#","summary":"Malicious code in leftXpad""#),
-        ]).unwrap();
+        ])
+        .unwrap();
         let find = |t: &str| s.search_advisories(t, None, 10).unwrap().into_iter().map(|(_, _, a)| a.id).collect::<Vec<_>>();
         assert_eq!(find("left_pad"), ["GHSA-1", "GHSA-2"], "the exact name first, and _ is no wildcard");
         assert_eq!(find("cve-2026-1"), ["GHSA-1"]);
@@ -1171,7 +1271,10 @@ mod tests {
         acting("a person", || s.trust("npm", "@a/*")).unwrap();
         s.audit("start", "").unwrap();
         let (h, broken) = s.history(0).unwrap();
-        assert_eq!(h.iter().map(|e| (e.actor.as_str(), e.action.as_str())).collect::<Vec<_>>(), [("the service", "start"), ("a person", "trust"), ("the service", "setting")]);
+        assert_eq!(
+            h.iter().map(|e| (e.actor.as_str(), e.action.as_str())).collect::<Vec<_>>(),
+            [("the service", "start"), ("a person", "trust"), ("the service", "setting")]
+        );
         assert_eq!((h[2].detail.as_str(), broken), ("min_age from the default to 86400", None));
         for (change, id) in [("UPDATE audit SET detail='npm @b/*' WHERE id=2", 2), ("DELETE FROM audit WHERE id=1", 2)] {
             lock(&s.write).execute(change, []).unwrap();
@@ -1199,17 +1302,29 @@ mod tests {
         s.import("npm", "", 20, &[("evil".to_owned(), "1.0.0".to_owned())]).unwrap();
         s.imported(50).unwrap();
         assert!(s.find_alerts(60).unwrap().is_empty());
-        assert_eq!(s.query("SELECT package FROM alert WHERE done=0", [], |r| r.get::<_, String>(0)).unwrap(), ["evil"], "only malware is news");
+        assert_eq!(
+            s.query("SELECT package FROM alert WHERE done=0", [], |r| r.get::<_, String>(0)).unwrap(),
+            ["evil"],
+            "only malware is news"
+        );
         s.record(used("a", "1.0.0", 30));
         assert!(s.findings(None).unwrap().iter().any(|f| f.version == "1.0.0" && f.projects == ["/p"]), "it came back");
         s.forget_project("/p").unwrap();
         s.import("npm", "/q", 40, &[("evil".to_owned(), "1.0.0".to_owned()), ("later".to_owned(), "1.0.0".to_owned())]).unwrap();
         s.forget_project("/q").unwrap();
-        assert_eq!(s.query("SELECT package FROM used WHERE project!=''", [], |r| r.get::<_, String>(0)).unwrap(), ["evil"], "only malware keeps its folder");
+        assert_eq!(
+            s.query("SELECT package FROM used WHERE project!=''", [], |r| r.get::<_, String>(0)).unwrap(),
+            ["evil"],
+            "only malware keeps its folder"
+        );
         assert!(s.findings(None).unwrap().iter().all(|f| f.malware || f.projects.is_empty() && f.only_cached));
         let later = r#"{"id":"MAL-2","affected":[{"package":{"ecosystem":"npm","name":"later"},"versions":["1.0.0"]}]}"#;
         s.update_advisories(&[crate::advisory::parse(later.as_bytes()).unwrap()]).unwrap();
-        assert_eq!(s.find_alerts(70).unwrap().iter().map(|a| a.package.as_str()).collect::<Vec<_>>(), ["later"], "still noticed without its folder");
+        assert_eq!(
+            s.find_alerts(70).unwrap().iter().map(|a| a.package.as_str()).collect::<Vec<_>>(),
+            ["later"],
+            "still noticed without its folder"
+        );
         drop(s);
         Store::open(&dir.path().join("t.db")).unwrap();
     }
@@ -1222,14 +1337,18 @@ mod tests {
         s.record(used("a", "2.0.0", 2));
         assert_eq!(s.find_alerts(3).unwrap(), []);
         let mal = |body: &str| advisory::parse(body.as_bytes()).unwrap();
-        s.update_advisories(&[mal(r#"{"id":"MAL-1","affected":[{"package":{"ecosystem":"npm","name":"a"},"versions":["1.0.0"]}]}"#)]).unwrap();
+        s.update_advisories(&[mal(r#"{"id":"MAL-1","affected":[{"package":{"ecosystem":"npm","name":"a"},"versions":["1.0.0"]}]}"#)])
+            .unwrap();
         let expected = Alert { eco: "npm".into(), package: "a".into(), version: "1.0.0".into(), advisory: "MAL-1".into(), malware: true };
         assert_eq!(s.find_alerts(4).unwrap(), [expected]);
         assert_eq!(s.find_alerts(5).unwrap(), []);
         let f = s.findings(Some("/p")).unwrap();
         assert_eq!((f.len(), f[0].malware, &f[0].projects[..]), (1, true, &["/p".to_owned()][..]));
         assert_eq!(s.findings(Some("/q")).unwrap(), []);
-        assert_eq!(s.query("SELECT count, first, last FROM used WHERE version='1.0.0'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap(), [(2, 1, 2)]);
+        assert_eq!(
+            s.query("SELECT count, first, last FROM used WHERE version='1.0.0'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap(),
+            [(2, 1, 2)]
+        );
         s.update_advisories(&[mal(r#"{"id":"MAL-1","withdrawn":"x"}"#)]).unwrap();
         assert!(s.advisories(by_id("npm").unwrap(), "a").unwrap().is_empty());
     }
@@ -1240,7 +1359,8 @@ mod tests {
         let before = s.epoch();
         s.set("min_age", 3 * DAY).unwrap();
         s.trust("npm", "@a/*").unwrap();
-        s.approve(&Approval { eco: Some("npm".into()), package: Some("b".into()), version: None, expires: Some(9), published: None }).unwrap();
+        s.approve(&Approval { eco: Some("npm".into()), package: Some("b".into()), version: None, expires: Some(9), published: None })
+            .unwrap();
         assert!(s.epoch() > before);
         drop(s);
         let p = Store::open(&dir.path().join("t.db")).unwrap().policy();
@@ -1275,7 +1395,13 @@ mod tests {
         s.check_rules().unwrap();
         assert_eq!((told(), s.changed_outside().unwrap()), (0, None), "our own changes are fine");
         let outside = Connection::open(&path).unwrap();
-        let changes = ["INSERT INTO trust VALUES('npm','@b/*')", "UPDATE setting SET value=5", "UPDATE state SET value='{1}' WHERE key='mirror x'", "INSERT INTO approval(eco) VALUES('npm')", "UPDATE audit SET detail='npm @c/*' WHERE id=2"];
+        let changes = [
+            "INSERT INTO trust VALUES('npm','@b/*')",
+            "UPDATE setting SET value=5",
+            "UPDATE state SET value='{1}' WHERE key='mirror x'",
+            "INSERT INTO approval(eco) VALUES('npm')",
+            "UPDATE audit SET detail='npm @c/*' WHERE id=2",
+        ];
         for (n, sql) in changes.iter().enumerate() {
             outside.execute(sql, []).unwrap();
             s.check_rules().unwrap();

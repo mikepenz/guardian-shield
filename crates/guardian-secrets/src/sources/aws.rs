@@ -1,5 +1,9 @@
 use super::{Hit, Place, Source};
-use crate::{Finding, Kind, parse, plan::{Step, Vault}, values};
+use crate::{
+    Finding, Kind, parse,
+    plan::{Step, Vault},
+    values,
+};
 
 pub struct Aws;
 
@@ -32,14 +36,17 @@ impl Source for Aws {
         let profile = finding.key.rsplit_once('.').map_or("default", |(p, _)| p);
         if finding.kind == Kind::SessionToken {
             return vec![
-                Step::say(format!("These are temporary credentials, so there is nothing to keep. Delete the lines of the profile {profile} from ~/.aws/credentials.")),
+                Step::say(format!(
+                    "These are temporary credentials, so there is nothing to keep. Delete the lines of the profile {profile} from ~/.aws/credentials."
+                )),
                 Step::say("Sign in again whenever you need new ones, with the sign-in your organization uses."),
             ];
         }
         let item = vault.item(&["aws", profile]);
         let id = vault.item(&["aws", profile, "key-id"]);
         let lines = format!("AWS_ACCESS_KEY_ID={}\nAWS_SECRET_ACCESS_KEY={}", vault.reference(&id), vault.reference(&item));
-        let mut steps = vec![vault.store(&item, "the value of `aws_secret_access_key`"), vault.store(&id, "the value of `aws_access_key_id`")];
+        let mut steps =
+            vec![vault.store(&item, "the value of `aws_secret_access_key`"), vault.store(&id, "the value of `aws_access_key_id`")];
         steps.extend(vault.env_file(&item, &lines, "aws sts get-caller-identity"));
         steps.push(Step::say(format!("Delete the two key lines of the profile {profile} from ~/.aws/credentials.")));
         steps

@@ -3,7 +3,11 @@
 mod import;
 mod repositories;
 
-use crate::{Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, json::{self, Entries, Writer, items}, text};
+use crate::{
+    Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request,
+    json::{self, Entries, Writer, items},
+    text,
+};
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Ordering, collections::HashSet, fmt::Write, str::FromStr};
 
@@ -81,7 +85,9 @@ fn public_url(name: &str, href: &str) -> Option<String> {
     let parts: Vec<&str> = href.split('/').collect();
     let hash = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
     if let [.., a, b, c, _] = parts[..]
-        && hash(a, 2) && hash(b, 2) && hash(c, 60)
+        && hash(a, 2)
+        && hash(b, 2)
+        && hash(c, 60)
     {
         return Some(format!("https://files.pythonhosted.org/packages/{a}/{b}/{c}/{name}"));
     }
@@ -98,27 +104,41 @@ impl PyPi {
     /// The JSON form of an HTML listing. `url` says where a file is, given its name and link, or leaves it out.
     fn html(&self, body: &[u8], url: impl Fn(&str, &str) -> Option<String>) -> Option<Vec<u8>> {
         let html = std::str::from_utf8(body).ok().filter(|h| h.contains('<'))?;
-        let files: Vec<_> = links(html).filter_map(|l| {
-            let hashes = l.sha256.map_or(serde_json::json!({}), |h| serde_json::json!({ "sha256": h }));
-            let yanked = l.yanked.map_or(false.into(), |why| if why.is_empty() { true.into() } else { serde_json::Value::from(why) });
-            let mut f = serde_json::json!({"filename": l.name, "url": url(&l.name, &l.href)?, "hashes": hashes, "yanked": yanked});
-            if let Some(p) = l.python {
-                f["requires-python"] = p.into();
-            }
-            Some(f)
-        }).collect();
+        let files: Vec<_> = links(html)
+            .filter_map(|l| {
+                let hashes = l.sha256.map_or(serde_json::json!({}), |h| serde_json::json!({ "sha256": h }));
+                let yanked = l.yanked.map_or(false.into(), |why| if why.is_empty() { true.into() } else { serde_json::Value::from(why) });
+                let mut f = serde_json::json!({"filename": l.name, "url": url(&l.name, &l.href)?, "hashes": hashes, "yanked": yanked});
+                if let Some(p) = l.python {
+                    f["requires-python"] = p.into();
+                }
+                Some(f)
+            })
+            .collect();
         let name = files.first().and_then(|f| split(f["filename"].as_str()?)).map(|(n, _)| self.normalize(n)).unwrap_or_default();
         Some(serde_json::json!({"meta": {"api-version": "1.0"}, "name": name, "files": files}).to_string().into_bytes())
     }
 }
 
 impl Ecosystem for PyPi {
-    fn id(&self) -> &'static str { "pypi" }
-    fn name(&self) -> &'static str { "Python" }
-    fn osv(&self) -> &'static str { "PyPI" }
-    fn hosts(&self) -> &'static [&'static str] { &["pypi.org", "files.pythonhosted.org"] }
-    fn page(&self, package: &str, version: &str) -> String { crate::address("https://pypi.org/project", &[package, version]) }
-    fn manifests(&self) -> &'static [&'static str] { &["pyproject.toml", "requirements.txt"] }
+    fn id(&self) -> &'static str {
+        "pypi"
+    }
+    fn name(&self) -> &'static str {
+        "Python"
+    }
+    fn osv(&self) -> &'static str {
+        "PyPI"
+    }
+    fn hosts(&self) -> &'static [&'static str] {
+        &["pypi.org", "files.pythonhosted.org"]
+    }
+    fn page(&self, package: &str, version: &str) -> String {
+        crate::address("https://pypi.org/project", &[package, version])
+    }
+    fn manifests(&self) -> &'static [&'static str] {
+        &["pyproject.toml", "requirements.txt"]
+    }
 
     /// `My.Pkg__x` and `my-pkg-x` are the same package.
     fn normalize(&self, package: &str) -> String {
@@ -164,32 +184,60 @@ impl Ecosystem for PyPi {
         }
     }
 
-    fn root(&self) -> (&'static str, &'static str) { ("pypi.org", "/simple/") }
+    fn root(&self) -> (&'static str, &'static str) {
+        ("pypi.org", "/simple/")
+    }
     fn file_anywhere(&self, path: &str) -> Option<Request> {
         let file = path.rsplit('/').next()?;
         let found = self.classify("files.pythonhosted.org", &format!("/packages/{file}"));
         matches!(found, Request::Artifact { .. }).then_some(found)
     }
 
-    fn is_package(&self, file: &str) -> bool { !file.ends_with(".metadata") && !file.ends_with(".asc") }
-    fn listing_url(&self, package: &str) -> Option<(&'static str, String)> { Some(("pypi.org", format!("/simple/{package}/"))) }
-    fn listing_accept(&self, _client: &str) -> &'static str { JSON }
+    fn is_package(&self, file: &str) -> bool {
+        !file.ends_with(".metadata") && !file.ends_with(".asc")
+    }
+    fn listing_url(&self, package: &str) -> Option<(&'static str, String)> {
+        Some(("pypi.org", format!("/simple/{package}/")))
+    }
+    fn listing_accept(&self, _client: &str) -> &'static str {
+        JSON
+    }
 
-    fn lockfiles(&self) -> &'static [&'static str] { import::LOCKFILES }
-    fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> { import::locked(file, body) }
-    fn caches(&self) -> &'static [Cache] { import::CACHES }
-    fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> { import::cached(path) }
-    fn is_settings(&self, file: &str) -> bool { repositories::is_settings(file) }
-    fn home_settings(&self) -> &'static [&'static str] { repositories::HOME }
-    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> { repositories::repositories(file, body) }
+    fn lockfiles(&self) -> &'static [&'static str] {
+        import::LOCKFILES
+    }
+    fn locked(&self, file: &str, body: &[u8]) -> Vec<Pin> {
+        import::locked(file, body)
+    }
+    fn caches(&self) -> &'static [Cache] {
+        import::CACHES
+    }
+    fn cached(&self, _cache: &Cache, path: &str, _body: &[u8]) -> Option<Pin> {
+        import::cached(path)
+    }
+    fn is_settings(&self, file: &str) -> bool {
+        repositories::is_settings(file)
+    }
+    fn home_settings(&self) -> &'static [&'static str] {
+        repositories::HOME
+    }
+    fn repositories(&self, file: &str, body: &[u8]) -> Vec<Address> {
+        repositories::repositories(file, body)
+    }
     // The old name of the index.
-    fn forwarders(&self) -> &'static [&'static str] { &["pypi.python.org"] }
+    fn forwarders(&self) -> &'static [&'static str] {
+        &["pypi.python.org"]
+    }
 
-    fn registries(&self) -> &'static [Registry] { &[Registry { name: "PyPI", hosts: &["pypi.org", "files.pythonhosted.org"] }] }
+    fn registries(&self) -> &'static [Registry] {
+        &[Registry { name: "PyPI", hosts: &["pypi.org", "files.pythonhosted.org"] }]
+    }
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
         (host == "pypi.org").then(|| path.strip_prefix("/simple/").filter(|p| !p.is_empty()).map(str::to_owned))?
     }
-    fn mirror_index(&self, package: &str) -> Option<String> { Some(format!("{package}/")) }
+    fn mirror_index(&self, package: &str) -> Option<String> {
+        Some(format!("{package}/"))
+    }
 
     fn mirror_file(&self, index: &[u8], _version: &str, file: &str) -> Option<String> {
         let (base, extra) = [".metadata", ".asc"].into_iter().find_map(|e| Some((file.strip_suffix(e)?, e))).unwrap_or((file, ""));
@@ -254,10 +302,15 @@ impl Ecosystem for PyPi {
         let doc = Entries::parse(body)?;
         let files = files(&doc)?;
         let names = |hide: bool| -> HashSet<String> {
-            files.iter().zip(hidden).filter(|(_, h)| **h == hide).filter_map(|(f, _)| {
-                let f: File = serde_json::from_str(f).ok()?;
-                split(&f.filename).map(|(_, v)| v.to_owned())
-            }).collect()
+            files
+                .iter()
+                .zip(hidden)
+                .filter(|(_, h)| **h == hide)
+                .filter_map(|(f, _)| {
+                    let f: File = serde_json::from_str(f).ok()?;
+                    split(&f.filename).map(|(_, v)| v.to_owned())
+                })
+                .collect()
         };
         // A version disappears once none of its files are left.
         let (gone, left) = (names(true), names(false));
@@ -271,10 +324,13 @@ impl Ecosystem for PyPi {
                 }
                 "versions" => {
                     let versions = items(value)?;
-                    list(w.key(key), versions.into_iter().filter(|v| {
-                        let v = v.trim_matches('"');
-                        !gone.contains(v) || left.contains(v)
-                    }));
+                    list(
+                        w.key(key),
+                        versions.into_iter().filter(|v| {
+                            let v = v.trim_matches('"');
+                            !gone.contains(v) || left.contains(v)
+                        }),
+                    );
                 }
                 _ => w.raw(key, value),
             }
@@ -356,7 +412,11 @@ mod tests {
         assert_eq!(v["files"].as_array().unwrap().len(), 1);
         assert_eq!(PyPi.hide(DOC, &[false; 3]).unwrap(), DOC);
         let (html, _) = PyPi.present(&out, "text/html").unwrap();
-        assert!(String::from_utf8(html).unwrap().contains(r#"<a href="https://x/1#sha256=00" data-requires-python="&gt;=3.9">a_b-1.0.tar.gz</a>"#));
+        assert!(
+            String::from_utf8(html)
+                .unwrap()
+                .contains(r#"<a href="https://x/1#sha256=00" data-requires-python="&gt;=3.9">a_b-1.0.tar.gz</a>"#)
+        );
         assert!(PyPi.present(&out, JSON).is_none());
     }
 

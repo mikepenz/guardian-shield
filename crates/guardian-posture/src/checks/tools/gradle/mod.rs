@@ -34,8 +34,19 @@ mod tests {
 
     #[test]
     fn finds_verification_that_is_turned_off() {
-        for (text, wanted) in [("", Good), ("org.gradle.dependency.verification=strict", Good), ("org.gradle.dependency.verification = off", Bad), ("org.gradle.dependency.verification:lenient", Weak), ("# org.gradle.dependency.verification=off", Good), ("org.gradle.dependency.verification.console=verbose", Good)] {
-            assert_eq!(Person::with(&[("me/.gradle/gradle.properties", text)]).check("tools-gradle-verification").unwrap().0, wanted, "{text}");
+        for (text, wanted) in [
+            ("", Good),
+            ("org.gradle.dependency.verification=strict", Good),
+            ("org.gradle.dependency.verification = off", Bad),
+            ("org.gradle.dependency.verification:lenient", Weak),
+            ("# org.gradle.dependency.verification=off", Good),
+            ("org.gradle.dependency.verification.console=verbose", Good),
+        ] {
+            assert_eq!(
+                Person::with(&[("me/.gradle/gradle.properties", text)]).check("tools-gradle-verification").unwrap().0,
+                wanted,
+                "{text}"
+            );
         }
     }
 }

@@ -17,7 +17,8 @@ fn is_part(part: &str) -> bool {
 /// The base64 lines after the first line of a key, joined.
 fn material(after: &str) -> String {
     // In JSON the line ends are written out.
-    let after = if after.starts_with("\\n") || after.starts_with("\\r") { after.replace("\\r", "").replace("\\n", "\n") } else { after.to_owned() };
+    let after =
+        if after.starts_with("\\n") || after.starts_with("\\r") { after.replace("\\r", "").replace("\\n", "\n") } else { after.to_owned() };
     let mut body = String::new();
     for line in after.lines().take(200) {
         // As it stands in source code: in quotes, maybe joined with `+`.
@@ -83,8 +84,11 @@ fn putty(text: &str, at: usize, mark: &'static str) -> Option<Found> {
     (body.len() >= 32).then_some(Found { at, secret: body, prefix: "", sure: true })
 }
 
-pub(super) const ISSUER: Issuer = Issuer::stops("", &[
-    Form::around(KIND, &["-----BEGIN "], begin),
-    Form::around(KIND, &["LS0tLS1CRUdJTi"], encoded),
-    Form::around(KIND, &["PuTTY-User-Key-File-"], putty),
-]);
+pub(super) const ISSUER: Issuer = Issuer::stops(
+    "",
+    &[
+        Form::around(KIND, &["-----BEGIN "], begin),
+        Form::around(KIND, &["LS0tLS1CRUdJTi"], encoded),
+        Form::around(KIND, &["PuTTY-User-Key-File-"], putty),
+    ],
+);

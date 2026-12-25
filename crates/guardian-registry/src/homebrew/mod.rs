@@ -75,10 +75,18 @@ fn is_digest(s: &str) -> bool {
 }
 
 impl Ecosystem for Homebrew {
-    fn id(&self) -> &'static str { "homebrew" }
-    fn name(&self) -> &'static str { "Homebrew" }
-    fn osv(&self) -> &'static str { "Homebrew" }
-    fn advisory_file(&self) -> Option<&'static str> { Some("https://formulae.brew.sh/api/advisories.json") }
+    fn id(&self) -> &'static str {
+        "homebrew"
+    }
+    fn name(&self) -> &'static str {
+        "Homebrew"
+    }
+    fn osv(&self) -> &'static str {
+        "Homebrew"
+    }
+    fn advisory_file(&self) -> Option<&'static str> {
+        Some("https://formulae.brew.sh/api/advisories.json")
+    }
     /// Such as `BREW-jq-CVE-2026-1234`: what Homebrew says about a problem that was reported elsewhere.
     fn advisory_page(&self, id: &str) -> String {
         let from = |start: &str| id.find(&format!("-{start}")).map(|i| &id[i + 1..]);
@@ -88,11 +96,21 @@ impl Ecosystem for Homebrew {
             _ => "https://github.com/Homebrew/advisory-database".into(),
         }
     }
-    fn hosts(&self) -> &'static [&'static str] { &[HOST] }
-    fn only_for(&self, _host: &str) -> Option<&'static str> { Some("/Homebrew/vendor/portable-ruby/") }
-    fn waits(&self) -> bool { false }
-    fn registries(&self) -> &'static [Registry] { &[] }
-    fn manifests(&self) -> &'static [&'static str] { &["Brewfile"] }
+    fn hosts(&self) -> &'static [&'static str] {
+        &[HOST]
+    }
+    fn only_for(&self, _host: &str) -> Option<&'static str> {
+        Some("/Homebrew/vendor/portable-ruby/")
+    }
+    fn waits(&self) -> bool {
+        false
+    }
+    fn registries(&self) -> &'static [Registry] {
+        &[]
+    }
+    fn manifests(&self) -> &'static [&'static str] {
+        &["Brewfile"]
+    }
 
     fn page(&self, package: &str, _version: &str) -> String {
         if let Some(app) = cask::page(package) {
@@ -105,7 +123,9 @@ impl Ecosystem for Homebrew {
         }
     }
 
-    fn compare(&self, a: &str, b: &str) -> Ordering { version::compare(a, b) }
+    fn compare(&self, a: &str, b: &str) -> Ordering {
+        version::compare(a, b)
+    }
 
     fn classify(&self, _host: &str, path: &str) -> Request {
         let parts: Vec<&str> = path[1..].split('/').collect();
@@ -143,18 +163,36 @@ impl Ecosystem for Homebrew {
         Some(Proof { algorithm: Algorithm::Sha256, digest: text::hex(file)?, signature: None })
     }
 
-    fn listing_url(&self, _package: &str) -> Option<(&'static str, String)> { None }
-    fn parse(&self, _body: &[u8]) -> Option<Listing> { None }
-    fn hide(&self, _body: &[u8], _hidden: &[bool]) -> Option<Vec<u8>> { None }
+    fn listing_url(&self, _package: &str) -> Option<(&'static str, String)> {
+        None
+    }
+    fn parse(&self, _body: &[u8]) -> Option<Listing> {
+        None
+    }
+    fn hide(&self, _body: &[u8], _hidden: &[bool]) -> Option<Vec<u8>> {
+        None
+    }
 
-    fn caches(&self) -> &'static [Cache] { &[Cache { folder: "Library/Caches/Homebrew/downloads", depth: 0, read: Read::Nothing }] }
+    fn caches(&self) -> &'static [Cache] {
+        &[Cache { folder: "Library/Caches/Homebrew/downloads", depth: 0, read: Read::Nothing }]
+    }
 
-    fn installed(&self) -> &'static [Installed] { INSTALLED }
+    fn installed(&self) -> &'static [Installed] {
+        INSTALLED
+    }
 
-    fn outside(&self) -> Option<&'static Outside> { Some(&cask::OUTSIDE) }
-    fn is_outside(&self, package: &str) -> bool { cask::is(package) }
-    fn listed(&self, body: &[u8]) -> Vec<Listed> { cask::listed(body) }
-    fn downloaded(&self, name: &str, installed: &[Pin]) -> Option<Pin> { cask::downloaded(name, installed) }
+    fn outside(&self) -> Option<&'static Outside> {
+        Some(&cask::OUTSIDE)
+    }
+    fn is_outside(&self, package: &str) -> bool {
+        cask::is(package)
+    }
+    fn listed(&self, body: &[u8]) -> Vec<Listed> {
+        cask::listed(body)
+    }
+    fn downloaded(&self, name: &str, installed: &[Pin]) -> Option<Pin> {
+        cask::downloaded(name, installed)
+    }
 
     /// A download, such as `…--libtiff--4.7.2.arm64_tahoe.bottle.2.tar.gz` after a checksum of the address, or an
     /// installed version, such as `libtiff/4.7.2/INSTALL_RECEIPT.json`.
@@ -210,7 +248,9 @@ mod tests {
               "annotations":{{"org.opencontainers.image.created":"2026-06-20T15:46:58Z","org.opencontainers.image.version":"1.8.2"}}}}"#
         );
         assert_eq!(Homebrew.contents(whole.as_bytes()), [content(A), content(B)]);
-        let one = format!(r#"{{"layers":[],"annotations":{{"org.opencontainers.image.created":"2026-06-20T15:46:58Z","org.opencontainers.image.version":"1.8.2","sh.brew.bottle.digest":"{A}"}}}}"#);
+        let one = format!(
+            r#"{{"layers":[],"annotations":{{"org.opencontainers.image.created":"2026-06-20T15:46:58Z","org.opencontainers.image.version":"1.8.2","sh.brew.bottle.digest":"{A}"}}}}"#
+        );
         assert_eq!(Homebrew.contents(one.as_bytes()), [content(A)]);
         assert!(Homebrew.contents(br#"{"annotations":3}"#).is_empty());
     }
@@ -223,7 +263,8 @@ mod tests {
         assert_eq!(cached("libtiff--4.7.2.arm64_golden_gate.bottle.2.tar.gz"), pin("libtiff", "4.7.2"));
         assert_eq!(cached("libtiff-4.7.2-2.bottle_manifest.json"), None);
         assert_eq!(cached("tart.tar.gz"), None);
-        let installed = |path: &str, body: &str| Homebrew.cached(&INSTALLED[0].packages, path, body.as_bytes()).map(|p| (p.package, p.version));
+        let installed =
+            |path: &str, body: &str| Homebrew.cached(&INSTALLED[0].packages, path, body.as_bytes()).map(|p| (p.package, p.version));
         assert_eq!(installed("jq/1.8.2_1/INSTALL_RECEIPT.json", r#"{"source":{"tap":"homebrew/core"},"time":1}"#), pin("jq", "1.8.2_1"));
         assert_eq!(installed("tool/2/INSTALL_RECEIPT.json", r#"{"source":{"tap":"someone/tap"}}"#), pin("someone/tap/tool", "2"));
         assert_eq!(installed("jq/1.8.2/README.md", ""), None);

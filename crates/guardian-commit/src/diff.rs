@@ -32,7 +32,21 @@ pub struct Change {
 pub fn read(git: &Git, command: &[&str]) -> io::Result<Change> {
     let threshold = format!("core.bigFileThreshold={BIG}");
     let mut args = vec!["-c", "core.quotePath=false", "-c", &threshold, command[0]];
-    args.extend(["-p", "-U0", "-M", "--inter-hunk-context=0", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "--diff-filter=ACMRT"]);
+    args.extend([
+        "-p",
+        "-U0",
+        "-M",
+        "--inter-hunk-context=0",
+        "--full-index",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-relative",
+        "--submodule=short",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--diff-filter=ACMRT",
+    ]);
     args.extend(&command[1..]);
     let (patch, cut) = git.read(&args, Vec::new(), MOST)?;
     let mut change = Change { files: parse(&patch), notes: Vec::new() };
@@ -45,7 +59,8 @@ pub fn read(git: &Git, command: &[&str]) -> io::Result<Change> {
 
 /// A new file that is only binary by a setting of the repository is text all the same.
 fn binaries(git: &Git, change: &mut Change) -> io::Result<()> {
-    let wanted: Vec<usize> = (0..change.files.len()).filter(|&i| change.files[i].binary && change.files[i].blob.len() >= 40).take(BINARIES).collect();
+    let wanted: Vec<usize> =
+        (0..change.files.len()).filter(|&i| change.files[i].binary && change.files[i].blob.len() >= 40).take(BINARIES).collect();
     if wanted.is_empty() {
         return Ok(());
     }
@@ -85,7 +100,11 @@ fn unquote(name: &str) -> String {
             Some(b't') => out.push(b'\t'),
             Some(b'n') => out.push(b'\n'),
             Some(b'r') => out.push(b'\r'),
-            Some(first @ b'0'..=b'7') => out.push([first, bytes.next().unwrap_or(b'0'), bytes.next().unwrap_or(b'0')].iter().fold(0u8, |n, d| n.wrapping_mul(8).wrapping_add(d.wrapping_sub(b'0')))),
+            Some(first @ b'0'..=b'7') => out.push(
+                [first, bytes.next().unwrap_or(b'0'), bytes.next().unwrap_or(b'0')]
+                    .iter()
+                    .fold(0u8, |n, d| n.wrapping_mul(8).wrapping_add(d.wrapping_sub(b'0'))),
+            ),
             Some(other) => out.push(other),
             None => {}
         }
@@ -132,7 +151,9 @@ fn parse(patch: &[u8]) -> Vec<File> {
         } else if line.starts_with("Binary files ") {
             file.binary = true;
         } else if let Some(ranges) = line.strip_prefix("@@ -") {
-            let range = |r: &str| r.split_once(',').map_or_else(|| (r.parse().unwrap_or(0), 1), |(at, n)| (at.parse().unwrap_or(0), n.parse().unwrap_or(0)));
+            let range = |r: &str| {
+                r.split_once(',').map_or_else(|| (r.parse().unwrap_or(0), 1), |(at, n)| (at.parse().unwrap_or(0), n.parse().unwrap_or(0)))
+            };
             let mut parts = ranges.split(' ');
             removed = range(parts.next().unwrap_or_default()).1;
             let (number, lines) = range(parts.next().unwrap_or_default().trim_start_matches('+'));

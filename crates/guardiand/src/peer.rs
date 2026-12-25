@@ -90,7 +90,13 @@ fn is_guarded(token: &Token) -> bool {
 
 fn flags(token: &Token) -> Option<u32> {
     unsafe extern "C" {
-        fn csops_audittoken(pid: libc::pid_t, what: libc::c_uint, out: *mut libc::c_void, size: libc::size_t, token: *const Token) -> libc::c_int;
+        fn csops_audittoken(
+            pid: libc::pid_t,
+            what: libc::c_uint,
+            out: *mut libc::c_void,
+            size: libc::size_t,
+            token: *const Token,
+        ) -> libc::c_int;
     }
     // The process id is the sixth of eight numbers.
     let pid = i32::from_ne_bytes(token[20..24].try_into().ok()?);
@@ -113,7 +119,8 @@ fn token(stream: &UnixStream) -> Option<Token> {
     let mut token = [0u8; 32];
     let mut size = token.len() as libc::socklen_t;
     // SAFETY: the buffer is as long as stated.
-    let result = unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERTOKEN, token.as_mut_ptr().cast(), &mut size) };
+    let result =
+        unsafe { libc::getsockopt(stream.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERTOKEN, token.as_mut_ptr().cast(), &mut size) };
     (result == 0 && size as usize == token.len()).then_some(token)
 }
 
@@ -143,7 +150,10 @@ mod tests {
     async fn a_program_without_the_guard_of_macos_is_not_accepted() {
         let any: SecRequirement = "!(anchor apple)".parse().unwrap();
         let (a, _b) = UnixStream::pair().unwrap();
-        assert!(App::known(&a, &any).is_some() && flags(&token(&a).unwrap()).is_some_and(|f| f & 1 != 0), "a signed program, whose state can be read");
+        assert!(
+            App::known(&a, &any).is_some() && flags(&token(&a).unwrap()).is_some_and(|f| f & 1 != 0),
+            "a signed program, whose state can be read"
+        );
         assert!(App::with(&a, &any).is_none(), "but tests are built without the hardened runtime");
     }
 
@@ -164,7 +174,12 @@ mod tests {
         let path = dir.path().join("s");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
         let other = std::os::unix::net::UnixStream::connect(&path).unwrap();
-        let child = std::process::Command::new("/bin/sh").args(["-c", text]).stdin(OwnedFd::from(other.try_clone().unwrap())).stdout(OwnedFd::from(other)).spawn().unwrap();
+        let child = std::process::Command::new("/bin/sh")
+            .args(["-c", text])
+            .stdin(OwnedFd::from(other.try_clone().unwrap()))
+            .stdout(OwnedFd::from(other))
+            .spawn()
+            .unwrap();
         (listener.accept().await.unwrap().0, child)
     }
 
@@ -194,7 +209,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::UnixListener::bind(dir.path().join("s")).unwrap();
         let other = std::os::unix::net::UnixStream::connect(dir.path().join("s")).unwrap();
-        let mut child = std::process::Command::new("/bin/sh").args(["-c", "echo one; exec /bin/sleep 5"]).stdout(OwnedFd::from(other.try_clone().unwrap())).spawn().unwrap();
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "echo one; exec /bin/sleep 5"])
+            .stdout(OwnedFd::from(other.try_clone().unwrap()))
+            .spawn()
+            .unwrap();
         let a = listener.accept().await.unwrap().0;
         wait().await;
         let app = App::known(&a, &sleep).unwrap();

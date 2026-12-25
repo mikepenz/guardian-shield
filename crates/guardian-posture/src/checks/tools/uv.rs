@@ -32,10 +32,18 @@ fn limit(mac: &Mac) -> io::Result<Option<String>> {
 }
 
 impl Check for UvAge {
-    fn id(&self) -> &'static str { "tools-uv-age" }
-    fn title(&self) -> &'static str { "New versions with uv" }
-    fn why(&self) -> &'static str { "uv writes this limit into every uv.lock and refuses lockfiles that were made without it, also on other computers. Guardian Shield makes new versions wait without that." }
-    fn applies(&self, mac: &Mac) -> bool { !matches!(limit(mac), Ok(None)) }
+    fn id(&self) -> &'static str {
+        "tools-uv-age"
+    }
+    fn title(&self) -> &'static str {
+        "New versions with uv"
+    }
+    fn why(&self) -> &'static str {
+        "uv writes this limit into every uv.lock and refuses lockfiles that were made without it, also on other computers. Guardian Shield makes new versions wait without that."
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        !matches!(limit(mac), Ok(None))
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let after = match limit(mac)?.as_deref().and_then(minutes) {

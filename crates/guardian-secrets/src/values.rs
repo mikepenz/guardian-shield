@@ -26,19 +26,49 @@ pub fn is_variable_name(name: &str) -> bool {
 
 /// Points at a secret that is kept somewhere else.
 fn is_reference(value: &str) -> bool {
-    value.starts_with("op://") || value.starts_with("pass://") || value.starts_with("$(") || value.starts_with('`') || value.contains("${") || value.strip_prefix('$').is_some_and(is_variable_name)
+    value.starts_with("op://")
+        || value.starts_with("pass://")
+        || value.starts_with("$(")
+        || value.starts_with('`')
+        || value.contains("${")
+        || value.strip_prefix('$').is_some_and(is_variable_name)
 }
 
 fn is_placeholder(value: &str) -> bool {
     let filler = |s: &str| s.chars().all(|c| matches!(c, 'x' | 'X' | '*' | '.' | '-' | '_'));
     let rest = forms::start(value).and_then(|p| value.strip_prefix(p)).unwrap_or(value);
     let around = |open: &str, close: &str| value.starts_with(open) && value.ends_with(close);
-    if filler(rest) || value.ends_with("...") || value.contains('…') || around("<", ">") || around("{{", "}}") || (value.len() > 2 && around("%", "%")) {
+    if filler(rest)
+        || value.ends_with("...")
+        || value.contains('…')
+        || around("<", ">")
+        || around("{{", "}}")
+        || (value.len() > 2 && around("%", "%"))
+    {
         return true;
     }
     let plain: String = value.chars().filter(|c| !matches!(c, '-' | '_' | ' ')).collect::<String>().to_ascii_lowercase();
     let yours = plain.starts_with("your") && ["token", "password", "secret", "key", "here"].iter().any(|w| plain.contains(w));
-    yours || ["changeme", "replaceme", "replacewith", "insert"].iter().any(|s| plain.starts_with(s)) || ["password", "secret", "token", "example", "dummy", "test", "none", "null", "nil", "true", "false", "todo", "fixme", "redacted", "placeholder"].contains(&plain.as_str())
+    yours
+        || ["changeme", "replaceme", "replacewith", "insert"].iter().any(|s| plain.starts_with(s))
+        || [
+            "password",
+            "secret",
+            "token",
+            "example",
+            "dummy",
+            "test",
+            "none",
+            "null",
+            "nil",
+            "true",
+            "false",
+            "todo",
+            "fixme",
+            "redacted",
+            "placeholder",
+        ]
+        .contains(&plain.as_str())
 }
 
 /// Worth reporting: not empty, not a reference and not a placeholder.
@@ -72,7 +102,10 @@ pub(crate) fn words(name: &str) -> Vec<String> {
 }
 
 /// Last words of names that say where a secret is or what it is called, not the secret.
-pub(crate) const ABOUT: &[&str] = &["id", "file", "path", "dir", "url", "uri", "name", "alias", "ttl", "expiry", "expires", "timeout", "type", "length", "sock", "endpoint", "regex", "prefix", "header"];
+pub(crate) const ABOUT: &[&str] = &[
+    "id", "file", "path", "dir", "url", "uri", "name", "alias", "ttl", "expiry", "expires", "timeout", "type", "length", "sock",
+    "endpoint", "regex", "prefix", "header",
+];
 
 /// What a name says is in it.
 fn kind_by_name(name: &str) -> Option<Kind> {

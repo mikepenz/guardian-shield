@@ -20,7 +20,13 @@ pub enum Target {
 }
 
 /// The first request decides for its connection: tools ask one server for packages, or for something else.
-pub async fn route<S>(mut stream: S, target: Target, store: &guardian_core::Store, known: &Repositories, origin: Arc<dyn Origin>) -> Result<(), Error>
+pub async fn route<S>(
+    mut stream: S,
+    target: Target,
+    store: &guardian_core::Store,
+    known: &Repositories,
+    origin: Arc<dyn Origin>,
+) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -60,10 +66,21 @@ where
         let text = Reason::Insecure.explain(name, &what, &version, now());
         let (project, tool) = origin.resolve();
         guardian_log::info!(package, version, ecosystem = eco, host, project, tool, "blocked without encryption");
-        store.record(Event { at: now(), eco, package, version, result: Reason::Insecure.id(), detail: host.into(), project, tool, ..Default::default() });
+        store.record(Event {
+            at: now(),
+            eco,
+            package,
+            version,
+            result: Reason::Insecure.id(),
+            detail: host.into(),
+            project,
+            tool,
+            ..Default::default()
+        });
         let body = serde_json::json!({ "error": text }).to_string();
         // Gradle shows only the status line, others only the content.
-        let head = format!("HTTP/1.1 403 {text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+        let head =
+            format!("HTTP/1.1 403 {text}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
         stream.write_all(format!("{head}{body}").as_bytes()).await?;
         return Ok(stream.shutdown().await?);
     }
@@ -134,7 +151,9 @@ mod tests {
         ] {
             assert_eq!(request(text), expected.map(|(host, port, path)| Asked { host, port, path }), "{text}");
         }
-        for (start, http) in [("", true), ("GE", true), ("GET /a", true), ("M-SEARCH * ", true), ("SSH-2.0-x", false), ("\x16\x03", false), ("get /", false)] {
+        for (start, http) in
+            [("", true), ("GE", true), ("GET /a", true), ("M-SEARCH * ", true), ("SSH-2.0-x", false), ("\x16\x03", false), ("get /", false)]
+        {
             assert_eq!(is_http(start.as_bytes()), http, "{start}");
         }
     }

@@ -1,7 +1,9 @@
 //! Takes Guardian Shield off this Mac. Until the administrator agrees, everything can be put back, and is, if the person
 //! cancels. After that nothing stops halfway: what macOS does not let go of is told at the end.
 
-use crate::{Result, as_admin, bridge, container, home, install_container, session, setup_apply, setup_undo, switch, tools, write_commit_check};
+use crate::{
+    Result, as_admin, bridge, container, home, install_container, session, setup_apply, setup_undo, switch, tools, write_commit_check,
+};
 use guardian_setup::{State, git_hook, service, skill::Skill};
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +21,11 @@ const ID: &str = "com.mikepenz.guardianshield";
 fn traces(home: &Path) -> Vec<PathBuf> {
     let library = home.join("Library");
     let mut all: Vec<_> = ["Application Support", "Caches", "WebKit", "HTTPStorages"].iter().map(|f| library.join(f).join(ID)).collect();
-    all.extend([library.join("Logs/Guardian Shield"), library.join(format!("Preferences/{ID}.plist")), library.join(format!("Saved Application State/{ID}.savedState"))]);
+    all.extend([
+        library.join("Logs/Guardian Shield"),
+        library.join(format!("Preferences/{ID}.plist")),
+        library.join(format!("Saved Application State/{ID}.savedState")),
+    ]);
     all
 }
 
@@ -47,7 +53,10 @@ pub async fn uninstall() -> Result<Value> {
     switch(false).await?;
     GONE.store(true, Ordering::Release);
     let removed = match write_commit_check(None).and_then(|()| setup_undo()) {
-        Ok(()) if service::is_installed() => as_admin("service remove without-person", "Guardian Shield removes its background service, with its history and settings.").await,
+        Ok(()) if service::is_installed() => {
+            as_admin("service remove without-person", "Guardian Shield removes its background service, with its history and settings.")
+                .await
+        }
         done => done,
     };
     if let Err(e) = removed {
@@ -58,7 +67,9 @@ pub async fn uninstall() -> Result<Value> {
             if connected && let Err(e) = setup_apply(None) {
                 guardian_log::error!("the tools could not be connected again: {e}");
             }
-            if hooked.is_some() && let Err(e) = write_commit_check(hooked) {
+            if hooked.is_some()
+                && let Err(e) = write_commit_check(hooked)
+            {
                 guardian_log::error!("the check before commits could not be turned on again: {e}");
             }
             if stands_in && let Err(e) = install_container() {
@@ -73,7 +84,8 @@ pub async fn uninstall() -> Result<Value> {
     }
     session();
     let mut left = Vec::new();
-    let done = tauri::async_runtime::spawn_blocking(|| service::trust_only(&[]).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
+    let done =
+        tauri::async_runtime::spawn_blocking(|| service::trust_only(&[]).map_err(|e| e.to_string())).await.map_err(|e| e.to_string())?;
     note(&mut left, "certificate", done);
     note(&mut left, "extension", bridge::call("remove-extension", "").await.map(drop));
     note(&mut left, "login", bridge::call("login", "off").await.map(drop));

@@ -11,7 +11,13 @@ use guardian_registry::{ALL, Registry};
 use security_framework::os::macos::keychain::SecKeychain;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fmt, path::PathBuf, sync::{Arc, Mutex}, time::Duration};
+use std::{
+    collections::HashMap,
+    fmt,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 /// How someone wants to sign in.
 #[derive(Deserialize, Debug)]
@@ -20,8 +26,13 @@ pub enum Login {
     /// The way that is saved already.
     Keep,
     None,
-    Token { token: Hidden },
-    Password { user: String, password: Hidden },
+    Token {
+        token: Hidden,
+    },
+    Password {
+        user: String,
+        password: Hidden,
+    },
 }
 
 /// Text that never gets into a log.
@@ -156,7 +167,9 @@ impl Mirrors {
             let s = saved(&self.store, r.hosts[0])?;
             let url = s.as_ref().map(|s| s.url.clone());
             let s = s.unwrap_or_else(|| Saved { login: "none".into(), ..Default::default() });
-            Ok(json!({ "ecosystem": eco, "registry": r.hosts[0], "name": r.name, "url": url, "login": s.login, "user": s.user, "error": errors.get(r.hosts[0]) }))
+            Ok(
+                json!({ "ecosystem": eco, "registry": r.hosts[0], "name": r.name, "url": url, "login": s.login, "user": s.user, "error": errors.get(r.hosts[0]) }),
+            )
         };
         let mut rows = Vec::new();
         for (eco, r) in registries() {
@@ -182,15 +195,23 @@ impl Mirrors {
         let plain = Mirror::new(url, None)?;
         let before = saved(&self.store, registry)?.unwrap_or_default();
         let (header, saved) = match login {
-            Login::Keep if matches!(before.login.as_str(), "token" | "password") => (Some(read(&*self.secrets, registry, &plain)?), Saved { url: url.into(), ..before }),
+            Login::Keep if matches!(before.login.as_str(), "token" | "password") => {
+                (Some(read(&*self.secrets, registry, &plain)?), Saved { url: url.into(), ..before })
+            }
             Login::Keep | Login::None => (None, Saved { url: url.into(), login: "none".into(), user: String::new() }),
-            Login::Token { token } => (Some(bearer(token.0.trim())?), Saved { url: url.into(), login: "token".into(), user: String::new() }),
-            Login::Password { user, password } => (Some(basic(user.trim(), &password.0)?), Saved { url: url.into(), login: "password".into(), user: user.trim().into() }),
+            Login::Token { token } => {
+                (Some(bearer(token.0.trim())?), Saved { url: url.into(), login: "token".into(), user: String::new() })
+            }
+            Login::Password { user, password } => {
+                (Some(basic(user.trim(), &password.0)?), Saved { url: url.into(), login: "password".into(), user: user.trim().into() })
+            }
         };
         // Everything is checked before anything changes.
         let mirror = Mirror::new(url, header.as_deref())?;
         match header {
-            Some(header) => self.secrets.set(registry, &serde_json::to_vec(&Secret { host: plain.server().into(), header: Hidden(header) })?)?,
+            Some(header) => {
+                self.secrets.set(registry, &serde_json::to_vec(&Secret { host: plain.server().into(), header: Hidden(header) })?)?
+            }
             None => self.secrets.delete(registry)?,
         }
         let how = match saved.login.as_str() {
@@ -216,7 +237,9 @@ impl Mirrors {
 
 /// The login for a mirror, if it was entered for this server.
 fn read(secrets: &dyn Secrets, registry: &str, mirror: &Mirror) -> Result<String, Error> {
-    let secret: Secret = serde_json::from_slice(&secrets.get(registry)?.ok_or("The saved login is gone from the keychain. Enter it again.")?).map_err(|_| "The saved login cannot be read. Enter it again.")?;
+    let secret: Secret =
+        serde_json::from_slice(&secrets.get(registry)?.ok_or("The saved login is gone from the keychain. Enter it again.")?)
+            .map_err(|_| "The saved login cannot be read. Enter it again.")?;
     if !secret.host.eq_ignore_ascii_case(mirror.server()) {
         return Err("The saved login is for another server. Enter it again.".into());
     }
@@ -274,7 +297,13 @@ mod tests {
 
         let m = open();
         assert!(row(&m)["url"].is_null() && list(&store).unwrap().is_empty());
-        for (url, login) in [("http://nexus.example.com", token()), ("https://a:b@nexus.example.com", token()), (URL, Login::Token { token: Hidden(" ".into()) }), (URL, Login::Token { token: Hidden("a\nb".into()) }), (URL, Login::Password { user: "a:b".into(), password: Hidden("x".into()) })] {
+        for (url, login) in [
+            ("http://nexus.example.com", token()),
+            ("https://a:b@nexus.example.com", token()),
+            (URL, Login::Token { token: Hidden(" ".into()) }),
+            (URL, Login::Token { token: Hidden("a\nb".into()) }),
+            (URL, Login::Password { user: "a:b".into(), password: Hidden("x".into()) }),
+        ] {
             assert!(m.set(NPM, Some(url), login).is_err(), "{url}");
         }
         assert!(row(&m)["url"].is_null() && vault.0.lock().unwrap().is_empty(), "a refused change changes nothing");
@@ -284,7 +313,10 @@ mod tests {
         m.set(NPM, Some("https://NEXUS.example.com/other"), Login::Keep).unwrap();
         assert!(m.set(NPM, Some("https://evil.example.com/npm"), Login::Keep).is_err());
         let after = row(&open());
-        assert_eq!((after["url"].as_str(), after["login"].as_str(), after["error"].is_null()), (Some("https://NEXUS.example.com/other"), Some("token"), true));
+        assert_eq!(
+            (after["url"].as_str(), after["login"].as_str(), after["error"].is_null()),
+            (Some("https://NEXUS.example.com/other"), Some("token"), true)
+        );
 
         m.set("pypi.org", Some(URL), Login::Password { user: "me".into(), password: Hidden("s3cret".into()) }).unwrap();
         assert!(String::from_utf8(vault.get("pypi.org").unwrap().unwrap()).unwrap().contains("Basic bWU6czNjcmV0"));
@@ -297,7 +329,9 @@ mod tests {
 
         // A changed address in the database gets no login.
         store.set_state(&key("pypi.org"), r#"{"url":"https://evil.example.com","login":"password","user":"me"}"#).unwrap();
-        assert!(open().all().unwrap().as_array().unwrap().iter().any(|r| r["error"].as_str().is_some_and(|e| e.contains("another server"))));
+        assert!(
+            open().all().unwrap().as_array().unwrap().iter().any(|r| r["error"].as_str().is_some_and(|e| e.contains("another server")))
+        );
 
         m.set(NPM, None, Login::Keep).unwrap();
         assert!(row(&open())["url"].is_null() && vault.get(NPM).unwrap().is_none());

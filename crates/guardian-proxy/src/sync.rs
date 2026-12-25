@@ -59,7 +59,8 @@ impl Sync {
         loop {
             // What is kept of a record changed, so do not wait for the next round.
             let old = ALL.iter().any(|e| !self.complete(*e));
-            let last = if old { 0 } else { self.store.state("osv_checked").ok().flatten().and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) };
+            let last =
+                if old { 0 } else { self.store.state("osv_checked").ok().flatten().and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) };
             // The clock was wrong then.
             let last = if last > now() { 0 } else { last };
             // Short steps, so that a changed setting, or time spent asleep, counts soon.
@@ -122,7 +123,8 @@ impl Sync {
         let etag = if seen.is_some() { self.store.state(&tag_key)? } else { None };
         let mut size = 32 << 10;
         let (ids, newest, tag) = loop {
-            let mut request = Request::get(format!("https://{HOST}/{}/modified_id.csv", eco.osv())).header(header::RANGE, format!("bytes=0-{}", size - 1));
+            let mut request = Request::get(format!("https://{HOST}/{}/modified_id.csv", eco.osv()))
+                .header(header::RANGE, format!("bytes=0-{}", size - 1));
             if let Some(e) = &etag {
                 request = request.header(header::IF_NONE_MATCH, e);
             }
@@ -132,7 +134,11 @@ impl Sync {
             }
             // The whole file is there when it is smaller than the part we asked for.
             let whole = match r.status() {
-                StatusCode::PARTIAL_CONTENT => r.headers().get(header::CONTENT_RANGE).and_then(|c| c.to_str().ok()?.rsplit('/').next()?.parse::<usize>().ok()).is_some_and(|n| n <= size),
+                StatusCode::PARTIAL_CONTENT => r
+                    .headers()
+                    .get(header::CONTENT_RANGE)
+                    .and_then(|c| c.to_str().ok()?.rsplit('/').next()?.parse::<usize>().ok())
+                    .is_some_and(|n| n <= size),
                 StatusCode::OK => true,
                 s => return Err(format!("the change list answered {s}").into()),
             };

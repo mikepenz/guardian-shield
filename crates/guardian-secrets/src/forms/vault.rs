@@ -2,6 +2,9 @@
 
 use super::*;
 
-pub(super) const ISSUER: Issuer = Issuer::stops("HashiCorp Vault", &[Form::token("Vault token", &["hvs.", "hvb.", "hvr."], is_url_safe, |t| {
-    (long(t.rest, 24) && t.alone()).then_some(t.rest.len() >= 60)
-})]);
+pub(super) const ISSUER: Issuer = Issuer::stops(
+    "HashiCorp Vault",
+    &[Form::token("Vault token", &["hvs.", "hvb.", "hvr."], is_url_safe, |t| {
+        (long(t.rest, 24) && t.alone()).then_some(t.rest.len() >= 60)
+    })],
+);

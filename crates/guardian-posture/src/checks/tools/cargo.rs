@@ -1,7 +1,11 @@
 //! Cargo. Build scripts always run there, so the wait before new versions is what helps.
 
 use super::wait;
-use crate::{Check, Mac, Outcome, early::{Early, Release}, edit::{Edit, Form}};
+use crate::{
+    Check, Mac, Outcome,
+    early::{Early, Release},
+    edit::{Edit, Form},
+};
 use guardian_format::{Settings, toml};
 use std::io;
 
@@ -23,7 +27,12 @@ fn minutes(value: &str) -> io::Result<f64> {
         "" if count == "0" => Some(0.0),
         _ => None,
     };
-    count.parse::<f64>().ok().zip(factor).map(|(c, f)| c * f).ok_or_else(|| io::Error::other("the minimum publish age is not a length of time"))
+    count
+        .parse::<f64>()
+        .ok()
+        .zip(factor)
+        .map(|(c, f)| c * f)
+        .ok_or_else(|| io::Error::other("the minimum publish age is not a length of time"))
 }
 
 fn settings(mac: &Mac) -> io::Result<Settings> {
@@ -44,14 +53,25 @@ fn age(settings: &Settings) -> io::Result<f64> {
 }
 
 impl Check for CargoAge {
-    fn id(&self) -> &'static str { "tools-cargo-age" }
-    fn title(&self) -> &'static str { "New versions with Cargo" }
-    fn why(&self) -> &'static str { wait::WHY }
-    fn applies(&self, mac: &Mac) -> bool { FILES.iter().any(|f| mac.has(f)) || mac.program("cargo").is_some() }
+    fn id(&self) -> &'static str {
+        "tools-cargo-age"
+    }
+    fn title(&self) -> &'static str {
+        "New versions with Cargo"
+    }
+    fn why(&self) -> &'static str {
+        wait::WHY
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        FILES.iter().any(|f| mac.has(f)) || mac.program("cargo").is_some()
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let settings = settings(mac)?;
-        let fix = format!("In ~/.cargo/config.toml, add global-min-publish-age = \"{}\" under [registry]. It needs Cargo 1.100 or newer.", wait::days(mac));
+        let fix = format!(
+            "In ~/.cargo/config.toml, add global-min-publish-age = \"{}\" under [registry]. It needs Cargo 1.100 or newer.",
+            wait::days(mac)
+        );
         let age = age(&settings)?;
         if age > 0.0 && settings.get("resolver.incompatible-publish-age") == Some("allow") {
             return Outcome::weak(
@@ -96,7 +116,8 @@ mod tests {
         ] {
             assert_eq!(Person::with(&[("me/.cargo/config.toml", text)]).check(id).unwrap().0, wanted, "{text}");
         }
-        let both = Person::with(&[("me/.cargo/config", ""), ("me/.cargo/config.toml", "[registry]\nglobal-min-publish-age = \"7 days\"\n")]);
+        let both =
+            Person::with(&[("me/.cargo/config", ""), ("me/.cargo/config.toml", "[registry]\nglobal-min-publish-age = \"7 days\"\n")]);
         assert_eq!(both.check(id).unwrap().0, Weak, "Cargo reads the older name first");
     }
 }

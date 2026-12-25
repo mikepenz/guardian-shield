@@ -85,7 +85,15 @@ mod tests {
     #[test]
     fn finds_install_scripts_that_are_all_allowed() {
         let id = "tools-npm-scripts";
-        for (user, wanted) in [("", Good), ("dangerously-allow-all-scripts=false", Good), ("dangerously-allow-all-scripts=true", Bad), ("dangerously-allow-all-scripts", Bad), ("; dangerously-allow-all-scripts=true", Good), ("dangerously-allow-all-scripts=true\nignore-scripts=true", Good), ("allow-scripts=esbuild", Good)] {
+        for (user, wanted) in [
+            ("", Good),
+            ("dangerously-allow-all-scripts=false", Good),
+            ("dangerously-allow-all-scripts=true", Bad),
+            ("dangerously-allow-all-scripts", Bad),
+            ("; dangerously-allow-all-scripts=true", Good),
+            ("dangerously-allow-all-scripts=true\nignore-scripts=true", Good),
+            ("allow-scripts=esbuild", Good),
+        ] {
             assert_eq!(check("12.1.0", user, id).0, wanted, "{user}");
         }
     }
@@ -93,7 +101,14 @@ mod tests {
     #[test]
     fn finds_how_long_npm_waits() {
         let id = "tools-npm-age";
-        for (user, wanted) in [("", Weak), ("min-release-age=0", Weak), ("min-release-age=null", Weak), ("min-release-age=0.5", Weak), ("min-release-age=3", Weak), ("min-release-age=7", Good)] {
+        for (user, wanted) in [
+            ("", Weak),
+            ("min-release-age=0", Weak),
+            ("min-release-age=null", Weak),
+            ("min-release-age=0.5", Weak),
+            ("min-release-age=3", Weak),
+            ("min-release-age=7", Good),
+        ] {
             assert_eq!(check("12.1.0", user, id).0, wanted, "{user}");
         }
         assert_eq!(check("12.1.0", "min-release-age=9", id).1, "npm takes a version only 9 days after it is published.");
@@ -105,7 +120,15 @@ mod tests {
     #[test]
     fn finds_connections_without_protection() {
         let id = "tools-npm-connection";
-        for (user, wanted) in [("", Good), ("registry=https://a.test/", Good), ("registry=http://localhost:4873/", Good), ("strict-ssl=false", Bad), ("registry=http://a.test/", Bad), ("@me:registry=http://a.test/", Bad), ("//a.test/:_authToken=x", Good)] {
+        for (user, wanted) in [
+            ("", Good),
+            ("registry=https://a.test/", Good),
+            ("registry=http://localhost:4873/", Good),
+            ("strict-ssl=false", Bad),
+            ("registry=http://a.test/", Bad),
+            ("@me:registry=http://a.test/", Bad),
+            ("//a.test/:_authToken=x", Good),
+        ] {
             assert_eq!(check("12.1.0", user, id).0, wanted, "{user}");
         }
     }

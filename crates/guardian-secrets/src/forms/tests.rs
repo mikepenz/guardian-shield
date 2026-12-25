@@ -1,7 +1,10 @@
 //! Every token here is made up, and built from parts so that nothing in this file looks like one.
 
 use super::*;
-use base64::{Engine, engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 
 /// Random-looking letters and digits.
 const RANDOM: &str = "Qz7vK9mWp2Rt4Yb8Nc3Hd6Jf1Ls5Xg0TeVw3nP8kZq1Mx6Bd9Ty2Rh7Fj4Gs0Lc5Ua";
@@ -81,7 +84,13 @@ fn pem(sort: &str) -> String {
 /// Of each form: what it is called, whether it stops a commit, one that is one and one that only nearly is.
 fn cases() -> Vec<(&'static str, bool, String, String)> {
     let (github, aws, azure, google) = ("GitHub token", "AWS access key", "Azure key", "Google OAuth token");
-    let putty = |lines: &str| format!("PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPublic-Lines: 1\n{}\n{lines}: 1\n{}\nPrivate-MAC: ab", run(44), run(44));
+    let putty = |lines: &str| {
+        format!(
+            "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nPublic-Lines: 1\n{}\n{lines}: 1\n{}\nPrivate-MAC: ab",
+            run(44),
+            run(44)
+        )
+    };
     let account = format!("{}-{}-{}-{}-{}", run(6), run(11), run(5), run(5), run(5)).to_uppercase();
     vec![
         (github, true, checked(), format!("ghp_{}", run(30))),
@@ -103,7 +112,12 @@ fn cases() -> Vec<(&'static str, bool, String, String)> {
         ("Slack token", true, format!("xoxb-123456789012-123456789012-{}", run(24)), format!("xoxb-{}", run(40))),
         ("Slack token", true, format!("xoxe.xoxp-1-{}", run(70)), format!("xoxe-{}", run(20))),
         ("Slack token", true, format!("xoxd-{}%2F{}", run(40), run(30)), format!("xoxd-{}", run(20))),
-        ("Slack webhook", true, format!("https://hooks.slack.com/services/T{}/B{}/{}", run(10), run(10), run(24)), "https://hooks.slack.com/services/T000/B000".into()),
+        (
+            "Slack webhook",
+            true,
+            format!("https://hooks.slack.com/services/T{}/B{}/{}", run(10), run(10), run(24)),
+            "https://hooks.slack.com/services/T000/B000".into(),
+        ),
         ("Stripe key", true, format!("sk_live_{}", run(40)), format!("sk_live_{}", run(10))),
         ("Stripe key", true, format!("sk_org_live_{}", run(40)), format!("sk_org_live_{}", run(10))),
         ("Stripe test key", false, format!("sk_test_{}", run(30)), format!("sk_test_{}", run(10))),
@@ -120,7 +134,12 @@ fn cases() -> Vec<(&'static str, bool, String, String)> {
         (azure, true, format!("{}JQQJ9{}", run(52), run(27)), format!("{}JQQJ9{}", run(50), run(27))),
         ("Azure client secret", true, format!("{}7Q~{}", run(3), run(34)), format!("{}7Q~{}", run(3), run(20))),
         (azure, true, format!("AccountName=x;AccountKey={}==", run(86)), format!("AccountKey={}", run(40))),
-        (azure, true, format!("Endpoint=sb://x.servicebus.windows.net/;SharedAccessKey={}=", run(43)), format!("SharedAccessKey={}=", run(43))),
+        (
+            azure,
+            true,
+            format!("Endpoint=sb://x.servicebus.windows.net/;SharedAccessKey={}=", run(43)),
+            format!("SharedAccessKey={}=", run(43)),
+        ),
         ("npm token", true, with_checksum("npm_"), format!("npm_{}", run(20))),
         ("PyPI token", true, format!("pypi-AgE{}", run(90)), format!("pypi-{}", run(90))),
         ("crates.io token", true, format!("cio{}", run(32)), format!("cio{}", run(31))),
@@ -147,7 +166,12 @@ fn cases() -> Vec<(&'static str, bool, String, String)> {
         ("Netlify token", true, format!("nfp_{}", run(40)), format!("nfp_{}", run(20))),
         ("Supabase secret key", true, format!("sb_secret_{}", run(31)), format!("sb_secret_{}", run(10))),
         ("Supabase token", true, format!("sbp_{}", hex(40)), format!("sbp_{}", hex(30))),
-        ("Supabase service key", true, signed(r#"{"iss":"supabase","role":"service_role"}"#), signed(r#"{"iss":"supabase","role":"anon"}"#)),
+        (
+            "Supabase service key",
+            true,
+            signed(r#"{"iss":"supabase","role":"service_role"}"#),
+            signed(r#"{"iss":"supabase","role":"anon"}"#),
+        ),
         ("signed web token", false, signed(r#"{"sub":"7","exp":4102444800}"#), signed(r#"{"sub":"7","exp":1}"#)),
         ("PlanetScale token", true, format!("pscale_tkn_{}", run(43)), format!("pscale_tkn_{}", run(10))),
         ("Neon key", true, format!("napi_{}", run(64)), format!("napi_{}", run(30))),
@@ -197,7 +221,12 @@ fn cases() -> Vec<(&'static str, bool, String, String)> {
         ("Square token", true, format!("sq0atp-{}", run(22)), format!("sq0atp-{}", run(10))),
         ("Plaid token", true, format!("access-production-{}", id()), "access-production-eu".into()),
         ("Plaid test token", false, format!("access-sandbox-{}", id()), "access-sandbox-test".into()),
-        ("Discord webhook", true, format!("https://discord.com/api/webhooks/123456789012345678/{}", run(68)), format!("https://discord.com/api/webhooks/123/{}", run(68))),
+        (
+            "Discord webhook",
+            true,
+            format!("https://discord.com/api/webhooks/123456789012345678/{}", run(68)),
+            format!("https://discord.com/api/webhooks/123/{}", run(68)),
+        ),
         ("Contentful token", true, format!("CFPAT-{}", run(43)), format!("CFPAT-{}", run(10))),
         ("Mapbox secret token", true, format!("sk.eyJ1{}.{}", run(40), run(22)), format!("pk.eyJ1{}.{}", run(40), run(22))),
         ("Mapbox temporary token", false, format!("tk.eyJ1{}.{}", run(40), run(22)), format!("tk.eyJ1{}", run(40))),
@@ -213,8 +242,18 @@ fn cases() -> Vec<(&'static str, bool, String, String)> {
         ("private key", true, STANDARD.encode(pem("PRIVATE ")), STANDARD.encode(pem("PUBLIC "))),
         ("private key", true, putty("Private-Lines"), putty("More-Lines")),
         ("age secret key", true, age_key(), format!("AGE-SECRET-KEY-1{}", &age_key()[16..60])),
-        ("password in an address", false, format!("postgres://app:{}@db.prod.internal:5432/main", run(12)), format!("postgres://app:{}@localhost:5432/main", run(12))),
-        ("password in an address", false, format!("https://ci:{}@git.acme.io/repo.git", run(12)), "https://ci:${CI_PASSWORD}@git.acme.io/repo.git".into()),
+        (
+            "password in an address",
+            false,
+            format!("postgres://app:{}@db.prod.internal:5432/main", run(12)),
+            format!("postgres://app:{}@localhost:5432/main", run(12)),
+        ),
+        (
+            "password in an address",
+            false,
+            format!("https://ci:{}@git.acme.io/repo.git", run(12)),
+            "https://ci:${CI_PASSWORD}@git.acme.io/repo.git".into(),
+        ),
     ]
 }
 

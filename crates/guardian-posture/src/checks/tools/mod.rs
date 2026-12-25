@@ -61,10 +61,22 @@ mod tests {
             ("bin/mvn", ""),
             ("bin/gradle", ""),
             ("bin/pnpm", ""),
-            ("me/.npmrc", "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\n"),
-            ("me/.config/pip/pip.conf", "[global]\ntrusted-host = SECRET@pypi.corp.test\nextra-index-url = https://SECRET:SECRET@pypi.corp.test/SECRET\n https://SECRET#@b.test/\nindex-url=https://SECRET@c.test\n"),
-            ("me/.m2/settings.xml", "<settings><servers><server><password>SECRET</password></server></servers><mirrors><mirror><id>SECRET</id><url>http://SECRET:SECRET@mvn.corp.test/SECRET</url></mirror></mirrors></settings>"),
-            ("me/.gradle/init.gradle", "maven { url 'http://SECRET@gradle.corp.test/SECRET'; allowInsecureProtocol = true; password 'SECRET' }"),
+            (
+                "me/.npmrc",
+                "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\n",
+            ),
+            (
+                "me/.config/pip/pip.conf",
+                "[global]\ntrusted-host = SECRET@pypi.corp.test\nextra-index-url = https://SECRET:SECRET@pypi.corp.test/SECRET\n https://SECRET#@b.test/\nindex-url=https://SECRET@c.test\n",
+            ),
+            (
+                "me/.m2/settings.xml",
+                "<settings><servers><server><password>SECRET</password></server></servers><mirrors><mirror><id>SECRET</id><url>http://SECRET:SECRET@mvn.corp.test/SECRET</url></mirror></mirrors></settings>",
+            ),
+            (
+                "me/.gradle/init.gradle",
+                "maven { url 'http://SECRET@gradle.corp.test/SECRET'; allowInsecureProtocol = true; password 'SECRET' }",
+            ),
             ("me/.gradle/gradle.properties", "org.gradle.dependency.verification=SECRET\ntoken=SECRET\n"),
             ("me/.yarnrc.yml", "npmAuthToken: SECRET\nenableScripts: SECRET\nnpmMinimalAgeGate: SECRET\n"),
             ("me/.config/uv/uv.toml", "exclude-newer = \"SECRET\"\n"),
@@ -109,12 +121,47 @@ mod tests {
             ("yarn", yarn("4.2.0"), "tools-yarn-age", ".yarnrc.yml", "", None),
             ("yarn", yarn("4.2.0"), "tools-yarn-scripts", ".yarnrc.yml", "enableScripts: true\n", Some("enableScripts: false\n")),
             ("yarn", yarn("1.22.22"), "tools-yarn-scripts", ".yarnrc", "# mine\n", Some("# mine\nignore-scripts true\n")),
-            ("bun", String::new(), "tools-bun-age", ".bunfig.toml", "[install]\nexact = true\n", Some("[install]\nminimumReleaseAge = 604800\nexact = true\n")),
-            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[net]\nretry = 2\n", Some("[net]\nretry = 2\n\n[registry]\nglobal-min-publish-age = \"7 days\"\n")),
+            (
+                "bun",
+                String::new(),
+                "tools-bun-age",
+                ".bunfig.toml",
+                "[install]\nexact = true\n",
+                Some("[install]\nminimumReleaseAge = 604800\nexact = true\n"),
+            ),
+            (
+                "cargo",
+                String::new(),
+                "tools-cargo-age",
+                ".cargo/config.toml",
+                "[net]\nretry = 2\n",
+                Some("[net]\nretry = 2\n\n[registry]\nglobal-min-publish-age = \"7 days\"\n"),
+            ),
             ("cargo", String::new(), "tools-cargo-age", ".cargo/config", "[registries.crates-io]\nmin-publish-age = \"0\"\n", None),
-            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[registry]\nglobal-min-publish-age = \"8 days\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Some("[registry]\nglobal-min-publish-age = \"8 days\"\n[resolver]\n")),
-            ("cargo", String::new(), "tools-cargo-age", ".cargo/config.toml", "[registry]\nglobal-min-publish-age = \"5 hours\"\n[resolver]\nincompatible-publish-age = \"allow\"\n", Some("[registry]\nglobal-min-publish-age = \"7 days\"\n[resolver]\n")),
-            ("gradle", String::new(), "tools-gradle-verification", ".gradle/gradle.properties", "a=b\norg.gradle.dependency.verification=off\n", Some("a=b\n")),
+            (
+                "cargo",
+                String::new(),
+                "tools-cargo-age",
+                ".cargo/config.toml",
+                "[registry]\nglobal-min-publish-age = \"8 days\"\n[resolver]\nincompatible-publish-age = \"allow\"\n",
+                Some("[registry]\nglobal-min-publish-age = \"8 days\"\n[resolver]\n"),
+            ),
+            (
+                "cargo",
+                String::new(),
+                "tools-cargo-age",
+                ".cargo/config.toml",
+                "[registry]\nglobal-min-publish-age = \"5 hours\"\n[resolver]\nincompatible-publish-age = \"allow\"\n",
+                Some("[registry]\nglobal-min-publish-age = \"7 days\"\n[resolver]\n"),
+            ),
+            (
+                "gradle",
+                String::new(),
+                "tools-gradle-verification",
+                ".gradle/gradle.properties",
+                "a=b\norg.gradle.dependency.verification=off\n",
+                Some("a=b\n"),
+            ),
         ] {
             let mut files = if json.is_empty() { vec![(format!("bin/{tool}"), "")] } else { package(tool, &json).to_vec() };
             if !json.is_empty() {
@@ -132,14 +179,30 @@ mod tests {
     #[test]
     fn every_tool_gets_the_wait_that_the_person_chose() {
         let me = Person::with(&[
-            ("bin/npm", "->../npm/bin/cli.js"), ("npm/bin/cli.js", ""), ("npm/package.json", r#"{"name":"npm","version":"12.2.3"}"#),
-            ("bin/pnpm", "->../pnpm/bin/cli.js"), ("pnpm/bin/cli.js", ""), ("pnpm/package.json", r#"{"name":"pnpm","version":"11.1.0"}"#),
-            ("bin/yarn", "->../yarn/bin/cli.js"), ("yarn/bin/cli.js", ""), ("yarn/package.json", r#"{"name":"yarn","version":"4.16.0"}"#),
-            ("bin/bun", ""), ("bin/cargo", ""),
+            ("bin/npm", "->../npm/bin/cli.js"),
+            ("npm/bin/cli.js", ""),
+            ("npm/package.json", r#"{"name":"npm","version":"12.2.3"}"#),
+            ("bin/pnpm", "->../pnpm/bin/cli.js"),
+            ("pnpm/bin/cli.js", ""),
+            ("pnpm/package.json", r#"{"name":"pnpm","version":"11.1.0"}"#),
+            ("bin/yarn", "->../yarn/bin/cli.js"),
+            ("yarn/bin/cli.js", ""),
+            ("yarn/package.json", r#"{"name":"yarn","version":"4.16.0"}"#),
+            ("bin/bun", ""),
+            ("bin/cargo", ""),
         ]);
         for (days, lines) in [
             (1, ["min-release-age=1", "", "", "minimumReleaseAge = 86400", "global-min-publish-age = \"1 day\""]),
-            (14, ["min-release-age=14", "minimumReleaseAge: 20160", "npmMinimalAgeGate: 20160", "minimumReleaseAge = 1209600", "global-min-publish-age = \"14 days\""]),
+            (
+                14,
+                [
+                    "min-release-age=14",
+                    "minimumReleaseAge: 20160",
+                    "npmMinimalAgeGate: 20160",
+                    "minimumReleaseAge = 1209600",
+                    "global-min-publish-age = \"14 days\"",
+                ],
+            ),
         ] {
             let found = look(&Mac { wait: days, ..me.mac() }, GROUP);
             for (tool, line) in ["npm", "pnpm", "yarn", "bun", "cargo"].into_iter().zip(lines) {

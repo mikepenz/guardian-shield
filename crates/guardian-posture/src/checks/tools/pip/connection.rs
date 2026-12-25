@@ -6,10 +6,18 @@ use std::io;
 pub struct PipConnection;
 
 impl Check for PipConnection {
-    fn id(&self) -> &'static str { "tools-pip-connection" }
-    fn title(&self) -> &'static str { "Certificate checks of pip" }
-    fn why(&self) -> &'static str { "For a trusted host, someone on the network can swap the packages you download." }
-    fn applies(&self, mac: &Mac) -> bool { Pip::there(mac) }
+    fn id(&self) -> &'static str {
+        "tools-pip-connection"
+    }
+    fn title(&self) -> &'static str {
+        "Certificate checks of pip"
+    }
+    fn why(&self) -> &'static str {
+        "For a trusted host, someone on the network can swap the packages you download."
+    }
+    fn applies(&self, mac: &Mac) -> bool {
+        Pip::there(mac)
+    }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
         let pip = Pip::read(mac)?;

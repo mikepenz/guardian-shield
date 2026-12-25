@@ -40,7 +40,11 @@ impl Seal for Sum {
         self.0.update(data);
     }
     fn finish(self: Box<Self>) -> Result<(), Failure> {
-        if self.0.finish().as_ref() == self.1 { Ok(()) } else { Err(Failure { result: Reason::BadSignature.id(), detail: "checksum".into() }) }
+        if self.0.finish().as_ref() == self.1 {
+            Ok(())
+        } else {
+            Err(Failure { result: Reason::BadSignature.id(), detail: "checksum".into() })
+        }
     }
 }
 
@@ -140,7 +144,11 @@ impl Checked {
                     if let Some(done) = self.done.take() {
                         done(outcome, self.size);
                     }
-                    return Poll::Ready(if ok { self.held.take().map(|h| Ok(Frame::data(h))) } else { Some(Err("the file is not the one that was published".into())) });
+                    return Poll::Ready(if ok {
+                        self.held.take().map(|h| Ok(Frame::data(h)))
+                    } else {
+                        Some(Err("the file is not the one that was published".into()))
+                    });
                 }
             }
         }

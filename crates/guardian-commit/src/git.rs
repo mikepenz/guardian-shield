@@ -43,7 +43,10 @@ impl Git {
         let status = child.wait()?;
         let _ = writer.map(std::thread::JoinHandle::join);
         if !status.success() && !cut {
-            return Err(io::Error::other(format!("git {} failed", args.iter().find(|a| !a.starts_with('-') && !a.contains('=')).unwrap_or(&""))));
+            return Err(io::Error::other(format!(
+                "git {} failed",
+                args.iter().find(|a| !a.starts_with('-') && !a.contains('=')).unwrap_or(&"")
+            )));
         }
         Ok((out, cut))
     }

@@ -2,4 +2,5 @@
 
 use super::*;
 
-pub(super) const ISSUER: Issuer = Issuer::stops("PyPI", &[Form::token("PyPI token", &["pypi-"], is_url_safe, |t| sure(t.rest.starts_with("AgE") && t.rest.len() >= 53))]);
+pub(super) const ISSUER: Issuer =
+    Issuer::stops("PyPI", &[Form::token("PyPI token", &["pypi-"], is_url_safe, |t| sure(t.rest.starts_with("AgE") && t.rest.len() >= 53))]);

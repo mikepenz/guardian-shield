@@ -46,7 +46,11 @@ pub fn check(store: &Store, pin: &str, now: i64) -> Result<(), Error> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let kept = store.state(PIN)?.unwrap_or_default();
     let mut parts = kept.split(' ');
-    let (Some(rounds), Some(salt), Some(wanted)) = (parts.next().and_then(|r| r.parse().ok()), parts.next().and_then(bytes), parts.next().and_then(bytes)) else { return Err("no-pin".into()) };
+    let (Some(rounds), Some(salt), Some(wanted)) =
+        (parts.next().and_then(|r| r.parse().ok()), parts.next().and_then(bytes), parts.next().and_then(bytes))
+    else {
+        return Err("no-pin".into());
+    };
     let wrong = store.state(WRONG)?.unwrap_or_default();
     let (count, last) = wrong.split_once(' ').and_then(|(c, l)| Some((c.parse::<usize>().ok()?, l.parse::<i64>().ok()?))).unwrap_or((0, 0));
     let wait = count.checked_sub(FREE).map_or(0, |over| WAITS[over.min(WAITS.len() - 1)] * 60);

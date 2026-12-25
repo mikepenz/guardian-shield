@@ -101,8 +101,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         ["logs"] => json!({"command": "logs", "lines": 200}),
         ["logs", lines] => json!({"command": "logs", "lines": lines.parse::<usize>()?}),
         ["reset-confirmation"] => json!({"command": "reset-confirmation"}),
-        ["ask", ecosystem, package, version, reason] => json!({"command": "request-approval", "ecosystem": ecosystem, "package": package, "version": version, "reason": reason}),
-        ["explain", ecosystem, package, version] => json!({"command": "explain", "ecosystem": ecosystem, "package": package, "version": version}),
+        ["ask", ecosystem, package, version, reason] => {
+            json!({"command": "request-approval", "ecosystem": ecosystem, "package": package, "version": version, "reason": reason})
+        }
+        ["explain", ecosystem, package, version] => {
+            json!({"command": "explain", "ecosystem": ecosystem, "package": package, "version": version})
+        }
         _ => {
             println!("{USAGE}");
             std::process::exit(2);
@@ -130,9 +134,20 @@ fn container(args: &[String]) -> Result<(), Box<dyn Error>> {
 
 fn stand_in_command(on: bool) -> Result<(), Box<dyn Error>> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
-    let changed = if on { stand_in::install(&home, &std::env::var("SHELL").unwrap_or_default(), std::path::Path::new(guardian_setup::FOLDER))? } else { stand_in::remove(&home)? };
+    let changed = if on {
+        stand_in::install(&home, &std::env::var("SHELL").unwrap_or_default(), std::path::Path::new(guardian_setup::FOLDER))?
+    } else {
+        stand_in::remove(&home)?
+    };
     changed.iter().for_each(|f| println!("Changed {}", f.display()));
-    println!("{}", if on { "Installed. It works in new terminals and what they start, not in apps from the Dock." } else { "Removed. Terminals that are open keep it until you close them." });
+    println!(
+        "{}",
+        if on {
+            "Installed. It works in new terminals and what they start, not in apps from the Dock."
+        } else {
+            "Removed. Terminals that are open keep it until you close them."
+        }
+    );
     Ok(())
 }
 
@@ -142,7 +157,10 @@ fn answer(question: &Value) -> Result<Value, Box<dyn Error>> {
         // How administrator rights are given is left out on purpose: agents could use it.
         "check" => {
             // The tools should wait as long as the person chose here.
-            let wait = ask(&json!({ "command": "status" })).ok().and_then(|s| s["wait_days"].as_u64()?.try_into().ok()).unwrap_or(guardian_posture::USUAL_WAIT);
+            let wait = ask(&json!({ "command": "status" }))
+                .ok()
+                .and_then(|s| s["wait_days"].as_u64()?.try_into().ok())
+                .unwrap_or(guardian_posture::USUAL_WAIT);
             Ok(json!({ "findings": guardian_posture::mine(&std::env::home_dir().ok_or("no home folder")?, wait) }))
         }
         "explain" => {
@@ -207,7 +225,10 @@ fn service(args: &[String]) -> Result<(), Box<dyn Error>> {
     use guardian_setup::service;
     let (steps, act, done): (_, fn() -> _, _) = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
-            println!("{}", if service::is_running() { "The background service is running." } else { "The background service is not running." });
+            println!(
+                "{}",
+                if service::is_running() { "The background service is running." } else { "The background service is not running." }
+            );
             return Ok(());
         }
         ["install"] => (service::INSTALL, || service::install(true), "Installed. Next: guardian setup"),
@@ -234,7 +255,16 @@ fn skill(what: &[&str]) -> Result<(), Box<dyn Error>> {
     match what {
         [] => {
             for p in skill.places() {
-                println!("{}: {}\n    {}", p.agent, match p.state { State::Ready => "ready", State::Old => "has another version", State::Missing => "not installed" }, p.file.display());
+                println!(
+                    "{}: {}\n    {}",
+                    p.agent,
+                    match p.state {
+                        State::Ready => "ready",
+                        State::Old => "has another version",
+                        State::Missing => "not installed",
+                    },
+                    p.file.display()
+                );
             }
             println!("To install or update: guardian skill install");
         }
@@ -274,7 +304,18 @@ fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
                 if change {
                     apply(&tool)?;
                 }
-                println!("{}: {} {}", tool.name, if change { "changed" } else if before.is_some() { "would change" } else { "would create" }, tool.file.display());
+                println!(
+                    "{}: {} {}",
+                    tool.name,
+                    if change {
+                        "changed"
+                    } else if before.is_some() {
+                        "would change"
+                    } else {
+                        "would create"
+                    },
+                    tool.file.display()
+                );
                 tool.lines.iter().for_each(|l| println!("    + {l}"));
             }
         }
@@ -293,15 +334,22 @@ fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
 fn print(question: &Value, a: &Value) {
     match text(question, "command") {
         "status" => {
-            println!("{}", match text(a, "protection") {
-                "on" => "Protection is on.",
-                "off" => "PROTECTION IS OFF: downloads reach the registries unchecked. To start: guardian on",
-                _ => "Could not check whether protection is on. Is this Mac online?",
-            });
+            println!(
+                "{}",
+                match text(a, "protection") {
+                    "on" => "Protection is on.",
+                    "off" => "PROTECTION IS OFF: downloads reach the registries unchecked. To start: guardian on",
+                    _ => "Could not check whether protection is on. Is this Mac online?",
+                }
+            );
             if guardian_setup::service::is_running() && !guardian_setup::service::is_trusted() {
                 println!("DOWNLOADS FAIL: macOS does not trust our certificate yet. Open Guardian Shield to finish the update.");
             }
-            let wait = if a["wait_days"] == 0 { "NEW VERSIONS DO NOT WAIT.".into() } else { format!("New versions wait {} days.", a["wait_days"]) };
+            let wait = if a["wait_days"] == 0 {
+                "NEW VERSIONS DO NOT WAIT.".into()
+            } else {
+                format!("New versions wait {} days.", a["wait_days"])
+            };
             println!("{wait} {} packages used, {} downloads blocked this week.", a["packages"], a["blocked_this_week"]);
             println!("{} known advisories, {} open alerts.", a["advisories"], a["open_alerts"]);
             if a["other_machines"].as_u64().is_some_and(|n| n > 0) {
@@ -368,7 +416,12 @@ fn print(question: &Value, a: &Value) {
             for v in list(a, "blocked") {
                 println!("Blocked  {} {}: {} {}", text(v, "package"), text(v, "version"), text(v, "reason"), text(v, "project"));
             }
-            println!("{} new packages, {} blocked, {} alerts.", list(a, "new_packages").len(), list(a, "blocked").len(), list(a, "alerts").len());
+            println!(
+                "{} new packages, {} blocked, {} alerts.",
+                list(a, "new_packages").len(),
+                list(a, "blocked").len(),
+                list(a, "alerts").len()
+            );
         }
     }
 }
