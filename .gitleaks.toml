@@ -1,0 +1,11 @@
+# The secret scanner reads the whole history. These two files hold made-up secrets on purpose: the detector for
+# private keys, and the tests that check that the secret finder finds tokens. They are made up in the tests at run time.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Detector code and tests of guardian-secrets"
+paths = [
+  '''crates/guardian-secrets/src/sources/ssh\.rs''',
+  '''crates/guardian-secrets/src/forms/tests\.rs''',
+]

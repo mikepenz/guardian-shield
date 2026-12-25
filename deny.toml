@@ -1,0 +1,35 @@
+# cargo-deny: what the dependencies of both Rust workspaces may be. CI runs it once per lock file.
+[graph]
+targets = ["aarch64-apple-darwin"]
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = [
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MIT",
+  "MPL-2.0", # file-level copyleft, compatible with AGPL-3.0 (Tauri's CSS parser)
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+
+# Our own crates (publish = false) are AGPL-3.0-only; the rule is about what we take in.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
