@@ -10,12 +10,13 @@ use http::{Method, Request, Response, StatusCode, Uri, header};
 use hyper::{body::Incoming, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::{
+    collections::HashMap,
     convert::Infallible,
     io,
     net::SocketAddr,
     path::Path,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::{Duration, Instant},
 };
@@ -31,6 +32,8 @@ use tokio_rustls::TlsAcceptor;
 pub const ADDRESSES: [&str; 2] = ["127.0.0.1", "::1"];
 /// Connections at once. Whoever comes next waits.
 const OPEN: usize = 128;
+/// Of these, for the programs of one user, so that they cannot take every place from those of others.
+const OPEN_FOR_ONE: usize = 96;
 /// How long a connection may take for its greeting or for the next request, also while it is idle, and for how long it
 /// may take nothing of an answer. After twice as long, it is closed with its next answer, so that those who wait for a
 /// place get one.
@@ -47,7 +50,21 @@ pub struct Local {
     /// `None` answers without encryption.
     tls: Option<TlsAcceptor>,
     open: Arc<Semaphore>,
+    /// How many connections each user holds.
+    held: Arc<Mutex<HashMap<Option<u32>, usize>>>,
+    for_one: usize,
     patience: Duration,
+}
+
+/// One of the places of a user, free again when this goes.
+struct Place(Arc<Mutex<HashMap<Option<u32>, usize>>>, Option<u32>);
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = held.get_mut(&self.1) {
+            *n -= 1;
+        }
+    }
 }
 
 impl Local {
@@ -59,7 +76,23 @@ impl Local {
             config.alpn_protocols = vec![b"http/1.1".to_vec()];
             TlsAcceptor::from(Arc::new(config))
         });
-        Self { engine, tls, open: Arc::new(Semaphore::new(OPEN)), patience: PATIENCE }
+        Self { engine, tls, open: Arc::new(Semaphore::new(OPEN)), held: Arc::default(), for_one: OPEN_FOR_ONE, patience: PATIENCE }
+    }
+
+    /// For tests.
+    pub fn for_one(mut self, places: usize) -> Self {
+        self.for_one = places;
+        self
+    }
+
+    /// `None` when the user has all the places that one may have.
+    async fn place(&self, origin: &Arc<dyn Origin>) -> Option<Place> {
+        let asked = origin.clone();
+        let user = tokio::task::spawn_blocking(move || asked.user()).await.ok().flatten();
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        let n = held.entry(user).or_default();
+        (*n < self.for_one).then(|| *n += 1)?;
+        Some(Place(self.held.clone(), user))
     }
 
     /// For tests.
@@ -94,6 +127,10 @@ impl Local {
             let (this, origin) = (self.clone(), origin(peer, here));
             tokio::spawn(async move {
                 let _open = open;
+                let Some(_place) = this.place(&origin).await else {
+                    guardian_log::debug!("refused a connection to the local server: its user has too many");
+                    return;
+                };
                 let done = match &this.tls {
                     Some(tls) => match tokio::time::timeout(this.patience, tls.accept(stream)).await {
                         Ok(Ok(stream)) => this.connection(stream, here.port(), origin).await,

@@ -62,6 +62,10 @@ const PROBES: usize = 12;
 pub trait Origin: Send + Sync {
     /// Project folder and tool, empty when not known.
     fn resolve(&self) -> (String, String);
+    /// The user whose program this is, if known. May take a moment.
+    fn user(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// For connections we know nothing about.

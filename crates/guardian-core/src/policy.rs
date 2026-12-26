@@ -18,6 +18,9 @@ pub struct Policy {
     pub signed: Vec<String>,
     /// The ecosystems whose new versions do not wait.
     pub hasty: Vec<String>,
+    /// The ecosystems whose tools may go straight to the registry, unchecked, while tools are told to ask the server on
+    /// this Mac. For those that cannot be told.
+    pub direct: Vec<String>,
     pub trusted: Vec<Trust>,
     /// Never allowed, whatever else says so.
     pub denied: Vec<Trust>,
@@ -36,6 +39,7 @@ impl Default for Policy {
             old_signatures: false,
             signed: Vec::new(),
             hasty: Vec::new(),
+            direct: Vec::new(),
             trusted: Vec::new(),
             denied: Vec::new(),
             unsigned: Vec::new(),

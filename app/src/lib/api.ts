@@ -18,7 +18,9 @@ export interface Overview {
   now: number; folders?: Folder[];
   status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number;
     /** Networks of virtual machines that are not containers. An older service does not tell. */
-    other_machines?: number };
+    other_machines?: number;
+    /** The address of the server on this Mac, while tools are told to ask it and macOS trusts nothing of ours. */
+    tools_ask?: string | null };
   lanes: Lane[]; bytes?: number; waiting: Waiting[]; blocked: Blocked[];
   /** When the list of approvals was last cleared. Missing while an older service runs. */
   cleared?: number; not_set_up: { tool: string; project: string; host: string; at: number }[];

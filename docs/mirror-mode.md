@@ -1,6 +1,12 @@
 # Plan: a mode without a system certificate
 
-A proposal from 2026-12-26. The server itself exists (`crates/guardian-proxy/src/local.rs`), for npm, PyPI and Cargo, with HTTPS or plain HTTP. The service does not start it yet, so the mode cannot be turned on. "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
+A plan from 2026-12-26. The first version is built, for npm, pip and Cargo, and is turned on from the command line; [what is still missing](#order-of-work) includes the app's screens. It was run installed in a VM with npm and pip ([what that showed](#installed-in-a-vm)). "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
+
+```sh
+sudo guardian service mode local         # HTTPS; local-plain for no certificate at all
+sudo guardian service mode certificate   # back
+guardian service mode                    # which one is on
+```
 
 ## The idea
 
@@ -31,37 +37,38 @@ The root of the mirror has no name constraints: macOS does not trust it and its 
 
 ## The server
 
-- **launchd holds the port.** The plist declares two sockets, `127.0.0.1:PORT` and `[::1]:PORT`, and the service takes them with `launch_activate_socket`. They stay taken while the service is down or restarting.
+- **launchd holds the port.** The plist declares two sockets, `127.0.0.1:PORT` and `[::1]:PORT`, and the service takes them with `launch_activate_socket`. They stay taken while the service is down or restarting (tested: a kill, and `kickstart -k`).
+- **A port that was taken** shows in a way that is easy to miss (tested): `launchd` still hands over two sockets, but the one it could not bind has port 0 and never listens, and only loading the job anew binds it. The service uses the sockets that have a port. If one is missing, `guardian status` warns and the history says so. A notification is still to do.
 - **Never `0.0.0.0`.** Tested: beside a listener on `0.0.0.0:P`, a second program could bind `127.0.0.1:P` and got every connection. Beside one on `127.0.0.1:P` it could not, but `[::1]:P` stayed free. Tested with one user; other users have to be tried in a VM.
 - **Never `localhost` in settings.** Always `127.0.0.1`.
 - **A port that is random once, then fixed.** Setup picks a free one from 20000 to 48999 (above that macOS hands out ports for outgoing connections) and writes it into the plist and the tool settings. Restarts, reboots and updates reuse it, so no setting changes; `install`, which writes the plist anew each time, has to read the port back first. If another program holds the port one day, the service does not move on its own: it raises an alarm naming that program, and you can choose a new port, which rewrites the settings. The port is not a secret: `lsof` shows it. Safety does not rest on it.
 - **Only this Mac.** Accept loopback peers only. Require `Host: 127.0.0.1:PORT` (against DNS rebinding), and refuse requests that carry `Origin` or `Sec-Fetch-Site`, so that web pages get nothing. Loopback means anything that can reach loopback: `ssh -R`, a local proxy or a sandboxed program allowed only local connections would get to the registries through us.
 - **Reading only.** Accept `GET` and `HEAD`, plus the one `POST` that `npm audit` needs. Today the engine sends any method, body and `Authorization` on to the registry, which must not carry over. Over HTTP, drop `Authorization`.
 - **No way out through the path.** Match whole prefix segments of the raw path, require the rest to start with `/`, and build the upstream address from its parts. Today it is one string, `https://{host}{path}`, so a sloppy prefix cut could name another host.
-- **Limits.** Today only root's extension connects, and there are no caps. The server has a cap for all, closes connections that are silent or take nothing, and closes old ones with their next answer. Still to do with the service: a cap for each user, without which one program can take most places, and a higher file limit (macOS gives it 256).
+- **Limits.** The server has a cap for all and one for each user, closes connections that are silent or take nothing, and closes old ones with their next answer. The service gets 4,096 files. One program can still use up the places of its own user.
 - **Who asks:** the process at the other end of a connection can be found with `proc_pidfdinfo`. That is good enough to name a project in the history, not to permit anything.
 - **Paths:** one prefix for each registry (`/npm/`, `/pypi/`, `/cargo/`, `/maven/central/`, ...). Each ecosystem module declares its own prefixes; a small front turns a prefix into the `Site` that the engine already takes.
 - **Links in listings** must lead back to us in the first version already, or tools download around the mirror and are refused. Cargo's `config.json` is a constant that names `static.crates.io`, and PyPI listings name `files.pythonhosted.org`. npm is the exception: it wants the public address. Links are written when a listing is handed out, not in the cache that both modes share.
 
-### Two things in today's code that would break this
+### Two things that would have broken this
 
-1. **Every update frees the port.** `install` in `crates/guardian-setup/src/service.rs` calls `bootout`, which also drops launchd's sockets. In mirror mode an update has to swap the programs and run `launchctl kickstart -k`, and reload the plist only when the plist changed.
-2. **Removal leaves settings behind.** It takes back its changes only for the person who removes. Another user, or a project file, would keep pointing at a port that anyone can then take. Removal and leaving the mode must restore what we changed for every user, and say what they could not. Root must not rewrite files in users' folders itself: restore in a process that runs as that user, follow no links, record only the setting we changed (never file contents, which hold tokens), and do not trust the record.
+1. **Every update would free the port**, since `bootout` also drops launchd's sockets. In mirror mode an update swaps the programs, ends the service and starts it again, and reloads the job only when the plist changed or the port was not held.
+2. **Removal would leave settings behind** for everyone but the person who removes, pointing at a port that anyone can then take. Removal and leaving the mode now restore the settings of every user with a home folder, and say where they could not. Root does not rewrite those files itself: our command line tool runs as that user, and is ended if it takes longer than a minute. Switching back restores the settings while the port is still ours. Settings in project files are not ours and are not looked at.
 
 ### Also needed from the start
 
-The protection check asks `registry.npmjs.org`, which this mode closes. `curl` would then look offline, the state would never change, and a disabled extension would go unreported. The check counts as passed when the service sees its own `curl` arrive through the extension, and closes it.
+The protection check asks `registry.npmjs.org`, which this mode closes. The service therefore still answers its own `curl`, which is told to trust our certificate, and the check works as before.
 
 ## Tool settings
 
-One module for each tool declares the file and setting, the certificate setting, what happens to lockfiles, and how to verify it. `guardian-posture`'s `Edit` already changes one setting in one file, for the person, with a preview. It needs XML for Maven and an init script for Gradle, and a record of what was changed so it can be put back.
+`guardian setup` writes one marked block for each, shows it first, and takes it out again. A setting of the person is never replaced. npm, pip and Cargo are built (`crates/guardian-setup/src/local.rs`), with `NO_PROXY=127.0.0.1` in the shell profile. Maven needs XML and Gradle an init script.
 
 | Tool | Setting | Lockfiles | Stage |
 |---|---|---|---|
 | npm | `~/.npmrc` `registry` | Keep public URLs (tested, 11.21.3) | 1 |
 | pip | `pip.conf` `index-url`, `cert` | None | 1 |
 | Cargo | source replacement in `~/.cargo/config.toml` | Keep crates.io | 1 |
-| uv | `[[proxy-index]]` (preview) | Public URLs only with this preview setting | 1, if it works |
+| uv | `[[proxy-index]]` (preview), `SSL_CERT_FILE` | Public URLs only with this preview setting | 1, to be tried |
 | pnpm, Yarn 2+ | registry; listings must link to us | Unchanged for ordinary URLs | 2 |
 | Maven, Gradle | `settings.xml` mirror; init script | No URLs | 2 |
 | Bundler, gem | `mirror.https://rubygems.org`; `.gemrc` | Bundler keeps the public source | 2 |
@@ -69,14 +76,15 @@ One module for each tool declares the file and setting, the certificate setting,
 | Yarn 1, Bun | registry | Our address can end up in the lockfile | 3, with a warning |
 | Poetry | none for all projects | | Not supported |
 
-A tool that is not configured cannot reach the registries, so the app needs a per-tool "let this one go directly, unchecked" switch, with the usual confirmation.
+A tool that is not configured cannot reach the registries. The service has a setting for each ecosystem that lets its tools go there directly, unchecked, which needs the usual confirmation. The app has no switch for it yet.
 
 **What stops working, and has to be said in the app:**
 
 - Publishing to npm, rubygems.org or the Gradle plugin portal: the mirror takes no writes, and going there directly is closed. It needs a short, confirmed pass.
 - Private packages on npmjs.com: npm does not send the registry's token to another address. With HTTPS the person can add it for our address.
 - Repositories added in Settings: not in the first version. They stay unchecked and are shown as such.
-- Containers: refused in the first version, because the server is for this Mac only.
+- Containers: they cannot reach a server on this Mac. They keep working as before, checked, with our certificate inside the container only.
+- Tokens: npm sends the token of npmjs.com only to npmjs.com. `cargo publish` asks for `--registry crates-io`, and going there is closed.
 
 ## Making tampering hard, and visible
 
@@ -119,8 +127,8 @@ The keys for the ten years are in `leaves.pem`, readable by root only. Someone w
 ## Order of work
 
 1. **The upstream fix and the backup exclusion.** Done.
-2. **Try the unknowns** (below), before any design is final.
-3. **First version:** server with its limits, launchd sockets, links that lead back, npm, pip, Cargo, closing direct connections, the protection check, mode switch, update and removal. Each tool gets an end-to-end test.
+2. **First version:** server with its limits, launchd sockets, links that lead back, npm, pip, Cargo, closing direct connections, the protection check, mode switch, update and removal. Built.
+3. **Before it is offered:** Cargo downloading through the installed service in a VM, then the app: the switch with its consent, the tools and their switches, and uv.
 4. **Tamper checks:** listeners, self-connection, settings watch, lockfile hashes.
 5. **More tools:** stage 2, then 3.
 6. **Optional:** containers, then other machines.
@@ -145,9 +153,21 @@ On 2026-12-26 with the server run alone, downloading only:
 
 npm, pip, uv and Cargo send requests for `127.0.0.1` to the proxy named in `HTTP_PROXY` or `HTTPS_PROXY`. With `NO_PROXY=127.0.0.1` they work again, so the tool settings have to exclude it.
 
+### Installed, in a VM
+
+On 2026-12-26, in a macOS 27.3 VM with one user, npm and pip:
+
+- Switching on: `launchd` held the port on both addresses, macOS no longer trusted the certificate, the settings were written, and npm and pip downloaded.
+- HTTPS straight to npm and PyPI was closed. Other websites and the protection check still worked.
+- Plain HTTP straight to npm was answered with the refusal for unencrypted downloads, as without this mode: the extension hands over an address, so only the request names the registry.
+- An update started the service again, and a program that kept trying could not bind the port meanwhile.
+- Switching back, and removing the service while the mode was on, restored every setting. The first run did not: the old port was passed to the command line tool as a word that it read as a command.
+- Without HTTPS, npm downloaded. pip got a 502, so the server did not reach PyPI; the VM's network had trouble during that run. Not repeated.
+
 ## Not verified
 
-- launchd keeps the sockets through a crash and `kickstart -k`; what it does if the port is taken when the job loads.
+- Cargo downloading through the installed service (only its settings were tried), pip without HTTPS, and a restart of the Mac in this mode.
+- Restoring the settings of another user than the one who switches.
 - Binding beside our sockets as another user (from XNU source of macOS 26, not of 27).
 - Homebrew, Bundler, Maven and Gradle accept a certificate for `127.0.0.1` from a file, without the keychain.
 - pnpm and Yarn 2+ lockfiles stay unchanged when listings link to us.

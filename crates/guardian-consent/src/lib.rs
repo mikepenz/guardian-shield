@@ -23,6 +23,7 @@ fn stricter(c: &Value, now: &Value) -> bool {
         "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
         "block_critical" | "require_https" | "signed" => new != 0,
         "old_signatures" => new == 0,
+        key if key.starts_with("direct:") => new == 0,
         key if key.starts_with("signed:") || key.starts_with("wait:") => new != 0,
         "advisory_interval" => now["interval"].as_i64().is_some_and(|i| new <= i),
         _ => false,
@@ -81,6 +82,9 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
             None => format!("fetch packages from {} again, without the mirror", text("registry")),
         }),
         "set" if stricter(c, now) => None,
+        "set" if text("key").starts_with("direct:") => {
+            Some(format!("let tools for {} download straight from the registry, unchecked", &text("key")["direct:".len()..]))
+        }
         // Anything new asks, until someone decides that it need not.
         _ => Some("change how packages are checked".into()),
     }
@@ -110,6 +114,7 @@ mod tests {
             json!({ "command": "set", "key": "old_signatures", "value": 1 }),
             json!({ "command": "set", "key": "signed:npm", "value": 0 }),
             json!({ "command": "set", "key": "signed", "value": 0 }),
+            json!({ "command": "set", "key": "direct:npm", "value": 1 }),
             json!({ "command": "set", "key": "wait:homebrew", "value": 0 }),
             json!({ "command": "set", "key": "advisory_interval", "value": 86400 }),
             json!({ "command": "set", "key": "something-new", "value": 1 }),

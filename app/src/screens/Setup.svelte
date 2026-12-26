@@ -42,7 +42,7 @@
 
 {#snippet step(done: boolean, title: string, text: string)}<Icon name={done ? 'check' : 'warn'} tone={done ? 'ok' : 'held'} /><span class="m"><b>{title}</b><small>{text}</small></span>{/snippet}
 
-<div class="head"><div><h1>{ready ? failures.length ? 'Your tools are connected.' : 'Everything is connected.' : outdated() ? 'One more step.' : 'Let’s connect your Mac.'}</h1><p class="lead">{!ready && outdated() ? 'The app is new, but a part that runs outside of it is still the old version. Update it below.' : ready && failures.length ? 'Some programs still didn’t accept the certificate, so their downloads failed.' : 'Guardian Shield checks every package before it reaches your Mac. You can undo all of this.'}</p></div></div>
+<div class="head"><div><h1>{ready ? failures.length ? 'Your tools are connected.' : 'Everything is connected.' : outdated() ? 'One more step.' : 'Let’s connect your Mac.'}</h1><p class="lead">{!ready && outdated() ? 'The app is new, but a part that runs outside of it is still the old version. Update it below.' : ready && failures.length ? app.data?.status.tools_ask ? 'Some programs are not set to ask Guardian Shield, so their downloads failed.' : 'Some programs still didn’t accept the certificate, so their downloads failed.' : 'Guardian Shield checks every package before it reaches your Mac. You can undo all of this.'}</p></div></div>
 {#if s}
   {#if failures.length}
     <section class="sec">

@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return commit_check::run(rest);
     }
-    let (flags, args): (Vec<String>, Vec<String>) = all.into_iter().partition(|a| a.starts_with("--"));
+    let (flags, args) = split(all);
     // These change files of the person. As root, a link among them could lead to a file of the system.
     let own_files = args.first().is_some_and(|a| a == "setup" || a == "skill") || args.starts_with(&["command".into(), "container".into()]);
     if own_files && guardian_setup::service::is_root() {
@@ -221,8 +221,45 @@ fn ask(question: &Value) -> Result<Value, Box<dyn Error>> {
     Ok(answer)
 }
 
+fn mode(to: &[&str]) -> Result<(), Box<dyn Error>> {
+    use guardian_setup::service;
+    let now = service::served();
+    let (served, steps) = match to {
+        [] => {
+            match now {
+                Some(s) => println!("Without a certificate that macOS trusts: tools ask {}.", s.address()),
+                None => println!("With a certificate that macOS trusts."),
+            }
+            return Ok(());
+        }
+        ["local"] => (Some(true), service::WITHOUT_CERTIFICATE),
+        ["local-plain"] => (Some(false), service::WITHOUT_CERTIFICATE),
+        ["certificate"] => (None, service::WITH_CERTIFICATE),
+        _ => return Err("guardian service mode [certificate|local|local-plain]".into()),
+    };
+    let warning = (served == Some(false)).then_some(
+        "WARNING: without HTTPS, tools cannot tell who answers. Whatever gets the port while the service is gone can hand them any package.",
+    );
+    if !service::is_root() {
+        println!("This will:");
+        steps.iter().for_each(|s| println!("  - {s}"));
+        warning.iter().for_each(|w| println!("\n{w}"));
+        println!("\nIt needs an administrator. To do it:\n  sudo '{}' service mode {}", std::env::current_exe()?.display(), to[0]);
+        return Ok(());
+    }
+    match service::switch(served)? {
+        Some(s) => println!("Done: tools ask {}. Others on this Mac run `guardian setup --apply`.", s.address()),
+        None => println!("Done: macOS trusts our certificate again."),
+    }
+    warning.iter().for_each(|w| println!("{w}"));
+    Ok(())
+}
+
 fn service(args: &[String]) -> Result<(), Box<dyn Error>> {
     use guardian_setup::service;
+    if args.first().is_some_and(|a| a == "mode") {
+        return mode(&args[1..].iter().map(String::as_str).collect::<Vec<_>>());
+    }
     let (steps, act, done): (_, fn() -> _, _) = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => {
             println!(
@@ -236,7 +273,7 @@ fn service(args: &[String]) -> Result<(), Box<dyn Error>> {
         ["remove"] => (service::REMOVE, service::remove, "Removed. The app itself can go to the Trash now."),
         // The app does the part of the person itself.
         ["remove", "without-person"] => (service::REMOVE, service::remove_system, "Removed."),
-        _ => return Err("guardian service [install|remove]".into()),
+        _ => return Err("guardian service [install|remove|mode]".into()),
     };
     if !service::is_root() {
         println!("This will:");
@@ -280,12 +317,30 @@ fn skill(what: &[&str]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Words that start with `--` are flags, all others say what to do.
+fn split(all: Vec<String>) -> (Vec<String>, Vec<String>) {
+    all.into_iter().partition(|a| a.starts_with("--"))
+}
+
+/// The port of the server that tools were told until just now, after a switch of the mode.
+fn port_before(flags: &[String]) -> Result<Option<u16>, std::num::ParseIntError> {
+    flags.iter().find_map(|f| f.strip_prefix(guardian_setup::service::WAS)).map(str::parse).transpose()
+}
+
 fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
-    use guardian_setup::{CERTIFICATE, FOLDER, JAVA, State, check, connect, undo};
+    use guardian_setup::{CERTIFICATE, FOLDER, JAVA, State, check, connect, leave, service, service::Served, undo};
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
+    let served = service::served();
+    let was = port_before(flags)?.map(|port| Served { tls: true, port }).or(served);
+    if flags.iter().any(|f| f == "--leave") {
+        for file in leave(&home, was)? {
+            println!("Restored {}", file.display());
+        }
+        return Ok(());
+    }
     if flags.iter().any(|f| f == "--undo") {
         let hook = guardian_setup::git_hook::remove(&guardian_setup::git_hook::Places::of(&home))?;
-        for file in undo(&home)?.into_iter().chain(hook) {
+        for file in undo(&home, was)?.into_iter().chain(hook) {
             println!("Restored {}", file.display());
         }
         return Ok(());
@@ -297,13 +352,22 @@ fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
     }
     let change = flags.iter().any(|f| f == "--apply");
     let shell = std::env::var("SHELL").unwrap_or_default();
-    for tool in check(&home, &shell, &folder)? {
+    // Run for a person after a switch, there is no shell to ask.
+    let shell = if shell.is_empty() { "/bin/zsh".into() } else { shell };
+    if change && served.is_none() {
+        for file in leave(&home, was)? {
+            println!("Restored {}", file.display());
+        }
+    }
+    // After a switch of the mode, only what that is about changes.
+    let server_only = flags.iter().any(|f| f == "--server");
+    for tool in check(&home, &shell, &folder, served)?.into_iter().filter(|t| t.server || !server_only) {
         match &tool.state {
             State::Ready => println!("{}: ready", tool.name),
             State::Conflict(why) => println!("{}: not changed. {why}\n    {}", tool.name, tool.file.display()),
             State::Change { before, .. } => {
                 if change {
-                    connect(&home, &shell, &folder, Some(tool.name))?;
+                    connect(&home, &shell, &folder, served, Some(tool.name))?;
                 }
                 println!(
                     "{}: {} {}",
@@ -343,7 +407,12 @@ fn print(question: &Value, a: &Value) {
                     _ => "Could not check whether protection is on. Is this Mac online?",
                 }
             );
-            if guardian_setup::service::is_running() && !guardian_setup::service::is_trusted() {
+            if a["port_taken"] == true {
+                println!("DOWNLOADS ARE AT RISK: another program holds the port of the server that your tools ask.");
+            }
+            if let Some(address) = a["tools_ask"].as_str() {
+                println!("Without a certificate that macOS trusts: tools ask {address}, their other ways to registries are closed.");
+            } else if guardian_setup::service::is_running() && !guardian_setup::service::is_trusted() {
                 println!("DOWNLOADS FAIL: macOS does not trust our certificate yet. Open Guardian Shield to finish the update.");
             }
             let wait = if a["wait_days"] == 0 {
@@ -409,7 +478,7 @@ fn print(question: &Value, a: &Value) {
         }
         _ => {
             for v in list(a, "not_set_up") {
-                println!("Not set up  {} hung up on the certificate for {} {}", text(v, "tool"), text(v, "host"), text(v, "project"));
+                println!("Not set up  {} could not download from {} {}", text(v, "tool"), text(v, "host"), text(v, "project"));
             }
             for v in list(a, "alerts") {
                 println!("Alert    {} {} ({})", text(v, "package"), text(v, "version"), text(v, "advisory"));
@@ -429,6 +498,18 @@ fn print(question: &Value, a: &Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_the_installer_asks_for_is_understood() {
+        use guardian_setup::service::{apply_arguments, leave_arguments};
+        for (asked, port) in
+            [(leave_arguments(42988), Some(42988)), (apply_arguments(Some(42988)), Some(42988)), (apply_arguments(None), None)]
+        {
+            let (flags, args) = super::split(asked);
+            assert_eq!(args, ["setup"]);
+            assert_eq!(super::port_before(&flags).unwrap(), port);
+        }
+    }
+
     #[test]
     fn dates_are_right() {
         for (at, text) in [(0, "1970-01-01 00:00:00Z"), (951_782_400, "2000-02-29 00:00:00Z"), (1_798_115_696, "2026-12-24 12:34:56Z")] {

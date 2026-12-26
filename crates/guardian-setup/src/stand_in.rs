@@ -213,7 +213,7 @@ mod tests {
             let (service, home) = (service(), tempfile::tempdir().unwrap());
             fs::create_dir(home.path().join(".npm")).unwrap();
             fs::write(home.path().join(".zshenv"), "export A=1").unwrap();
-            let tools = || crate::check(home.path(), "/bin/zsh", service.path()).unwrap();
+            let tools = || crate::check(home.path(), "/bin/zsh", service.path(), None).unwrap();
             let connect = || tools().iter().for_each(|t| crate::apply(t).unwrap());
             if first {
                 connect()
@@ -225,7 +225,7 @@ mod tests {
             remove(home.path()).unwrap();
             assert!(tools().iter().all(|t| t.state == crate::State::Ready));
             install(home.path(), "/bin/zsh", service.path()).unwrap();
-            crate::undo(home.path()).unwrap();
+            crate::undo(home.path(), None).unwrap();
             assert_eq!(fs::read_to_string(home.path().join(".zshenv")).unwrap(), "export A=1");
             assert!(!home.path().join(".zshrc").exists());
         }

@@ -83,7 +83,7 @@ mod tests {
             (get("NODE_EXTRA_CA_CERTS"), get("JAVA_TOOL_OPTIONS"))
         };
         let nothing = (String::new(), String::new());
-        let connect = || crate::connect(home.path(), "/bin/zsh", folder.path(), None).unwrap();
+        let connect = || crate::connect(home.path(), "/bin/zsh", folder.path(), None, None).unwrap();
         assert_eq!(run(), nothing, "not set up");
         connect();
         assert_eq!(run(), nothing, "a file that is not there would only cause trouble");
@@ -91,7 +91,7 @@ mod tests {
         fs::write(&list, "").unwrap();
         let both = (ours.clone(), java.clone());
         assert_eq!((run(), run()), (both.clone(), both.clone()));
-        crate::undo(home.path()).unwrap();
+        crate::undo(home.path(), None).unwrap();
         assert_eq!(run(), nothing);
         set.borrow_mut().insert("NODE_EXTRA_CA_CERTS".into(), "/company.pem".into());
         set.borrow_mut().insert("JAVA_TOOL_OPTIONS".into(), "-Xmx1g".into());

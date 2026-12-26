@@ -8,6 +8,7 @@ mod containers;
 mod control;
 mod exceptions;
 mod health;
+mod local;
 mod machines;
 mod mirrors;
 mod peer;
@@ -48,6 +49,7 @@ const LOG: &str = "service.log";
 const ADMIN: u32 = 80;
 
 const USAGE: &str = "guardiand --data <folder> [--extension <socket>] [--containers] [--proxy <address>] [--offline]
+        [--local tls|plain [--port <number>]]
 guardiand import <database> <ecosystem> <archive>";
 
 fn main() -> Result<(), Error> {
@@ -70,7 +72,9 @@ fn main() -> Result<(), Error> {
     while let Some(a) = rest.next() {
         match a.strip_prefix("--") {
             Some(name @ ("offline" | "containers")) => drop(options.insert(name.to_owned(), String::new())),
-            Some(name @ ("data" | "extension" | "proxy")) => drop(options.insert(name.to_owned(), rest.next().ok_or(USAGE)?)),
+            Some(name @ ("data" | "extension" | "proxy" | "local" | "port")) => {
+                drop(options.insert(name.to_owned(), rest.next().ok_or(USAGE)?))
+            }
             _ => return Err(USAGE.into()),
         }
     }
@@ -100,12 +104,29 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     let engine = Engine::new(store.clone(), upstream.clone());
     tokio::spawn(engine.clone().trim());
     let mirrors = Arc::new(mirrors::Mirrors::open(store.clone(), engine.clone(), Box::new(mirrors::Keychain::system()))?);
-    let server = server::Server::new(engine, &authority);
+    let server = server::Server::new(engine.clone(), &authority);
+    // While tools are told to ask a server on this Mac, their own connections to registries are closed.
+    let served = match options.get("local").map(String::as_str) {
+        None => None,
+        Some(how @ ("tls" | "plain")) => Some(how == "tls"),
+        Some(_) => return Err(USAGE.into()),
+    };
+    match served {
+        Some(tls) => {
+            let (sockets, port) = match options.get("port") {
+                Some(port) => (local::bound(port.parse()?)?, port.parse().ok()),
+                None => (local::held(), guardian_setup::service::served().map(|s| s.port)),
+            };
+            local::start(tls, sockets, port, engine, &dir, server.clone(), &store)?;
+        }
+        None => local::stopped(&dir, &store)?,
+    }
     let repositories = Arc::new(repositories::Repositories::open(store.clone(), server.clone(), &dir, &authority.root_pem)?);
 
     let health = Arc::new(health::Health::new(store.clone(), dir.join(guardian_setup::CERTIFICATE)));
     if let Some(path) = options.get("extension") {
-        tokio::spawn(accept_extension(bind(Path::new(path), false)?, server.clone(), repositories.clone(), health.clone()));
+        let listener = bind(Path::new(path), false)?;
+        tokio::spawn(accept_extension(listener, server.clone(), repositories.clone(), health.clone(), served.is_some()));
     }
     let filter = options.contains_key("containers").then(|| Arc::new(containers::Filter::new(&dir, store.clone())));
     if let Some(filter) = filter.clone() {
@@ -246,13 +267,19 @@ async fn accept(listener: &UnixListener) -> UnixStream {
     }
 }
 
-async fn accept_extension(listener: UnixListener, server: server::Server, repositories: Arc<Repositories>, health: Arc<health::Health>) {
+async fn accept_extension(
+    listener: UnixListener,
+    server: server::Server,
+    repositories: Arc<Repositories>,
+    health: Arc<health::Health>,
+    served: bool,
+) {
     let projects = Arc::default();
     loop {
         let stream = accept(&listener).await;
         let (server, projects, repositories, health) = (server.clone(), Arc::clone(&projects), repositories.clone(), health.clone());
         tokio::spawn(async move {
-            if let Err(e) = from_extension(stream, server, projects, &repositories, &health).await {
+            if let Err(e) = from_extension(stream, server, projects, &repositories, &health, served).await {
                 guardian_log::warn!("a connection failed: {e}");
             }
         });
@@ -265,6 +292,7 @@ async fn from_extension(
     projects: Projects,
     repositories: &Repositories,
     health: &health::Health,
+    served: bool,
 ) -> Result<(), Error> {
     let mut stream = BufReader::new(stream);
     let mut line = String::new();
@@ -286,10 +314,30 @@ async fn from_extension(
     let origin = Process::new(preface.pid, projects, server.clone());
     let exception = tokio::task::block_in_place(|| exceptions::of(preface.pid, &peer::Who::read(&preface.token)?));
     if preface.port != 443 && !server.checks(&guardian_registry::authority(&preface.address, preface.port, 443)) {
+        let policy = server.store().policy();
+        if served
+            && !policy.off
+            && exception.and_then(|e| e.host(preface.address.trim_end_matches('.'))).is_none()
+            && let local::Way::Close(eco) = local::own_connection(preface.address.trim_end_matches('.'), preface.pid, &policy)
+        {
+            went_around(eco, &preface.address, &server, &origin);
+            return Ok(());
+        }
         return plain::route(stream, plain::Target::Address(preface.address, preface.port), server.store(), repositories, Arc::new(origin))
             .await;
     }
-    route(stream, Target::Address(preface.address, preface.port, exception, preface.pid), server, Arc::new(origin)).await
+    let target = Target::Address(preface.address, preface.port, exception, preface.pid);
+    route(stream, target, server, Arc::new(origin), served).await
+}
+
+/// A tool asked a registry itself while it is meant to ask the server on this Mac, and was not let through.
+fn went_around(eco: &'static dyn guardian_registry::Ecosystem, host: &str, server: &server::Server, origin: &dyn Origin) {
+    let (project, tool) = origin.resolve();
+    guardian_log::info!(host, tool, project, "closed a connection of a tool that does not ask our server");
+    // Shown like a tool that hangs up on our certificate: it has to be set up.
+    let eco = eco.id();
+    let event = Event { at: guardian_proxy::now(), eco, result: "untrusted", detail: host.into(), project, tool, ..Default::default() };
+    server.store().record(event);
 }
 
 async fn accept_containers(
@@ -316,7 +364,8 @@ async fn accept_containers(
             let origin = Arc::new(containers::Container(project));
             let done = match plain {
                 Some(known) => plain::route(stream, plain::Target::Container(peer), server.store(), &known, origin).await,
-                None => route(stream, Target::Redirected(peer), server, origin).await,
+                // Containers trust our certificate inside, and cannot reach a server on this Mac.
+                None => route(stream, Target::Redirected(peer), server, origin, false).await,
             };
             if let Err(e) = done {
                 guardian_log::warn!("a connection of a container failed: {e}");
@@ -336,7 +385,7 @@ enum Target {
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Reads the TLS server name. Registries are checked, everything else is passed on unread and without a trace.
-async fn route<S>(mut stream: S, target: Target, server: server::Server, origin: Arc<dyn Origin>) -> Result<(), Error>
+async fn route<S>(mut stream: S, target: Target, server: server::Server, origin: Arc<dyn Origin>, served: bool) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -381,7 +430,21 @@ where
         Some(part) => matches!(target, Target::Address(_, _, _, pid) if tokio::task::block_in_place(|| process::is_from(pid, part))),
         None => true,
     };
-    if let Some(name) = full.as_deref().filter(|n| excepted.is_none() && !server.store().policy().off && server.checks(n) && concerns(n)) {
+    let mut checked = full.as_deref().filter(|n| excepted.is_none() && !server.store().policy().off && server.checks(n) && concerns(n));
+    if served
+        && let Some(name) = checked
+        && let Target::Address(.., pid) = &target
+    {
+        match local::own_connection(name, *pid, &server.store().policy()) {
+            local::Way::Serve => {}
+            local::Way::PassOn => checked = None,
+            local::Way::Close(eco) => {
+                went_around(eco, name, &server, &*origin);
+                return Ok(());
+            }
+        }
+    }
+    if let Some(name) = checked {
         let result = server.registry(stream, name, origin.clone()).await;
         if let Err(e) = &result
             && server::rejected(&**e)
