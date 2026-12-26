@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Name from '../lib/Name.svelte';
   import { ask, explain, type Found } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Level from '../lib/Level.svelte';
@@ -32,7 +33,7 @@
     {#each data.found as a (`${a.ecosystem} ${a.package} ${a.id}`)}
       <button class="row" onclick={() => (app.details = { ecosystem: a.ecosystem, package: a.package, version: a.affected[0] ?? '' })}>
         <span class="eco">{a.name}</span>
-        <span class="m"><b>{a.package}</b><small>{a.malware ? 'Malicious package' : a.summary || 'No short description'}</small><small>{[a.id, ...a.cves].join(', ')}</small></span>
+        <span class="m"><b><Name text={a.package} /></b><small>{a.malware ? 'Malicious package' : a.summary || 'No short description'}</small><small>{[a.id, ...a.cves].join(', ')}</small></span>
         {#if a.affected.length}<span class="st bad">You use {a.affected[0]}</span>{:else if a.used}<span class="st ok">Your version is fine</span>{/if}
         <Level level={level(a)} />
       </button>

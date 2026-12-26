@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Name from '../lib/Name.svelte';
   import { ask, last, type Statistics } from '../lib/api';
   import { app, go } from '../lib/state.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -116,7 +117,7 @@
         <div class="card">
           {#each t.repeated as r (`${r.ecosystem} ${r.package} ${r.version} ${r.file}`)}
             <button class="row" onclick={() => (app.details = { ecosystem: r.ecosystem, package: r.package, version: r.version })}>
-              <span class="m"><b>{r.package} {r.version}</b><small>{r.name}, {r.file}{r.projects.length ? `, in ${folder(r.projects[0])}${r.projects.length > 1 ? ` and ${plural(r.projects.length - 1, 'other project', 'other projects')}` : ''}` : ''}</small></span>
+              <span class="m"><b><Name text={r.package} /> {r.version}</b><small>{r.name}, {r.file}{r.projects.length ? `, in ${folder(r.projects[0])}${r.projects.length > 1 ? ` and ${plural(r.projects.length - 1, 'other project', 'other projects')}` : ''}` : ''}</small></span>
               <span class="num tag">{n(r.n)} times, {size(r.bytes)}</span><Icon name="chev" size={14} tone="dim" />
             </button>
           {/each}

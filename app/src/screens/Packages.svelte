@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Name from '../lib/Name.svelte';
   import { ask, last, type Packages } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Level from '../lib/Level.svelte';
@@ -47,7 +48,7 @@
     {#each data.packages as p}
       <button class="row" onclick={() => (app.details = { ecosystem: p.ecosystem, package: p.package, version: p.version, project: one() ?? undefined })}>
         <span class="eco">{p.name}</span>
-        <span class="m"><b>{p.package} <span class="tag">{p.version}</span></b><small>{names(p.projects)}{(p.problems ?? 0) > 1 ? `, ${p.problems} known problems` : ''}{p.moved && p.state !== 'ok' ? ', version moved' : ''}</small></span>
+        <span class="m"><b><Name text={p.package} /> <span class="tag">{p.version}</span></b><small>{names(p.projects)}{(p.problems ?? 0) > 1 ? `, ${p.problems} known problems` : ''}{p.moved && p.state !== 'ok' ? ', version moved' : ''}</small></span>
         {#if p.state === 'problem'}
           <span class="tag">{p.fixed_in ? `Update to ${p.fixed_in}` : 'No full fix yet'}</span><Level level={level(p)} />
         {:else if p.state === 'waiting'}<span class="st held">{p.allowed_at ? `${span(p.allowed_at - app.data!.now)} left` : p.why === 'other-signer' ? 'New key' : p.why ? 'Not signed' : 'No date'}</span>

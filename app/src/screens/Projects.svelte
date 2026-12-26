@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Name from '../lib/Name.svelte';
   import { tick } from 'svelte';
   import { ask, call, last, type Import as Found, type Problem, type Project } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
@@ -136,7 +137,7 @@
           <header><h3>Versions that moved</h3></header>
           <div class="card">
             {#each current.moved as m (`${m.package} ${m.version}`)}
-              <button class="row" onclick={() => { hold(); app.details = { ...m, project: current!.path }; }}><span class="m"><b>{m.package} <span class="tag">{m.version}</span></b><small>Don’t update until its authors explain it</small></span><Icon name="chev" size={14} tone="dim" /></button>
+              <button class="row" onclick={() => { hold(); app.details = { ...m, project: current!.path }; }}><span class="m"><b><Name text={m.package} /> <span class="tag">{m.version}</span></b><small>Don’t update until its authors explain it</small></span><Icon name="chev" size={14} tone="dim" /></button>
             {/each}
           </div>
         </section>

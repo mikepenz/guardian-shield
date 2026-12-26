@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Name from '../Name.svelte';
   // What a person never wants on this Mac, whatever else is allowed.
   import type { Settings } from '../api';
   import { act, deny } from '../state.svelte';
@@ -13,7 +14,7 @@
   <header><h3>Never allow</h3></header>
   <div class="card">
     {#each denied as t (`${t.ecosystem} ${t.pattern}`)}
-      <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}</small></span><button class="btn sm" onclick={() => allow(t)}>Remove</button></div>
+      <div class="row"><span class="m"><b><Name text={t.pattern} /></b><small>{t.name}</small></span><button class="btn sm" onclick={() => allow(t)}>Remove</button></div>
     {/each}
     {#if open}
       <PackageForm button="Block" add={deny} close={() => (open = false)} />

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Name from '../lib/Name.svelte';
   import { uninstall } from '../lib/uninstall/uninstall.svelte';
   import { ask, call, type Choice, type Settings } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
@@ -142,10 +143,10 @@
     <div class="card">
         {#if offerGoogle}<div class="row"><span class="m"><b>Trust Google</b><small>Maven and Gradle only. New versions of androidx.* and com.google.* never wait.</small></span>{@render toggle(google, 'Trust Google', trustGoogle)}</div>{/if}
         {#each trusted as t}
-          <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, new versions never wait</small></span><button class="btn sm" onclick={() => act('New versions wait again', 'untrust', { ecosystem: t.ecosystem, pattern: t.pattern })}>Remove</button></div>
+          <div class="row"><span class="m"><b><Name text={t.pattern} /></b><small>{t.name}, new versions never wait</small></span><button class="btn sm" onclick={() => act('New versions wait again', 'untrust', { ecosystem: t.ecosystem, pattern: t.pattern })}>Remove</button></div>
         {/each}
         {#each s.unsigned ?? [] as t}
-          <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, needs no signature</small></span><button class="btn sm" onclick={() => act('Signatures are needed again', 'rule', { kind: 'unsigned', ecosystem: t.ecosystem, pattern: t.pattern, on: false })}>Remove</button></div>
+          <div class="row"><span class="m"><b><Name text={t.pattern} /></b><small>{t.name}, needs no signature</small></span><button class="btn sm" onclick={() => act('Signatures are needed again', 'rule', { kind: 'unsigned', ecosystem: t.ecosystem, pattern: t.pattern, on: false })}>Remove</button></div>
         {/each}
         {#each s.approvals as a (a.id)}
           <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, until(a)].filter(Boolean).join(', ')}</small></span>{#if a.ecosystem && a.package && a.version}<button class="btn sm ghost" onclick={() => how(a)}>How to install</button>{/if}<button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>

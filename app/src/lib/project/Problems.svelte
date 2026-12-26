@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Name from '../Name.svelte';
   import type { Marked, Problem, Project } from '../api';
   import Icon from '../Icon.svelte';
   import Level from '../Level.svelte';
@@ -54,7 +55,7 @@
       <header class="wraps"><h3>Known problems</h3><span>{split(problems)}</span></header>
       <ul class="card">
         {#each problems as v, i (key(v))}
-          <li><button class="row" data-problems onclick={() => open(v, 'problems', i)}><span class="m"><b>{v.package} <span class="tag">{v.version}</span></b><small>{v.fixed_in ? `Update to ${v.fixed_in}` : 'No fixed version yet'}, {v.advisory}</small></span><Level level={level(v)} /></button></li>
+          <li><button class="row" data-problems onclick={() => open(v, 'problems', i)}><span class="m"><b><Name text={v.package} /> <span class="tag">{v.version}</span></b><small>{v.fixed_in ? `Update to ${v.fixed_in}` : 'No fixed version yet'}, {v.advisory}</small></span><Level level={level(v)} /></button></li>
         {/each}
       </ul>
     </section>
@@ -66,7 +67,7 @@
         <ul class="card">
           {#each marked as v, i (key(v))}
             <li class="gone">
-              <button class="row" onclick={() => open(v, 'marked', i)}><span class="m"><b>{v.package} <span class="tag">{v.version}</span></b><small class="reason">{v.reason}</small>{#if v.from !== project.path}<small>Set in {folder(v.from)}</small>{/if}<small>{v.advisory}</small></span><Level level={level(v)} /></button>
+              <button class="row" onclick={() => open(v, 'marked', i)}><span class="m"><b><Name text={v.package} /> <span class="tag">{v.version}</span></b><small class="reason">{v.reason}</small>{#if v.from !== project.path}<small>Set in {folder(v.from)}</small>{/if}<small>{v.advisory}</small></span><Level level={level(v)} /></button>
               <button class="btn sm again" data-marked aria-label="Relevant again: {v.package} {v.version}{v.from !== project.path ? `, in ${folder(v.from)}` : ''}" onclick={() => restore(v, i)}>Relevant again</button>
             </li>
           {/each}

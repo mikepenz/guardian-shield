@@ -131,17 +131,22 @@ code, .code { font: 12.5px/1.6 var(--mono); }
 /* layout */
 .cols { display: grid; gap: 0 32px; } @container main (min-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr) 300px; } }
 .split { display: grid; gap: 24px; } @container main (min-width: 700px) { .split { grid-template-columns: minmax(230px, 300px) minmax(0, 1fr); align-items: start; } }
-/* A long list must not take the chosen project out of sight. Side by side the project stays while the list scrolls past,
-   one under the other the list scrolls by itself. The heights are those of the window. */
+/* A long list must not take the chosen entry out of sight, and two things that scroll must not fight over the wheel.
+   Side by side they are two panes: the head stays, and the list and the chosen entry each scroll on their own, and do not
+   pass the scrolling on to the page. When the window is too short for that, the page scrolls as a whole.
+   One under the other the list scrolls by itself, with the heights of the window. */
 .split .list { max-height: max(190px, 36cqh); overflow-y: auto; }
 @container main (min-width: 700px) {
-  .split .list { max-height: none; overflow: clip; }
-  .split > .detail { position: sticky; top: 12px; max-height: calc(100cqh - 42px); margin: -4px; padding: 4px; overflow-y: auto; }
-  /* A drop-down of the name form must not be cut off by a short project. */
-  .split > .detail:has(.naming) { min-height: calc(100cqh - 42px); }
+  .page:has(> .split) { display: flex; flex-direction: column; box-sizing: border-box; height: calc(100cqh - 18px); min-height: 440px; padding-bottom: 28px; }
+  .page:has(> .split) > .split { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .split > :first-child, .split > .detail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  /* The margin and padding keep the focus rings of the first and last entry from being cut off by the scrolling. */
+  .split > :first-child:not(.list), .split > .detail { margin: -4px; padding: 4px; }
+  /* A short list is as tall as its entries. */
+  .split > .list { align-self: start; max-height: 100%; }
+  .split .list { max-height: none; }
+  .split > .list { max-height: 100%; }
 }
-
-/* one lane per ecosystem, last 24 hours, ending at now */
 .lane { display: grid; grid-template-columns: 118px minmax(0, 1fr) 56px; gap: 16px; align-items: center; width: 100%; padding: 13px 16px; } .lane + .lane { border-top: 1px solid var(--line); } button.lane:hover { background: var(--hover); }
 .lane b { display: block; font-weight: 600; } .lane small { display: block; color: var(--text-3); font-size: 12px; line-height: 1.35; }
 .lane > .num { text-align: right; font: 600 21px/1 var(--display); font-variant-numeric: lining-nums tabular-nums; }
