@@ -127,6 +127,17 @@ pub trait Ecosystem: Sync {
     fn mounts(&self) -> &'static [(&'static str, &'static str)] {
         &[]
     }
+    /// Whether our own server hands out this raw path of a host. A host that serves much else, such as Google's, hands out
+    /// only what is of this ecosystem.
+    fn offers(&self, _host: &str, _path: &str) -> bool {
+        true
+    }
+    /// While tools are told to ask our own server, their own connections to a host are closed. For a host that serves much
+    /// else, the part of the path of the program whose connections are: the others are passed on unread, since the
+    /// connection says no more than the name of the host.
+    fn closes_only(&self, _host: &str) -> Option<&'static str> {
+        None
+    }
     /// A document of the public registry with its links moved. `link` says where an address has moved to, and nothing for
     /// one that stays. `None` leaves the document as it is.
     fn relink(&self, _body: &[u8], _link: &dyn Fn(&str) -> Option<String>) -> Option<Vec<u8>> {

@@ -181,21 +181,31 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
 }
 
 /// The certificates for tools: ours, and lists with the ones that macOS ships as well. Containers get only the folder,
-/// so nothing else may be in there.
-fn write_trust(dir: &Path, own: &[&str]) -> Result<(), Error> {
+/// so nothing else may be in there. `server` is the root of the server for tools on this Mac, which only programs on this
+/// Mac need: Java reads one list, and has no other way to trust it.
+fn write_trust(dir: &Path, own: &[&str], server: Option<&str>) -> Result<(), Error> {
     use rustls::pki_types::{CertificateDer, pem::PemObject};
     let mut bundle = fs::read("/etc/ssl/cert.pem")?;
     let own = own.join("\n");
     bundle.extend(format!("\n{own}").bytes());
-    let all = CertificateDer::pem_slice_iter(&bundle).collect::<Result<Vec<_>, _>>()?;
-    let java = guardian_proxy::java::trust_store(&all);
+    let java = |bundle: &[u8]| -> Result<Vec<u8>, Error> {
+        let all = CertificateDer::pem_slice_iter(bundle).collect::<Result<Vec<_>, _>>()?;
+        Ok(guardian_proxy::java::trust_store(&all))
+    };
+    let (inside, here) = (
+        java(&bundle)?,
+        match server {
+            Some(root) => java(&[bundle.as_slice(), b"\n", root.as_bytes()].concat())?,
+            None => java(&bundle)?,
+        },
+    );
     let folder = dir.join(guardian_setup::TRUST);
     fs::create_dir_all(&folder)?;
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
     let files = [
         (dir.join(guardian_setup::CERTIFICATE), own.as_bytes()),
-        (dir.join(guardian_setup::JAVA), &java[..]),
-        (folder.join(guardian_setup::JAVA), &java),
+        (dir.join(guardian_setup::JAVA), &here[..]),
+        (folder.join(guardian_setup::JAVA), &inside),
         (folder.join(guardian_setup::CERTIFICATE), own.as_bytes()),
         (folder.join(guardian_setup::BUNDLE), &bundle),
     ];
@@ -553,6 +563,24 @@ impl Origin for Process {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn java_on_this_mac_trusts_the_server_for_tools_and_containers_do_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = guardian_proxy::Authority::open_for_tools(&dir.path().join("a"), "A", &["a.test"]).unwrap().root_pem;
+        let local = guardian_proxy::local::certificate(&dir.path().join("b")).unwrap().root_pem;
+        // The number of certificates in a list that Java reads.
+        let entries = |file: std::path::PathBuf| u32::from_be_bytes(std::fs::read(file).unwrap()[8..12].try_into().unwrap());
+        let (here, inside) = (dir.path().join(guardian_setup::JAVA), dir.path().join(guardian_setup::TRUST).join(guardian_setup::JAVA));
+        super::write_trust(dir.path(), &[&ours], None).unwrap();
+        let without = entries(here.clone());
+        assert_eq!((entries(inside.clone()), without > 100), (without, true), "the public ones and ours");
+        super::write_trust(dir.path(), &[&ours], Some(&local)).unwrap();
+        assert_eq!((entries(here.clone()), entries(inside.clone())), (without + 1, without), "not in containers");
+        // Back without it, as after a change of the mode.
+        super::write_trust(dir.path(), &[&ours], None).unwrap();
+        assert_eq!(entries(here), without);
+    }
+
     #[test]
     fn the_extension_claims_exactly_the_registries_we_know() {
         let swift = include_str!("../../../macos/Shared/Registries.swift");
