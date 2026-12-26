@@ -1,6 +1,8 @@
 // Invented first-run states for the preview build. ?start=welcome|service|extension|tools|extras|done opens a step.
 // &fail=cancel|trust|approve|restart|denied|error|tools|command makes it fail there. &gradle=none, &tools=conflict
 // and &state=no-agents change what is found. The preview presses the buttons that lead there.
+import * as how from '../mode/sample';
+
 const q = new URLSearchParams(location.search), at = q.get('start'), fail = q.get('fail');
 const n = ['welcome', 'service', 'extension', 'tools', 'extras', 'done'].indexOf(at ?? '');
 const mac = { installed: n > 1 || fail === 'trust', trusted: n > 1, extension: n > 2 ? 'on' : 'missing', connected: n > 3, command: false, container: false, login: false };
@@ -34,10 +36,12 @@ export function start(name: string, args: Record<string, any>): unknown {
   if (!at) return;
   const c = args.command;
   switch (name) {
-    case 'setup_state': return { service: mac.installed, installed: mac.installed, trusted: mac.trusted, extension: mac.extension, extension_old: false, command: mac.command, container: mac.container, login: mac.login, fingerprint: true, tools: mac.installed ? tools() : [] };
+    case 'setup_state': return { service: mac.installed, installed: mac.installed, trusted: mac.trusted || how.served(), ...how.setup(), extension: mac.extension, extension_old: false, command: mac.command, container: mac.container, login: mac.login, fingerprint: true, tools: mac.installed ? [...tools(), ...how.serverTools(mac.connected ? 'ready' : 'change')] : [] };
     case 'install_service':
       if (fail === 'cancel') throw 'cancelled';
       mac.installed = true;
+      // For the person who is about to choose the server on this Mac, where nothing is trusted.
+      if (args.trust === false) return null;
       if (fail === 'trust') throw '/usr/bin/security failed: The authorization was canceled by the user.';
       mac.trusted = true;
       return null;

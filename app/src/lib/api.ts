@@ -20,7 +20,9 @@ export interface Overview {
     /** Networks of virtual machines that are not containers. An older service does not tell. */
     other_machines?: number;
     /** The address of the server on this Mac, while tools are told to ask it and macOS trusts nothing of ours. */
-    tools_ask?: string | null };
+    tools_ask?: string | null;
+    /** Another program holds the port of that server. An older service does not tell. */
+    port_taken?: boolean };
   lanes: Lane[]; bytes?: number; waiting: Waiting[]; blocked: Blocked[];
   /** When the list of approvals was last cleared. Missing while an older service runs. */
   cleared?: number; not_set_up: { tool: string; project: string; host: string; at: number }[];
@@ -95,7 +97,10 @@ export interface Settings {
   waits?: Choice[];
   /** Days a project stays after its folder is gone. */
   keep_deleted: number;
+  /** Whether tools of this kind may go to the registry unchecked while tools ask the server on this Mac. `served`: that server has a place for it. Absent from an older service. */
+  direct?: Direct[];
 }
+export interface Direct { ecosystem: string; name: string; on: boolean; served: boolean }
 /** A registry and the server that stands in for it, if any. `registry` is its first host and the key. */
 export interface Mirror { ecosystem: string; registry: string; name: string; url: string | null; login: 'none' | 'token' | 'password'; user: string; error: string | null }
 /** How to sign in to a mirror. `keep` stays with what is saved, which the app never gets to see. */
@@ -104,12 +109,21 @@ export type Login = { kind: 'keep' } | { kind: 'none' } | { kind: 'token'; token
  *  `open`: used, not checked. `refused`: without encryption. `unsafe`: the same, but it was allowed. */
 export interface Repository { id: number; ecosystem: string; name: string; address: string; host: string; status: 'checked' | 'open' | 'refused' | 'unsafe'; can_be_checked: boolean; allowed: boolean; waits: boolean; places: string[] }
 export interface History { now: number; changed_at: number | null; entries: { id: number; at: number; actor: string; action: string; detail: string }[] }
+/** How downloads are checked: with a certificate that macOS trusts, or by a server on this Mac that tools are told to ask, over HTTPS or not. */
+export type Mode = 'certificate' | 'local' | 'local-plain';
+/** What a switch will do, and what has to be said before it. */
+export interface ModePlan { mode: Mode; steps: string[]; warning: string | null }
 export interface Setup {
   /** Runs, and is the one that came with this app. */
-  service: boolean; installed: boolean; trusted: boolean; extension: 'on' | 'off' | 'missing' | ''; login: boolean;
+  service: boolean; installed: boolean;
+  /** Nothing is left to trust. Also true where macOS is not meant to trust anything of ours: `mode` says which it is. */
+  trusted: boolean;
+  /** Absent from an older app. */
+  mode?: Mode; address?: string | null;
+  extension: 'on' | 'off' | 'missing' | ''; login: boolean;
   /** Another version of it runs than the one in this app. */
   extension_old: boolean; command: boolean; container: boolean | null; fingerprint: boolean;
-  tools: { name: string; file: string; lines: string[]; state: 'ready' | 'change' | 'conflict'; why: string }[];
+  tools: { name: string; file: string; lines: string[]; state: 'ready' | 'change' | 'conflict'; why: string; /** It sends the tool to the server on this Mac. */ server?: boolean }[];
 }
 
 /** One thing about how well this Mac is set up. `fix` is empty if there is nothing to do. */

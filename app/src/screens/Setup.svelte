@@ -2,6 +2,7 @@
   import { call } from '../lib/api';
   import { failed, remedy, type Failed } from '../lib/failed';
   import Icon from '../lib/Icon.svelte';
+  import { served, where as address } from '../lib/mode/mode';
   import { uninstall } from '../lib/uninstall/uninstall.svelte';
   import { connect } from '../lib/start/connect';
   import ToolList from '../lib/start/ToolList.svelte';
@@ -9,6 +10,8 @@
   import { ago, folder, plural } from '../lib/text';
 
   const s = $derived(app.setup);
+  /** Tools ask the server on this Mac, and macOS trusts nothing of ours. */
+  const local = $derived(served(s));
   let busy = $state(false);
   $effect(() => { void app.version; void inspect(); });
   const failures = $derived(failed(app.data?.not_set_up ?? []));
@@ -42,7 +45,7 @@
 
 {#snippet step(done: boolean, title: string, text: string)}<Icon name={done ? 'check' : 'warn'} tone={done ? 'ok' : 'held'} /><span class="m"><b>{title}</b><small>{text}</small></span>{/snippet}
 
-<div class="head"><div><h1>{ready ? failures.length ? 'Your tools are connected.' : 'Everything is connected.' : outdated() ? 'One more step.' : 'Let’s connect your Mac.'}</h1><p class="lead">{!ready && outdated() ? 'The app is new, but a part that runs outside of it is still the old version. Update it below.' : ready && failures.length ? app.data?.status.tools_ask ? 'Some programs are not set to ask Guardian Shield, so their downloads failed.' : 'Some programs still didn’t accept the certificate, so their downloads failed.' : 'Guardian Shield checks every package before it reaches your Mac. You can undo all of this.'}</p></div></div>
+<div class="head"><div><h1>{ready ? failures.length ? 'Your tools are connected.' : 'Everything is connected.' : outdated() ? 'One more step.' : 'Let’s connect your Mac.'}</h1><p class="lead">{!ready && outdated() ? 'The app is new, but a part that runs outside of it is still the old version. Update it below.' : ready && failures.length ? local ? 'Some programs are not set to ask Guardian Shield, so their downloads failed.' : 'Some programs still didn’t accept the certificate, so their downloads failed.' : 'Guardian Shield checks every package before it reaches your Mac. You can undo all of this.'}</p></div></div>
 {#if s}
   {#if failures.length}
     <section class="sec">
@@ -62,7 +65,7 @@
     <header><h3>Protection</h3></header>
     <div class="card">
       <div class="row">
-        {@render step(s.service && s.trusted, s.service && !s.trusted ? 'Trust the certificate' : s.service ? 'The background service runs' : s.installed ? 'Update the background service' : 'Install the background service', 'It makes a certificate only for this Mac that works only for package registries, not for your bank or mail.')}
+        {@render step(s.service && s.trusted, s.service && !s.trusted ? 'Trust the certificate' : s.service ? 'The background service runs' : s.installed ? 'Update the background service' : 'Install the background service', local ? `It serves ${address(s.address)} for your tools. macOS trusts no certificate of ours.` : 'It makes a certificate only for this Mac that works only for package registries, not for your bank or mail.')}
         {#if !s.service || !s.trusted}<button class="btn sm primary" disabled={busy} onclick={() => run('install_service', 'The service runs')}>{s.service ? 'Trust' : s.installed ? 'Update' : 'Install'}</button>{/if}
       </div>
       <div class="row">
@@ -73,7 +76,7 @@
   </section>
   {#if s.installed}
     <section class="sec">
-      <header><h3>Your tools</h3>{#if app.data?.lanes.some((l) => l.id === 'cargo')}<span>Cargo needs no change</span>{/if}</header>
+      <header><h3>Your tools</h3>{#if !local && app.data?.lanes.some((l) => l.id === 'cargo')}<span>Cargo needs no change</span>{/if}</header>
       <ToolList tools={s.tools} pick={(t) => busy || connect([t], () => run('setup_apply', `${t.name} is connected. Open a new terminal for it.`, { only: t.name }))} />
     </section>
     <div class="acts sec" style="margin-top:-14px">

@@ -6,6 +6,7 @@
 <script lang="ts">
   import { call, explain } from '../api';
   import Icon from '../Icon.svelte';
+  import { switching, switchTo } from '../mode/mode.svelte';
   import { attempt } from './attempt.svelte';
   import Page from './Page.svelte';
   import type { Props } from './step';
@@ -28,6 +29,10 @@
     <div class="row">{#if s.trusted}<Icon name="check" tone="ok" />{:else}<span class="n">2</span>{/if}<span class="m"><b>Trust its certificate</b><small>macOS asks once more, to change which certificates it trusts.</small></span>{#if s.trusted}<span class="st ok">Trusted</span>{/if}</div>
   </div>
   <div class="callout"><Icon name="secrets" /><span>The certificate works only for package registries. It can’t be used to read your bank, your mail or any other site.</span></div>
+  <div class="other">
+    <span class="m"><b>Another way, without a certificate</b><small>Your tools ask a server on this Mac. Some things stop working. Not the usual way.</small></span>
+    <button class="btn sm" disabled={a.busy || switching.busy} onclick={() => switchTo('local', !s.installed)}>Use a server…</button>
+  </div>
   <div role="status">{#if why}<div class="callout held"><Icon name="warn" /><span>{why}</span></div>{:else if a.busy}<p class="wait">Answer the window that macOS shows.</p>{/if}</div>
   {#snippet actions()}<button class="btn primary" data-go aria-disabled={a.busy} onclick={() => a.run(() => call('install_service'))}>{a.busy ? 'Waiting for macOS…' : button}</button>{/snippet}
 </Page>
@@ -36,4 +41,6 @@
   .card { margin-top: 22px; }
   .n { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 6px; background: var(--press); font-size: 11.5px; font-weight: 600; }
   .wait { margin: 14px 0; color: var(--text-3); }
+  .other { display: flex; align-items: center; gap: 12px; margin: 14px 0; padding: 10px 14px; border: 1px dashed var(--line-2); border-radius: var(--r-m); }
+  .other .m { flex: 1; min-width: 0; } .other b { display: block; font-weight: 500; } .other small { display: block; color: var(--text-3); font-size: 12.5px; }
 </style>

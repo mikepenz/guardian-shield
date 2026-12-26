@@ -1,5 +1,6 @@
 // Invented data for the preview build. None of it describes a real package.
 import type { Overview } from './api';
+import * as how from './mode/sample';
 import { start } from './start/sample';
 import { checks, fix, posture } from './mac/sample';
 import { secrets } from './secrets/sample';
@@ -143,11 +144,11 @@ function setMirror({ registry, url, login }: Record<string, any>) {
   return { ok: true, warning: url?.includes('offline') ? 'the mirror did not answer' : url?.includes('locked') ? 'the mirror refused access (401 Unauthorized)' : null };
 }
 export function answer(name: string, args: Record<string, any>): unknown {
-  const first = start(name, args);
+  const first = start(name, args) ?? how.answer(name, args);
   if (first !== undefined) return first;
-  if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, container: false, fingerprint: flag !== 'no-touch', tools: [
+  if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, ...how.setup(), extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, container: false, fingerprint: flag !== 'no-touch', tools: [
     { name: 'Gradle', file: '/Users/me/.gradle/gradle.properties', lines: ['systemProp.javax.net.ssl.trustStore=/Library/GuardianShield/java-trust.jks'], state: 'change', why: '' },
-    { name: 'uv', file: '/Users/me/.config/uv/uv.toml', lines: [], state: 'ready', why: '' }] };
+    { name: 'uv', file: '/Users/me/.config/uv/uv.toml', lines: [], state: 'ready', why: '' }, ...how.serverTools('ready')] };
   if (name === 'check_repositories') {
     if (args.ids.includes(5)) throw 'distrusted 10.0.0.12';
     for (const r of repositories) if (r.can_be_checked) r.status = args.ids.includes(r.id) ? 'checked' : 'open';
@@ -168,7 +169,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name !== 'ask') return null;
   const c = args.command;
   switch (c.command) {
-    case 'overview': return overview;
+    case 'overview': return { ...overview, status: { ...overview.status, ...how.status() } };
     case 'commits': case 'allow-secret': case 'disallow-secret': case 'dismiss-stopped': return commitCheck.commits(c.command, c);
     case 'posture': return posture(flag);
     case 'mirrors': return mirrors.map((m) => ({ ...m }));
@@ -225,7 +226,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
       { id: 3, at: now - 900, actor: 'a person, with a fingerprint', action: 'allow', detail: 'npm mapgrid 3.0.1' },
       { id: 2, at: now - H, actor: 'zsh > claude > guardian', action: 'request', detail: 'cargo lattice-serde 0.9.3: Clears the advisory' },
       { id: 1, at: now - D, actor: 'the service', action: 'start', detail: 'version 0.0.1' }] };
-    case 'settings': return { detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', old_signatures: flag === 'strict' ? false : null, signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: PASSING.map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }, ...['androidx.*', 'com.google.*'].map((pattern) => ({ ecosystem: 'maven', name: NAMES.maven, pattern }))], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null, old_enough_at: now + 5 * D }, { id: 2, ecosystem: 'maven', name: NAMES.maven, package: 'org.lantern.ui:ui', version: '1.11.0', expires: null }], registries: [], version: '0.0.1' };
+    case 'settings': return { direct: how.directKinds(), detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', old_signatures: flag === 'strict' ? false : null, signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: PASSING.map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }, ...['androidx.*', 'com.google.*'].map((pattern) => ({ ecosystem: 'maven', name: NAMES.maven, pattern }))], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null, old_enough_at: now + 5 * D }, { id: 2, ecosystem: 'maven', name: NAMES.maven, package: 'org.lantern.ui:ui', version: '1.11.0', expires: null }], registries: [], version: '0.0.1' };
   }
   return { ok: true };
 }
