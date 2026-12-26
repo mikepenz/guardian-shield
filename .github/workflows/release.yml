@@ -342,3 +342,27 @@ jobs:
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag \
             --title "Guardian Shield ${GITHUB_REF_NAME#v}" --notes-file release-body.md "${flags[@]}"
           gh release edit "$GITHUB_REF_NAME" --draft=false
+
+  # Tells the Homebrew tap that there is a new version. The tap then checks the build attestation, the hash and Apple's
+  # notarization itself before it puts anything into the cask, so this token can make it look at a release but cannot
+  # put a file into the cask. Needs TRIGGER_TOKEN in the `release` environment: a fine-grained token for
+  # mikepenz/homebrew-tap only, with Contents: write (what repository_dispatch needs). Prereleases are skipped.
+  update-tap:
+    name: Tell the Homebrew tap
+    needs: [verify-version, release]
+    if: ${{ !contains(github.ref_name, '-') }}
+    environment: release # TRIGGER_TOKEN lives here; deployable from v* tags only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {} # the token below is the only credential this job uses
+    steps:
+      - name: Dispatch
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+          TOKEN: ${{ secrets.TRIGGER_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl --fail-with-body --retry 2 --connect-timeout 30 -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/mikepenz/homebrew-tap/dispatches \
+            --data "{\"event_type\":\"update-guardian-shield\",\"client_payload\":{\"version\":\"$VERSION\"}}"

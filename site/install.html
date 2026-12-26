@@ -29,7 +29,9 @@
 <p class="lead">Installing will be a download or one line, as soon as the first release is out.</p>
 
 <h2 id="release">With the first release</h2>
-<p>The first release will ship <b>signed and notarized packages</b>, so you can install Guardian Shield without Xcode, Rust or an Apple Developer account. Then this page will cover the download, its checks and how to update. Until then there is no download, and the app runs only when you build and sign it yourself, as described below.</p>
+<p>The first release will ship <b>signed and notarized packages</b>, so you can install Guardian Shield without Xcode, Rust or an Apple Developer account. Then you can install it with Homebrew, or download it from the releases page:</p>
+<pre><code>brew install --cask mikepenz/tap/guardian-shield</code></pre>
+<p>The cask is only updated after the build attestation, the SHA-256 and Apple's notarization of the new release have been checked, and you can check the download that Homebrew fetched yourself: <code>gh attestation verify "$(brew --cache --cask mikepenz/tap/guardian-shield)" --repo mikepenz/guardian-shield</code>. Until the first release there is no download, and the app runs only when you build and sign it yourself, as described below.</p>
 
 <h2 id="requirements">Build from source: requirements</h2>
 <ul>
