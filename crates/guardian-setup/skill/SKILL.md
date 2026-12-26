@@ -50,6 +50,8 @@ Prefer a version that is at least a week old, and commit the lockfile. `guardian
 
 Guardian Shield uses a certificate of its own for the registries. If a tool rejects it, `guardian setup` shows which settings are missing. Show them to the person before you run `guardian setup --apply`, which changes files in their home folder.
 
+Gradle reads its settings from its home folder, so a build or test with a `GRADLE_USER_HOME` of its own does not see them. Java gets the list from `JAVA_TOOL_OPTIONS` instead, which `guardian setup` adds to the shell profile; a shell that was started before needs to be opened again.
+
 In Apple containers, run `guardian container run …` in place of `container run …`. It takes the same arguments and adds the certificate.
 
 ## A commit was stopped
