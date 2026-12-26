@@ -1,4 +1,6 @@
 //! Runs the server for tools on this Mac alone: `local <data folder> <port> [plain]`
+//! With HTTPS it also writes `local/java-trust.jks`, as the service does for Java: the certificates in the file that `JAVA_LIST_FROM`
+//! names (if set) and the root of the server.
 use guardian_core::Store;
 use guardian_proxy::{Engine, Upstream, engine::Unknown, local};
 use std::{path::PathBuf, sync::Arc};
@@ -22,8 +24,14 @@ async fn main() -> Result<(), guardian_proxy::Error> {
         println!("ready {}", listener.local_addr()?);
         all.spawn(server.clone().serve(listener, |_, _| Arc::new(Unknown)));
     }
-    if authority.is_some() {
+    if let Some(authority) = &authority {
         println!("certificate {}", dir.join("local/root.pem").display());
+        use rustls::pki_types::{CertificateDer, pem::PemObject};
+        let mut all = std::env::var_os("JAVA_LIST_FROM").map(std::fs::read).transpose()?.unwrap_or_default();
+        all.extend(format!("\n{}", authority.root_pem).bytes());
+        let certificates = CertificateDer::pem_slice_iter(&all).collect::<Result<Vec<_>, _>>()?;
+        std::fs::write(dir.join("local/java-trust.jks"), guardian_proxy::java::trust_store(&certificates))?;
+        println!("java list {}", dir.join("local/java-trust.jks").display());
     }
     tokio::select! {
         r = all.join_next() => r.ok_or("nothing to serve")???,

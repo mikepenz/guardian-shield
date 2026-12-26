@@ -9,9 +9,9 @@ let mode: Mode = ({ local: 'local', plain: 'local-plain' } as Record<string, Mod
 
 const WARNING = 'WARNING: without HTTPS, tools cannot tell who answers. Whatever gets the port while the service is gone can hand them any package.';
 const WITHOUT = [
-  'start a server for npm, pip and Cargo on this Mac only, on a port that is kept',
+  'start a server for npm, pip, Cargo, Maven and Gradle on this Mac only, on a port that is kept',
   'no longer let macOS trust our certificate',
-  'send your npm, pip and Cargo to that server, and close their own connections to the registries',
+  'send your npm, pip, Cargo, Maven and Gradle to that server, and close their own connections to the registries',
   'close the connections of other tools to registries until you let them download directly',
   'stop checking repositories that you added',
 ];

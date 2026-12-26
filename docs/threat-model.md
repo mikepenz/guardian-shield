@@ -171,7 +171,7 @@ A third switch, off by default, also warns about values that only their name giv
 - Of what stopped a commit, the repository, file, line, kind, a masked hint and fingerprints are kept for 30 days.
 - The problem report is text for you to read and copy. It filters log lines, and is not sent (`app/src-tauri/src/report.rs`). Read it before you post it.
 - Removal deletes `/Library/GuardianShield`, including the history, and the mirror logins. It restores tool settings only for the user who removes it, except those of the mode below, which it restores for everyone.
-- **The mode without a certificate that macOS trusts** (`guardian service mode local`, see [the plan](mirror-mode.md)) sends npm, pip and Cargo to a server of the service on `127.0.0.1`. Over HTTPS they can tell that it is the service. With `local-plain` they cannot: whatever gets the port while the service is gone can hand them any package. Anything that reaches loopback on this Mac reaches the registries through the server. Repositories added in Settings are not checked in this mode.
+- **The mode without a certificate that macOS trusts** (`guardian service mode local`, see [the plan](mirror-mode.md)) sends npm, pip, Cargo, Maven and Gradle to a server of the service on `127.0.0.1`. Over HTTPS they can tell that it is the service. With `local-plain` they cannot: whatever gets the port while the service is gone can hand them any package. Anything that reaches loopback on this Mac reaches the registries through the server. Repositories added in Settings are not checked in this mode.
 
 ### What leaves your Mac
 

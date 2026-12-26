@@ -140,6 +140,7 @@ impl Repositories {
         crate::write_trust(
             &self.dir,
             &[Some(self.main.as_str()), authority.as_ref().map(|a| a.root_pem.as_str())].into_iter().flatten().collect::<Vec<_>>(),
+            crate::local::root(&self.dir, &self.store).as_deref(),
         )?;
         self.server.add(
             covered.into_iter().map(|r| Own { ecosystem: r.ecosystem, address: r.address, waits: r.waits }).collect(),

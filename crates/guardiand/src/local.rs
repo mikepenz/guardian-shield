@@ -110,6 +110,12 @@ pub fn start(
     Ok(())
 }
 
+/// The root of the server for tools while it uses HTTPS. Java reads one list of certificates and needs it in there.
+pub fn root(data: &Path, store: &Store) -> Option<String> {
+    store.state(ADDRESS).ok().flatten().filter(|a| a.starts_with("https:"))?;
+    fs::read_to_string(data.join(FOLDER).join(guardian_setup::ROOT)).ok()
+}
+
 /// The certificate of the server and, for tools that read only one list, the public certificates with it.
 fn certificate(data: &Path) -> Result<guardian_proxy::Authority, Error> {
     let folder = data.join(FOLDER);
@@ -190,12 +196,21 @@ pub enum Way {
 }
 
 pub fn own_connection(host: &str, pid: i32, policy: &Policy) -> Way {
+    way(host, pid, policy, |part| process::is_from(pid, part))
+}
+
+/// `from` tells whether the program, or one that started it, has this part in its path.
+fn way(host: &str, pid: i32, policy: &Policy, from: impl Fn(&str) -> bool) -> Way {
     // The check whether our protection is on asks a registry from outside. It is told to trust our certificate.
     if process::parent(pid) == Some(std::process::id() as i32) && process::path(pid).as_deref() == Some("/usr/bin/curl") {
         return Way::Serve;
     }
     match server::registry(host) {
-        Some((eco, _)) if !policy.direct.iter().any(|d| d == eco.id()) => Way::Close(eco),
+        Some((eco, host)) if !policy.direct.iter().any(|d| d == eco.id()) => match eco.closes_only(host) {
+            // The same host serves much else, and the connection says no more than the name of the host.
+            Some(part) if !from(part) => Way::PassOn,
+            _ => Way::Close(eco),
+        },
         // Also a repository that a person added, which the server does not have.
         _ => Way::PassOn,
     }
@@ -219,10 +234,38 @@ mod tests {
     }
 
     #[test]
+    fn the_root_of_the_server_is_for_java_while_it_uses_https() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        assert_eq!(root(dir.path(), &store), None, "no server");
+        let ours = certificate(dir.path()).unwrap().root_pem;
+        for (address, root_is_there) in [("", false), ("http://127.0.0.1:31999", false), ("https://127.0.0.1:31999", true)] {
+            store.set_state(ADDRESS, address).unwrap();
+            assert_eq!(root(dir.path(), &store), root_is_there.then(|| ours.clone()), "{address}");
+        }
+    }
+
+    #[test]
     fn roots_that_were_added_to_this_mac_can_be_read() {
         let roots = added_roots();
         assert_eq!(roots.matches("BEGIN CERTIFICATE").count(), roots.matches("END CERTIFICATE").count());
         assert!(!roots.contains("Guardian Shield"));
+    }
+
+    #[test]
+    fn a_host_with_much_else_is_closed_for_java_only() {
+        let me = std::process::id() as i32;
+        let policy = Policy::default();
+        let way = |host: &str, java: bool| match way(host, me, &policy, |part| java && part == "/bin/java") {
+            Way::Serve => "serve".to_owned(),
+            Way::PassOn => "pass on".to_owned(),
+            Way::Close(eco) => format!("close {}", eco.id()),
+        };
+        assert_eq!(way("dl.google.com", true), "close maven");
+        assert_eq!(way("dl.google.com", false), "pass on", "Chrome and Android Studio come from here");
+        assert_eq!(way("repo.maven.apache.org", false), "close maven", "nothing else comes from here");
+        assert_eq!(way("plugins.gradle.org", false), "pass on", "a website as well");
+        assert_eq!(way("repo1.maven.org", false), "close maven");
     }
 
     #[test]

@@ -116,6 +116,26 @@ impl Ecosystem for Maven {
         }
     }
 
+    // The whole path of the host stays below the start, so that the repository has its usual place in it:
+    // `<server>/_maven/maven2/`. Every host has its own start, since all four keep the repository in another place.
+    fn mounts(&self) -> &'static [(&'static str, &'static str)] {
+        &[
+            ("_maven", "repo.maven.apache.org"),
+            ("_repo1", "repo1.maven.org"),
+            ("_google", "dl.google.com"),
+            ("_gradle-plugins", "plugins.gradle.org"),
+        ]
+    }
+    fn offers(&self, host: &str, path: &str) -> bool {
+        let file = path.split(['?', '#']).next().unwrap_or_default();
+        // Google's host and the portal's serve downloads and websites as well, and a path can be written to leave the part.
+        (path.starts_with(base(host)) || self.usual_path(host, path).is_some()) && crate::plain(file).is_some()
+    }
+    fn closes_only(&self, host: &str) -> Option<&'static str> {
+        // Chrome and Android Studio come from Google's host, and the plugin portal is a website. Java programs fetch the libraries.
+        matches!(host, "dl.google.com" | "plugins.gradle.org").then_some("/bin/java")
+    }
+
     fn registries(&self) -> &'static [Registry] {
         &[
             Registry { name: "Maven Central", hosts: &["repo.maven.apache.org", "repo1.maven.org"] },
@@ -389,6 +409,29 @@ mod tests {
             assert!(!Maven.is_preview(v), "{v}");
         }
         assert_eq!(Maven.publisher("androidx.core:core"), "androidx.core:*");
+    }
+
+    #[test]
+    fn our_own_server_hands_out_only_what_is_a_repository() {
+        for (host, path, yes) in [
+            ("repo.maven.apache.org", "/maven2/org/slf4j/slf4j-api/maven-metadata.xml", true),
+            ("repo1.maven.org", "/maven2/", true),
+            ("plugins.gradle.org", "/m2/org/x/x/1/x-1.pom", true),
+            ("dl.google.com", "/dl/android/maven2/androidx/core/core/1.13.0/core-1.13.0.aar", true),
+            ("dl.google.com", "/android/maven2/androidx/core/core/1.13.0/core-1.13.0.aar", true),
+            ("dl.google.com", "/chrome/mac/googlechrome.dmg", false),
+            ("dl.google.com", "/dl/android/maven2/../studio/a.zip", false),
+            ("plugins.gradle.org", "/api/gradle/9.0/plugin/use/x/1", false),
+            ("repo.maven.apache.org", "/index.html", false),
+            ("repo.maven.apache.org", "/maven2/%2e%2e/x", false),
+        ] {
+            assert_eq!(Maven.offers(host, path), yes, "{host}{path}");
+        }
+        assert_eq!((Maven.closes_only("dl.google.com"), Maven.closes_only("plugins.gradle.org")), (Some("/bin/java"), Some("/bin/java")));
+        assert_eq!(Maven.closes_only("repo.maven.apache.org"), None, "Central serves nothing else");
+        let hosts = Maven.hosts();
+        assert!(Maven.mounts().iter().all(|(start, host)| hosts.contains(host) && start.starts_with('_')));
+        assert_eq!(Maven.mounts().len(), hosts.len(), "every host has its place");
     }
 
     #[test]
