@@ -22,7 +22,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, RwLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS used(eco TEXT, package TEXT, version TEXT, project TE
 CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, at INTEGER, eco TEXT, package TEXT, version TEXT, result TEXT, detail TEXT, project TEXT, tool TEXT, file TEXT NOT NULL DEFAULT '', bytes INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS event_at ON event(at);
 CREATE INDEX IF NOT EXISTS event_eco ON event(eco);
+CREATE INDEX IF NOT EXISTS event_stat ON event(at, result, eco, bytes);
+CREATE INDEX IF NOT EXISTS event_files ON event(at, eco, package, version, file, bytes) WHERE bytes > 0 AND result IN ('ok','warn');
 CREATE TABLE IF NOT EXISTS alert(eco TEXT, package TEXT, version TEXT, advisory TEXT, malware INTEGER, at INTEGER, done INTEGER DEFAULT 0,
   PRIMARY KEY(eco, package, version, advisory)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS held(eco TEXT, package TEXT, version TEXT, project TEXT, tool TEXT, first INTEGER, last INTEGER, published INTEGER,
@@ -71,6 +73,8 @@ const LISTING_LIMIT: i64 = 256 << 20;
 pub struct Store {
     path: PathBuf,
     read: Mutex<Connection>,
+    /// For questions that can take a while, so that none of them makes a decision wait for the one connection above.
+    reports: Reports,
     write: Mutex<Connection>,
     log: Mutex<Option<mpsc::SyncSender<Job>>>,
     logger: Mutex<Option<thread::JoinHandle<()>>>,
@@ -223,6 +227,34 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How many questions for reports run at once.
+const REPORTERS: usize = 3;
+
+/// A few connections for questions of the windows. WAL lets them read at the same time as each other, and while
+/// something is written.
+struct Reports {
+    all: Vec<Mutex<Connection>>,
+    next: AtomicUsize,
+}
+
+impl Reports {
+    fn open(path: &Path, n: usize) -> Result<Self> {
+        Ok(Self { all: (0..n).map(|_| open(path).map(Mutex::new)).collect::<Result<_>>()?, next: AtomicUsize::new(0) })
+    }
+    /// One that is free, or the next in turn if all are busy.
+    fn get(&self) -> MutexGuard<'_, Connection> {
+        let first = self.next.fetch_add(1, Ordering::Relaxed);
+        for i in 0..self.all.len() {
+            match self.all[(first + i) % self.all.len()].try_lock() {
+                Ok(c) => return c,
+                Err(std::sync::TryLockError::Poisoned(e)) => return e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {}
+            }
+        }
+        lock(&self.all[first % self.all.len()])
+    }
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let write = open(path)?;
@@ -254,6 +286,7 @@ impl Store {
         Ok(Self {
             path: path.to_owned(),
             read: Mutex::new(open(path)?),
+            reports: Reports::open(path, REPORTERS)?,
             write: Mutex::new(write),
             log: Mutex::new(Some(tx)),
             logger: Mutex::new(Some(logger)),
@@ -510,7 +543,7 @@ impl Store {
     pub fn waiting(&self, now: i64) -> Result<Vec<Waiting>> {
         self.flush();
         let policy = self.policy();
-        let c = lock(&self.read);
+        let c = self.reports.get();
         let mut q = c.prepare_cached(
             "SELECT eco, package, version, project, tool, last, published, asked, quiet, note, why,
              (SELECT u.version FROM used u WHERE u.eco=h.eco AND u.package=h.package AND u.project=h.project ORDER BY u.last DESC LIMIT 1)
@@ -774,7 +807,7 @@ impl Store {
     /// Known problems in what was downloaded, worst first, optionally for one project.
     pub fn findings(&self, project: Option<&str>) -> Result<Vec<Finding>> {
         self.flush();
-        let c = lock(&self.read);
+        let c = self.reports.get();
         let mut q = c.prepare_cached(
             "SELECT eco, package, version, json_group_array(project) FILTER (WHERE gone = 0), MAX(count > 0 AND gone = 0) FROM used u WHERE (?1 IS NULL OR project=?1)
              AND EXISTS(SELECT 1 FROM advisory a WHERE a.eco=u.eco AND a.package=u.package) GROUP BY eco, package, version",
@@ -941,9 +974,14 @@ impl Store {
         .collect()
     }
 
+    /// Runs a query for reports that has as many words to look for as it needs.
+    pub fn query_words<T>(&self, sql: &str, words: &[&str], row: impl FnMut(&rusqlite::Row) -> Result<T>) -> Result<Vec<T>> {
+        self.reports.get().prepare_cached(sql)?.query_map(rusqlite::params_from_iter(words), row)?.collect()
+    }
+
     /// Runs a query for reports.
     pub fn query<T>(&self, sql: &str, args: impl rusqlite::Params, row: impl FnMut(&rusqlite::Row) -> Result<T>) -> Result<Vec<T>> {
-        lock(&self.read).prepare_cached(sql)?.query_map(args, row)?.collect()
+        self.reports.get().prepare_cached(sql)?.query_map(args, row)?.collect()
     }
 }
 
@@ -1238,6 +1276,34 @@ mod tests {
     }
     fn used(package: &str, version: &str, at: i64) -> Event {
         Event { at, eco: "npm", package: package.into(), version: version.into(), result: "ok", project: "/p".into(), ..Default::default() }
+    }
+
+    /// A question that takes a while, as the figures of a year do.
+    const SLOW: &str = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8000000) SELECT COUNT(*) FROM n";
+
+    #[test]
+    fn a_slow_report_makes_neither_a_decision_nor_another_report_wait() {
+        let (_dir, store) = temp();
+        let store = Arc::new(store);
+        let busy = {
+            let store = store.clone();
+            thread::spawn(move || {
+                let start = std::time::Instant::now();
+                store.query(SLOW, [], |r| r.get::<_, i64>(0)).unwrap();
+                start.elapsed()
+            })
+        };
+        // Until it is running.
+        thread::sleep(Duration::from_millis(100));
+        let start = std::time::Instant::now();
+        // What the proxy asks while it decides, and a second report.
+        assert_eq!(store.published_at("registry.npmjs.org", "a", "1.0.0").unwrap(), None);
+        assert!(store.signers("npm", "someone").unwrap().is_empty());
+        assert_eq!(store.query("SELECT 1", [], |r| r.get::<_, i64>(0)).unwrap(), [1]);
+        let quick = start.elapsed();
+        let slow = busy.join().unwrap();
+        assert!(slow > Duration::from_millis(300), "the question has to take a while for this to show anything: {slow:?}");
+        assert!(quick < slow / 4, "answered in {quick:?} while the slow one took {slow:?}");
     }
 
     #[test]

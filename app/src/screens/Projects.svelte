@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { ask, call, type Import as Found, type Problem, type Project } from '../lib/api';
+  import { ask, call, last, type Import as Found, type Problem, type Project } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Import from '../lib/Import.svelte';
   import Level from '../lib/Level.svelte';
@@ -10,7 +10,7 @@
   import { act, app, go } from '../lib/state.svelte';
   import { ago, compare, date, home, known, own, plural, relation, split, worst } from '../lib/text';
 
-  let projects = $state<Project[] | null>(null);
+  let projects = $state<Project[] | null>(last<{ projects: Project[] }>('projects')?.projects ?? null);
   $effect(() => {
     void app.version;
     void ask<{ projects: Project[] }>('projects').then((a) => (projects = a.projects)).catch(() => {});

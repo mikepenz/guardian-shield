@@ -441,7 +441,12 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             done
         }
         Command::Posture => Ok(serde_json::to_value(guardian_posture::look(&guardian_posture::Mac::this(), guardian_posture::SUDO))?),
-        Command::Statistics { days } => statistics(store, days.clamp(1, 366), now),
+        Command::Statistics { days } => {
+            let days = days.clamp(1, 366);
+            // Figures that a second can not change. A year is worked out less often than a week, as it takes longer.
+            let ttl = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(if days > 90 { 10 } else { 3 }) };
+            crate::answers::kept(store.path(), days, ttl, || statistics(store, days, now))
+        }
         Command::Settings => settings(store, now),
         Command::History { days } => history(store, now - days * DAY),
 
@@ -1033,16 +1038,31 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
     let since = now - days * DAY;
     // A year is shown by month.
     let (form, step) = if days > 90 { ("%Y-%m", "month") } else { ("%Y-%m-%d", "day") };
+    // Counted per quarter of an hour first, which is cheap. The local date is only worked out for those, not for every event.
+    // Nobody lives in a time zone that does not change on a quarter of an hour.
     let series = store.query(
-        "SELECT strftime(?2, at, 'unixepoch', 'localtime'), eco, CASE WHEN result IN ('ok','warn') THEN 'checked' WHEN result IN ('too-new','unknown-date','unsigned','other-signer') THEN 'waited' ELSE 'blocked' END, COUNT(*), SUM(bytes)
-         FROM event WHERE at > ?1 AND result != 'untrusted' GROUP BY 1, 2, 3 ORDER BY 1",
+        "SELECT strftime(?2, b * 900, 'unixepoch', 'localtime') AS day, eco, kind, SUM(n), SUM(bytes) FROM
+           (SELECT at / 900 AS b, eco, CASE WHEN result IN ('ok','warn') THEN 'checked' WHEN result IN ('too-new','unknown-date','unsigned','other-signer') THEN 'waited' ELSE 'blocked' END AS kind, COUNT(*) AS n, SUM(bytes) AS bytes
+            FROM event WHERE at > ?1 AND result != 'untrusted' GROUP BY 1, 2, 3)
+         GROUP BY 1, 2, 3 ORDER BY 1",
         (since, form),
-        |r| Ok(json!({ "at": r.get::<_, String>(0)?, "ecosystem": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "n": r.get::<_, i64>(3)?, "bytes": r.get::<_, i64>(4)? })),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)),
     )?;
+    // What was checked, and how much it was, is the same as what the series says. It is not read a second time.
+    let (mut checked, mut bytes): (HashMap<String, i64>, HashMap<String, i64>) = (HashMap::new(), HashMap::new());
+    for (_, eco, kind, n, size) in &series {
+        if kind == "checked" {
+            *checked.entry(eco.clone()).or_default() += n;
+            *bytes.entry(eco.clone()).or_default() += size;
+        }
+    }
+    let series: Vec<Value> = series
+        .into_iter()
+        .map(|(at, eco, kind, n, size)| json!({ "at": at, "ecosystem": eco, "kind": kind, "n": n, "bytes": size }))
+        .collect();
     let count = |sql: &str| -> Result<HashMap<String, i64>, Error> {
         Ok(store.query(sql, [since], |r| Ok((r.get(0)?, r.get(1)?)))?.into_iter().collect())
     };
-    let checked = count("SELECT eco, COUNT(*) FROM event WHERE at > ?1 AND result IN ('ok','warn') GROUP BY 1")?;
     let first = count(
         "SELECT eco, COUNT(*) FROM (SELECT eco FROM used GROUP BY eco, package, version HAVING MIN(first) > ?1 AND MAX(count) > 0) GROUP BY 1",
     )?;
@@ -1050,7 +1070,6 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
     let malware = count(
         "SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM event WHERE at > ?1 AND result = 'malware') GROUP BY 1",
     )?;
-    let bytes = count("SELECT eco, SUM(bytes) FROM event WHERE at > ?1 AND result IN ('ok','warn') GROUP BY 1")?;
     let mut problems: HashMap<&str, std::collections::HashSet<(String, String)>> = HashMap::new();
     for f in findings(store, None)? {
         problems.entry(f.ecosystem).or_default().insert((f.package, f.version));
@@ -1076,36 +1095,66 @@ fn statistics(store: &Store, days: i64, now: i64) -> Result<Value, Error> {
 
 /// How much came through, and how much of that had come before, which a cache that lasts could have saved.
 fn traffic(store: &Store, since: i64) -> Result<Value, Error> {
-    // One row for each file that came through whole, or in parts, which all count as one.
-    const FILES: &str = "SELECT eco, package, version, file, COUNT(*) AS n, SUM(bytes) AS total, SUM(bytes) - MAX(bytes) AS again,
-         json_group_array(DISTINCT project) FILTER (WHERE project != '') AS projects
-         FROM event WHERE at > ?1 AND bytes > 0 AND result IN ('ok','warn') GROUP BY 1,2,3,4";
-    let (total, first) = store
-        .query(
-            "SELECT COALESCE(SUM(bytes), 0), MIN(at) FROM event WHERE at > ?1 AND bytes > 0 AND result IN ('ok','warn')",
-            [since],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
-        )?
-        .pop()
-        .unwrap_or_default();
-    let again: i64 =
-        store.query(&format!("SELECT COALESCE(SUM(again), 0) FROM ({FILES}) WHERE file != ''"), [since], |r| r.get(0))?.pop().unwrap_or(0);
-    let rows = store.query(&format!("{FILES} HAVING file != '' AND n > 1 ORDER BY again DESC LIMIT 10"), [since], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, i64>(4)?,
-            r.get::<_, i64>(5)?,
-            r.get::<_, String>(7)?,
-        ))
-    })?;
-    let mut repeated = Vec::with_capacity(rows.len());
-    for (eco, package, version, file, n, bytes, projects) in rows {
-        let projects: Vec<String> = serde_json::from_str(&projects)?;
-        repeated.push(json!({ "ecosystem": eco, "name": name(&eco), "package": package, "version": version, "file": file, "n": n, "bytes": bytes, "projects": projects }));
+    // One row for each file that came through whole, or in parts, which all count as one. Read once, and added up here.
+    struct File {
+        key: (String, String, String, String),
+        n: i64,
+        total: i64,
+        again: i64,
     }
+    let (mut total, mut first, mut again) = (0, None::<i64>, 0);
+    let mut files = Vec::new();
+    for (key, n, sum, most, at) in store.query(
+        "SELECT eco, package, version, file, COUNT(*), SUM(bytes), MAX(bytes), MIN(at) FROM event
+         WHERE at > ?1 AND bytes > 0 AND result IN ('ok','warn') GROUP BY 1,2,3,4",
+        [since],
+        |r| {
+            Ok((
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, String>(3)?),
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
+            ))
+        },
+    )? {
+        total += sum;
+        first = Some(first.map_or(at, |f| f.min(at)));
+        // Only a file with a name can be told from others of its version.
+        if !key.3.is_empty() {
+            again += sum - most;
+            if n > 1 {
+                files.push(File { key, n, total: sum, again: sum - most });
+            }
+        }
+    }
+    files.sort_by(|a, b| b.again.cmp(&a.again).then_with(|| a.key.cmp(&b.key)));
+    files.truncate(10);
+    // Who asked for the ten, in one more look.
+    let mut projects: HashMap<(String, String, String, String), std::collections::BTreeSet<String>> = HashMap::new();
+    if !files.is_empty() {
+        let names: Vec<&str> = files.iter().map(|f| f.key.3.as_str()).collect();
+        let marks = vec!["?"; names.len()].join(",");
+        // A number written into the text cannot be anything else.
+        for (key, project) in store.query_words(
+            &format!(
+                "SELECT eco, package, version, file, project FROM event
+                 WHERE at > {since} AND bytes > 0 AND result IN ('ok','warn') AND project != '' AND file IN ({marks})"
+            ),
+            &names,
+            |r| Ok(((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?), r.get::<_, String>(4)?)),
+        )? {
+            projects.entry(key).or_default().insert(project);
+        }
+    }
+    let repeated: Vec<Value> = files
+        .iter()
+        .map(|f| {
+            let (eco, package, version, file) = &f.key;
+            json!({ "ecosystem": eco, "name": name(eco), "package": package, "version": version, "file": file, "n": f.n, "bytes": f.total,
+                "projects": projects.get(&f.key).map(|p| p.iter().collect::<Vec<_>>()).unwrap_or_default() })
+        })
+        .collect();
     Ok(json!({ "total": total, "again": again, "since": first, "repeated": repeated }))
 }
 
@@ -1210,6 +1259,10 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     )
 }
 
+#[cfg(test)]
+mod same;
+#[cfg(test)]
+mod timings;
 #[cfg(test)]
 mod tests {
     use super::*;

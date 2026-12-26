@@ -1,6 +1,7 @@
 //! The Guardian Shield daemon. It decides about registry traffic that arrives in one of three ways: from the network
 //! extension, redirected from containers, or through an explicit proxy for tests.
 
+mod answers;
 mod app;
 mod commits;
 mod containers;

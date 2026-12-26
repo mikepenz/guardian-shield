@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ask, type Packages } from '../lib/api';
+  import { ask, last, type Packages } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import Level from '../lib/Level.svelte';
   import Pick from '../lib/Pick.svelte';
@@ -8,11 +8,13 @@
   import { folder, home, level, names, span } from '../lib/text';
 
   let search = $state('');
-  let data = $state<Packages | null>(null);
   const or = (v: string) => (v === 'all' ? null : v);
+  const asked = () => ({ search, ecosystem: or(app.ecosystem), project: or(app.project), state: app.filter });
+  // What was shown last time is there at once, and the new answer replaces it.
+  let data = $state<Packages | null>(last('packages', asked()));
   $effect(() => {
     void app.version;
-    const question = { search, ecosystem: or(app.ecosystem), project: or(app.project), state: app.filter };
+    const question = asked();
     let current = true;
     // Waits for the end of a word.
     const timer = setTimeout(async () => {

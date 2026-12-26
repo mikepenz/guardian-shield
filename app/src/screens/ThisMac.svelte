@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  /** What the last look found, so that coming back shows it at once while the new look runs. */
+  let earlier: import('../lib/api').Finding[] | null = null;
+</script>
+
 <script lang="ts">
   import { ask, call, explain, type Finding } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
@@ -5,7 +10,7 @@
   import Row from '../lib/mac/Finding.svelte';
   import { go, toast } from '../lib/state.svelte';
 
-  let findings = $state<Finding[] | null>(null);
+  let findings = $state<Finding[] | null>(earlier);
   /** Why the service told nothing. */
   let without = $state('');
   let error = $state(''), busy = $state(false);
@@ -22,7 +27,7 @@
       if (mine !== turn) return;
       without = missing;
       if (asked) toast(JSON.stringify(next) === JSON.stringify(findings) ? 'Checked again. Nothing changed.' : 'Checked again');
-      findings = next;
+      findings = earlier = next;
       error = '';
     } catch (e) {
       if (mine !== turn) return;

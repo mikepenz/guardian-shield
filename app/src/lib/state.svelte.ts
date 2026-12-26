@@ -44,7 +44,7 @@ export function toast(text: string, time = 3200) {
   timer = setTimeout(() => (app.toast = ''), time);
 }
 
-export async function refresh() {
+async function look() {
   try {
     app.data = await ask<Overview>('overview');
     app.running = true;
@@ -53,6 +53,13 @@ export async function refresh() {
     app.running &&= app.updating;
   }
   app.version++;
+}
+let running: Promise<void> | null = null, next: Promise<void> | null = null;
+/** Looks again. While one look is under way, everyone who asks waits for the one look after it, which starts later than
+ *  their change did. Downloads change things hundreds of times a second, and the service takes a moment for each look. */
+export function refresh(): Promise<void> {
+  if (!running) return (running = look().finally(() => { running = null; }));
+  return (next ??= running.then(() => { next = null; return refresh(); }));
 }
 
 /** Does something and says so. The service tells when to show the result. */

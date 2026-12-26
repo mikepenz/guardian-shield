@@ -452,6 +452,7 @@ dependencies = [
 name = "guardian-posture"
 version = "0.0.1"
 dependencies = [
+ "guardian-bench",
  "guardian-format",
  "serde",
  "serde_json",
