@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Name from '../lib/Name.svelte';
   import { ask, type Blocked, type Details } from '../lib/api';
   import Age from '../lib/Age.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -29,12 +30,12 @@
 
 {#snippet row(w: Held)}
   <button class="row" role="option" aria-selected={w === current} onclick={() => (app.chosen = w.id)}>
-    <span class="m"><b>{w.package} <span class="tag">{w.version}</span></b><small>{names(w.projects)}</small></span>
+    <span class="m"><b><Name text={w.package} /> <span class="tag">{w.version}</span></b><small>{names(w.projects)}</small></span>
     <span class="st held">{w.allowed_at ? span(w.allowed_at - d.now) : w.why === 'other-signer' ? 'New key' : w.why ? 'Not signed' : 'No date'}</span>
   </button>
 {/snippet}
 {#snippet title(ecosystem: string, name: string, version: string)}
-  <div class="title"><div><p class="tag">{lane(ecosystem)}</p><h2>{name} <span class="tag">{version}</span></h2></div><button class="icon" title="Package page" aria-label="Open the package page" onclick={() => page(ecosystem, name, version)}><Icon name="open" size={16} /></button></div>
+  <div class="title"><div><p class="tag">{lane(ecosystem)}</p><h2><Name text={name} /> <span class="tag">{version}</span></h2></div><button class="icon" title="Package page" aria-label="Open the package page" onclick={() => page(ecosystem, name, version)}><Icon name="open" size={16} /></button></div>
 {/snippet}
 {#snippet origin(tool: string, at: number)}
   {#if chain(tool).length}<dt>Started by</dt><dd><span class="chain" title={tool}>{#each chain(tool) as c, i}{#if i}<Icon name="chev" size={12} />{/if}<span>{c}</span>{/each}</span></dd>{/if}
@@ -54,7 +55,7 @@
       {#each asked as w (w.id)}{@render row(w)}{/each}
       {#each blocked as b (key(b))}
         <button class="row" role="option" aria-selected={b === current} onclick={() => (app.chosen = key(b))}>
-          <span class="m"><b>{b.package} <span class="tag">{b.version}</span></b><small>{folder(b.project) || 'No project known'}</small></span>
+          <span class="m"><b><Name text={b.package} /> <span class="tag">{b.version}</span></b><small>{folder(b.project) || 'No project known'}</small></span>
           <span class="st bad">{b.reason === 'malware' ? 'Malware' : 'Blocked'}</span>
         </button>
       {/each}
@@ -107,7 +108,7 @@
         <p class="key">You confirm it first. Known malware stays blocked in every case.</p>
         {#if w.why === 'unsigned'}<div class="more"><span class="m"><b>Allow {w.publisher} without a signature</b><small>Its new versions still wait</small></span><button class="btn sm danger" onclick={() => allowUnsigned(w.ecosystem, w.publisher)}>Allow…</button></div>{/if}
         <div class="more"><span class="m"><b>Always trust {w.publisher}</b><small>{w.why ? 'Its new versions never wait again, signed or not' : 'Its new versions never wait again'}</small></span><button class="btn sm danger" onclick={() => trust(w.ecosystem, w.publisher, [w.publisher])}>Trust…</button></div>
-        <div class="more"><span class="m"><b>Never allow {w.package}</b><small>No version of it, until you remove it in Settings</small></span><button class="btn sm" onclick={() => deny(w.ecosystem, w.package)}>Block</button></div>
+        <div class="more"><span class="m"><b>Never allow <Name text={w.package} dim={false} /></b><small>No version of it, until you remove it in Settings</small></span><button class="btn sm" onclick={() => deny(w.ecosystem, w.package)}>Block</button></div>
       {/if}
     </div></div>{/key}
   </div>
