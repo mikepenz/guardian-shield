@@ -396,20 +396,31 @@ pub fn switch(to: Option<bool>) -> Result<Option<Served>> {
         println!("Run `guardian setup --apply` to change the settings of your tools.");
         return Ok(Some(now));
     };
-    let was = before.map(|s| s.port.to_string());
-    let mut args = vec!["setup", "--apply", "--server"];
-    args.extend(was.iter().flat_map(|port| ["--was", port.as_str()]));
-    if !run_as(&person, &args)? {
+    if !run_as(&person, &apply_arguments(before.map(|s| s.port)))? {
         return Err("switched, but the settings of your tools could not be changed: run `guardian setup --apply`".into());
     }
     Ok(Some(now))
+}
+
+/// Says which port tools were told until just now. It is one word: the command line tool reads any other as a command.
+pub const WAS: &str = "--was=";
+
+/// What changes a person's settings after a switch to the server on this Mac.
+pub fn apply_arguments(was: Option<u16>) -> Vec<String> {
+    let always = ["setup", "--apply", "--server"].map(String::from);
+    always.into_iter().chain(was.map(|port| format!("{WAS}{port}"))).collect()
+}
+
+/// What takes back the settings that send a person's tools to the server at `port`.
+pub fn leave_arguments(port: u16) -> Vec<String> {
+    vec!["setup".into(), "--leave".into(), format!("{WAS}{port}")]
 }
 
 /// Longer than changing a few small files takes. A person can stop their own program, or give it a file that never ends.
 const PERSON_PATIENCE: Duration = Duration::from_secs(60);
 
 /// Runs our command line tool as a person: these are their files, which root must not write.
-fn run_as((uid, gid, home): &(u32, u32, PathBuf), args: &[&str]) -> Result<bool> {
+fn run_as((uid, gid, home): &(u32, u32, PathBuf), args: &[String]) -> Result<bool> {
     let program = Path::new(FOLDER).join("bin/guardian");
     let mut command = Command::new(program);
     command.args(args).uid(*uid).gid(*gid).env_clear().env("HOME", home).env("SHELL", shell_of(*uid)).stdin(Stdio::null());
@@ -454,10 +465,10 @@ fn people() -> Vec<(u32, u32, PathBuf)> {
 /// Takes back what sends tools to the server, whose port anyone could take once it is gone.
 fn leave_everyone(before: Option<Served>) -> Result<()> {
     let Some(before) = before else { return Ok(()) };
-    let port = before.port.to_string();
+    let port = before.port;
     for person in people() {
-        if !run_as(&person, &["setup", "--leave", "--was", &port]).unwrap_or(false) {
-            println!("The settings in {} could not be restored: `guardian setup --leave --was {port}` there.", person.2.display());
+        if !run_as(&person, &leave_arguments(port)).unwrap_or(false) {
+            println!("The settings in {} could not be restored: `guardian setup --leave {WAS}{port}` there.", person.2.display());
         }
     }
     Ok(())

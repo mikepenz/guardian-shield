@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return commit_check::run(rest);
     }
-    let (flags, args): (Vec<String>, Vec<String>) = all.into_iter().partition(|a| a.starts_with("--"));
+    let (flags, args) = split(all);
     // These change files of the person. As root, a link among them could lead to a file of the system.
     let own_files = args.first().is_some_and(|a| a == "setup" || a == "skill") || args.starts_with(&["command".into(), "container".into()]);
     if own_files && guardian_setup::service::is_root() {
@@ -317,13 +317,21 @@ fn skill(what: &[&str]) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Words that start with `--` are flags, all others say what to do.
+fn split(all: Vec<String>) -> (Vec<String>, Vec<String>) {
+    all.into_iter().partition(|a| a.starts_with("--"))
+}
+
+/// The port of the server that tools were told until just now, after a switch of the mode.
+fn port_before(flags: &[String]) -> Result<Option<u16>, std::num::ParseIntError> {
+    flags.iter().find_map(|f| f.strip_prefix(guardian_setup::service::WAS)).map(str::parse).transpose()
+}
+
 fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
     use guardian_setup::{CERTIFICATE, FOLDER, JAVA, State, check, connect, leave, service, service::Served, undo};
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
     let served = service::served();
-    // What was installed until just now, after a switch of the mode.
-    let was = flags.iter().skip_while(|f| *f != "--was").nth(1).map(|port| port.parse()).transpose()?;
-    let was = was.map(|port| Served { tls: true, port }).or(served);
+    let was = port_before(flags)?.map(|port| Served { tls: true, port }).or(served);
     if flags.iter().any(|f| f == "--leave") {
         for file in leave(&home, was)? {
             println!("Restored {}", file.display());
@@ -490,6 +498,18 @@ fn print(question: &Value, a: &Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_the_installer_asks_for_is_understood() {
+        use guardian_setup::service::{apply_arguments, leave_arguments};
+        for (asked, port) in
+            [(leave_arguments(42988), Some(42988)), (apply_arguments(Some(42988)), Some(42988)), (apply_arguments(None), None)]
+        {
+            let (flags, args) = super::split(asked);
+            assert_eq!(args, ["setup"]);
+            assert_eq!(super::port_before(&flags).unwrap(), port);
+        }
+    }
+
     #[test]
     fn dates_are_right() {
         for (at, text) in [(0, "1970-01-01 00:00:00Z"), (951_782_400, "2000-02-29 00:00:00Z"), (1_798_115_696, "2026-12-24 12:34:56Z")] {
