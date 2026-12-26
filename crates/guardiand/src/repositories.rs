@@ -208,7 +208,8 @@ impl Repositories {
         if let Some(host) = distrusted {
             return Err(format!("distrusted {host}").into());
         }
-        Authority::open(&self.next(), NAME, &hosts(&chosen).into_iter().collect::<Vec<_>>())?;
+        let next = Authority::open(&self.next(), NAME, &hosts(&chosen).into_iter().collect::<Vec<_>>())?;
+        self.server.refuse(&next);
         Ok(json!({ "certificate": self.next().join(ROOT) }))
     }
 

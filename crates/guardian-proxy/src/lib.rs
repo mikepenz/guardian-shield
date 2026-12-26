@@ -1,6 +1,7 @@
 //! Intercepts registry traffic: ends TLS, lets the policy decide, and streams the answer.
 
 pub mod allocator;
+mod backup;
 pub mod body;
 pub mod ca;
 mod digest;

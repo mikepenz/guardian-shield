@@ -1,6 +1,6 @@
 # Plan: a mode without a system certificate
 
-A proposal from 2026-12-26. Nothing here is built. "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
+A proposal from 2026-12-26. The mode is not built. "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
 
 ## The idea
 
@@ -111,14 +111,14 @@ Off by default, turned on with a confirmation and a warning, built last.
 
 The keys for the ten years are in `leaves.pem`, readable by root only. Someone with root on a running Mac can make macOS trust anything anyway, so what matters is copies of the file.
 
-1. **Fix first: the service accepts our own certificates from the outside.** `Upstream::new` trusts what macOS trusts, which includes our root. Someone with a copy of `leaves.pem` and a place in the network could answer the service as `registry.npmjs.org`. On every upstream connection, the service should refuse a server whose public key is that of any of our certificates, those of added repositories included, and keep retired keys on that list while their root is still trusted.
-2. **Exclude `leaves.pem` from Time Machine.** Nothing in the code does that now.
+1. **Done:** the service refuses a server that shows the key of one of our certificates.
+2. **Done:** `leaves.pem` is left out of Time Machine. Backups made before still hold it.
 3. **A button to make new certificates**, for when a copy may have leaked. The old root's trust is removed.
 4. **To try: keys in the Secure Enclave**, which cannot be copied to another Mac. It has P-256 only, so this gives up P-384, and it needs our own TLS signer.
 
 ## Order of work
 
-1. **The upstream fix and the backup exclusion.** Small and independent of the mode.
+1. **The upstream fix and the backup exclusion.** Done.
 2. **Try the unknowns** (below), before any design is final.
 3. **First version:** server with its limits, launchd sockets, links that lead back, npm, pip, Cargo, closing direct connections, the protection check, mode switch, update and removal. Each tool gets an end-to-end test.
 4. **Tamper checks:** listeners, self-connection, settings watch, lockfile hashes.

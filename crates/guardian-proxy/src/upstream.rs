@@ -1,6 +1,6 @@
 //! Connections to the real registries: verified TLS, HTTP/2 where offered, reused across requests.
 
-use crate::{Error, body::Body};
+use crate::{Error, body::Body, ca};
 use http::{Request, Response, Uri};
 use hyper::{
     body::Incoming,
@@ -16,19 +16,23 @@ use hyper_util::{
 use rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs, pki_types::ServerName};
 use rustls_platform_verifier::BuilderVerifierExt;
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     io,
     net::SocketAddr,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, RwLock},
     task::{Context, Poll},
     time::Duration,
 };
 use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
+/// The keys of certificates that this Mac made to stand for servers, as [`ca::key_of`] names them.
+type Own = Arc<RwLock<BTreeSet<String>>>;
+
+/// Every copy shares the connections and the keys it refuses.
 #[derive(Clone)]
-pub struct Upstream(Client<Connector, Body>);
+pub struct Upstream(Client<Connector, Body>, Own);
 
 impl Upstream {
     /// Trusts what macOS trusts, so company networks with their own certificates work.
@@ -49,7 +53,8 @@ impl Upstream {
         http.enforce_http(false);
         http.set_nodelay(true);
         http.set_connect_timeout(Some(Duration::from_secs(10)));
-        let connector = Connector { http, tls: Arc::new(tls).into(), addresses: addresses.into() };
+        let own = Own::default();
+        let connector = Connector { http, tls: Arc::new(tls).into(), addresses: addresses.into(), own: own.clone() };
         let client = Client::builder(TokioExecutor::new())
             .pool_timer(TokioTimer::new())
             .timer(TokioTimer::new())
@@ -59,7 +64,16 @@ impl Upstream {
             .http2_initial_connection_window_size(8 << 20)
             .http2_keep_alive_interval(Duration::from_secs(20))
             .build(connector);
-        Self(client)
+        Self(client, own)
+    }
+
+    /// Accepts no server with one of these keys from now on. macOS trusts our certificates, so without this, someone with
+    /// a copy of their keys could stand in for a registry towards us. Returns all of them if any was new.
+    pub fn refuse(&self, keys: impl IntoIterator<Item = String>) -> Option<Vec<String>> {
+        let mut own = self.1.write().unwrap_or_else(|e| e.into_inner());
+        let before = own.len();
+        own.extend(keys);
+        (own.len() > before).then(|| own.iter().cloned().collect())
     }
 
     pub async fn send(&self, request: Request<Body>) -> Result<Response<Incoming>, Error> {
@@ -87,6 +101,7 @@ struct Connector {
     http: HttpConnector,
     tls: TlsConnector,
     addresses: Arc<HashMap<String, SocketAddr>>,
+    own: Own,
 }
 
 impl tower_service::Service<Uri> for Connector {
@@ -111,7 +126,13 @@ impl tower_service::Service<Uri> for Connector {
             };
             // An IPv6 address stands in brackets there.
             let name = ServerName::try_from(host.trim_matches(['[', ']']).to_owned())?;
-            Ok(Io(TokioIo::new(tokio::time::timeout(Duration::from_secs(10), this.tls.connect(name, tcp)).await??)))
+            let stream = tokio::time::timeout(Duration::from_secs(10), this.tls.connect(name, tcp)).await??;
+            // Before anything is sent. The handshake has shown that the server holds the key.
+            let key = stream.get_ref().1.peer_certificates().and_then(|c| c.first()).and_then(ca::key_of);
+            if key.is_none_or(|k| this.own.read().unwrap_or_else(|e| e.into_inner()).contains(&k)) {
+                return Err(format!("{host} showed a certificate made on this Mac, so it is not the real server").into());
+            }
+            Ok(Io(TokioIo::new(stream)))
         })
     }
 }
