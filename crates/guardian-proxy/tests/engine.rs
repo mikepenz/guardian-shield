@@ -1493,3 +1493,36 @@ async fn our_server_gives_up_on_who_takes_nothing_and_keeps_nobody_for_good() {
     };
     tokio::time::timeout(std::time::Duration::from_secs(5), told).await.expect("told to close");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_user_does_not_get_every_place_of_our_server() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    struct Of(u32);
+    impl guardian_proxy::Origin for Of {
+        fn resolve(&self) -> (String, String) {
+            Default::default()
+        }
+        fn user(&self) -> Option<u32> {
+            Some(self.0)
+        }
+    }
+    let s = setup().await;
+    let server = local::Local::new(s.engine.clone(), None).for_one(2);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    // Stands in for the lookup of who connects: the first three are of one user.
+    let count = std::sync::atomic::AtomicU32::new(0);
+    tokio::spawn(server.serve(listener, move |_, _| Arc::new(Of(u32::from(count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 2)))));
+    let ask = format!("GET {} HTTP/1.1\r\nHost: {address}\r\n\r\n", guardian_proxy::engine::HEALTH);
+    let mut open = Vec::new();
+    let mut answered = Vec::new();
+    for _ in 0..4 {
+        let mut tool = tokio::net::TcpStream::connect(&address).await.unwrap();
+        tool.write_all(ask.as_bytes()).await.unwrap();
+        let mut answer = [0; 512];
+        answered.push(tool.read(&mut answer).await.is_ok_and(|n| n > 0));
+        open.push(tool);
+    }
+    assert_eq!(answered, [true, true, false, true], "two for the first user, and the other one still gets a place");
+    drop(open);
+}

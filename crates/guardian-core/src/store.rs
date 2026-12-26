@@ -1191,6 +1191,7 @@ fn load_policy(c: &Connection) -> Result<Policy> {
         // Asking for what nobody can have would block the whole ecosystem.
         signed: chosen("signed", |_| false)?.into_iter().filter(|id| by_id(id).is_some_and(|e| e.signed_by().is_some())).collect(),
         hasty: ALL.iter().map(|e| e.id()).filter(|e| !patient.iter().any(|p| p == e)).map(str::to_owned).collect(),
+        direct: chosen("direct", |_| false)?,
         min_age: setting("min_age")?.unwrap_or(default.min_age),
         block_critical: setting("block_critical")?.is_some_and(|v| v != 0),
         off: setting("off")?.is_some_and(|v| v != 0),
