@@ -37,13 +37,12 @@
 
 <p>Malicious package versions are usually reported within days: a maintainer account is taken over, a bad version is published, and a report follows. Guardian Shield makes your tools wait for that report. A version younger than 7 days (you can change that) is refused until it is old enough, or until you allow it. A version that a public advisory lists as malware is refused, and no approval overrides that.</p>
 
-<div class="note"><b>Early software.</b> Version 0.0.1, macOS only. Signed and notarized packages will come with the first release; until then you build it yourself. It runs a service as root and installs a certificate that your Mac trusts. Read the <a href="security.html">security page</a> before you install it.</div>
+<div class="note"><b>Early software.</b> Version 0.0.1, macOS only. It runs a service as root and installs a certificate that your Mac trusts. Read the <a href="security.html">security page</a> before you install it.</div>
 
 <h2 id="quickstart">Quickstart</h2>
-<p><b>1. Install the app</b> (macOS 15 or later, Apple silicon). The first release will be a signed and notarized package, and this step will become a download or one line here. Until then, <a href="install.html">build it from source</a>:</p>
-<pre><code>git clone https://github.com/mikepenz/guardian-shield.git
-cd guardian-shield
-scripts/bundle.sh</code></pre>
+<p><b>1. Install the app</b> (macOS 15 or later, Apple silicon). With <a href="https://brew.sh">Homebrew</a>:</p>
+<pre><code>brew install --cask mikepenz/tap/guardian-shield</code></pre>
+<p>Or <a href="https://github.com/mikepenz/guardian-shield/releases/latest">download the disk image</a>, which is signed and notarized, and drag the app to Applications. <a href="install.html#verify">Check the download</a> if you like, or <a href="install.html#requirements">build it from source</a>.</p>
 <p><b>2. Open the app and follow the first run.</b> It installs the service, trusts the local certificate and asks macOS to allow the network extension. Each step can be undone.</p>
 <p><b>3. Check that it works</b> from a terminal, after making the <code>guardian</code> command available in Settings.</p>
 <pre><code>guardian status</code></pre>
@@ -53,7 +52,7 @@ scripts/bundle.sh</code></pre>
 
 <h2 id="next">Where next</h2>
 <ul class="cards">
-  <li><a href="install.html"><b>Install</b><span>Requirements, build, first run, removal.</span></a></li>
+  <li><a href="install.html"><b>Install</b><span>Homebrew, download and check, first run, updating, removal.</span></a></li>
   <li><a href="how-it-works.html"><b>How it works</b><span>What is checked, and the parts that do it.</span></a></li>
   <li><a href="app.html"><b>The app</b><span>Approvals, packages and the menu bar window.</span></a></li>
   <li><a href="commands.html"><b>Commands</b><span>The <code>guardian</code> command line tool.</span></a></li>

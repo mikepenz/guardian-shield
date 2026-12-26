@@ -34,17 +34,22 @@
 | 🔎 **Releases you can check** | One public workflow builds, signs and notarizes every release, and the Homebrew cask is only updated after the same checks. Each file has a signed build attestation, and the repository is graded in public by the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield). [How to verify](docs/releasing.md#verify-a-release). |
 
 > [!WARNING]
-> **Early software, version 0.0.1.** Signed and notarized packages will come with the first release; until then you build and sign it yourself. It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
+> **Early software, version 0.0.1.** It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
 
 ## Quickstart
 
-1. **Install the app.** From the first release on, with [Homebrew](https://brew.sh) (the cask is in [`mikepenz/tap`](https://github.com/mikepenz/homebrew-tap)), or as a signed and notarized download from the releases page:
+1. **Install the app** (macOS 15 or later, Apple silicon). With [Homebrew](https://brew.sh), the easiest way:
 
    ```sh
    brew install --cask mikepenz/tap/guardian-shield
    ```
 
-   Until the first release, build it from source (macOS 15 or later, Xcode, Rust, Apple's [`container`](https://github.com/apple/container), and an Apple Developer team; [details](https://mikepenz.github.io/guardian-shield/install.html)).
+   Or download `GuardianShield-<version>-macos-arm64.dmg` from the [latest release](https://github.com/mikepenz/guardian-shield/releases/latest), open it and drag the app to Applications. It is signed and notarized. Both come from one public workflow and carry a signed build attestation; [how to check a download](docs/releasing.md#verify-a-release).
+
+   <details>
+   <summary>Build from source instead</summary>
+
+   You need Xcode, Rust, Apple's [`container`](https://github.com/apple/container) and an Apple Developer team ([details](https://mikepenz.github.io/guardian-shield/install.html#requirements)).
 
    ```sh
    git clone https://github.com/mikepenz/guardian-shield.git
@@ -52,7 +57,11 @@
    scripts/bundle.sh
    ```
 
-2. **Open `Guardian Shield.app`** (from `/Applications`, or from `target/` after a build from source; copy it to `/Applications`) and follow the first run: service, certificate, network extension. Each step can be undone.
+   The signing team of the author is fixed in the code, because the service accepts only an app signed by it. To build your own, replace the team id (`git grep 6H5PB3KS9X`) and set `IDENTITY` when you run the script.
+
+   </details>
+
+2. **Open Guardian Shield** from Applications and follow the first run: service, certificate, network extension. Each step can be undone.
 
 3. **Use your tools as before.** A version that came out an hour ago waits, and shows up under Approvals. In a terminal:
 
@@ -60,9 +69,6 @@
    guardian status
    guardian explain npm some-package 1.2.3
    ```
-
-> [!NOTE]
-> Only for building from source: the signing team of the author is fixed in the code, because the service accepts only an app signed by it. To build your own, replace the team id (`git grep 6H5PB3KS9X`) and set `IDENTITY` when you run the script.
 
 ## Showcase
 
@@ -110,7 +116,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 
 | Topic | Where |
 | --- | --- |
-| Install, first run, removal | [Install](https://mikepenz.github.io/guardian-shield/install.html) |
+| Install (Homebrew, download), check a download, first run, removal | [Install](https://mikepenz.github.io/guardian-shield/install.html) |
 | What is checked, and how | [How it works](https://mikepenz.github.io/guardian-shield/how-it-works.html) |
 | Every screen of the app | [The app](https://mikepenz.github.io/guardian-shield/app.html) |
 | The `guardian` command | [Commands](https://mikepenz.github.io/guardian-shield/commands.html) |
