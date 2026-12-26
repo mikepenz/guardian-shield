@@ -247,13 +247,16 @@ pub async fn serve(
 ) {
     loop {
         let stream = crate::accept(&listener).await;
-        let Some(app) = App::new(&stream) else {
-            let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| process::chain(p).join(" > ")).unwrap_or_default();
-            guardian_log::warn!(who, "refused a program that pretends to be the app");
-            continue;
-        };
         let (health, mirrors, repositories, changes) = (health.clone(), mirrors.clone(), repositories.clone(), changes.clone());
-        tokio::spawn(async move { talk(stream, app, health, mirrors, repositories, changes).await });
+        // Looking at who it is takes a moment, which the next one in line must not wait for.
+        tokio::spawn(async move {
+            let Some(app) = tokio::task::block_in_place(|| App::new(&stream)) else {
+                let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| process::chain(p).join(" > ")).unwrap_or_default();
+                guardian_log::warn!(who, "refused a program that pretends to be the app");
+                return Ok(());
+            };
+            talk(stream, app, health, mirrors, repositories, changes).await
+        });
     }
 }
 

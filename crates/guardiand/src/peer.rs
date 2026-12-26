@@ -2,7 +2,10 @@
 
 use core_foundation::{base::TCFType, data::CFData};
 use security_framework::os::macos::code_signing::{Flags, GuestAttributes, SecCode, SecRequirement};
-use std::{os::fd::AsRawFd, sync::OnceLock};
+use std::{
+    os::fd::AsRawFd,
+    sync::{Mutex, OnceLock},
+};
 use tokio::net::UnixStream;
 
 /// Our app, signed by us. A build that a debugger may enter could be steered by any program, and an old one may have gaps
@@ -25,7 +28,16 @@ impl App {
     /// Nothing if it is another program.
     pub fn new(stream: &UnixStream) -> Option<Self> {
         static RULE: OnceLock<Option<SecRequirementBox>> = OnceLock::new();
-        Self::with(stream, &RULE.get_or_init(|| APP.parse().ok().map(SecRequirementBox)).as_ref()?.0)
+        // The app asks many times a second, and looking at its signature again each time makes it wait.
+        static SEEN: Mutex<Option<Token>> = Mutex::new(None);
+        let seen = *SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(token) = token(stream).filter(|t| Some(*t) == seen) {
+            // Whether it is still kept closed is asked every time.
+            return Self::told(token).filter(|app| is_guarded(&app.token));
+        }
+        let app = Self::with(stream, &RULE.get_or_init(|| APP.parse().ok().map(SecRequirementBox)).as_ref()?.0)?;
+        *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(app.token);
+        Some(app)
     }
     fn with(stream: &UnixStream, rule: &SecRequirement) -> Option<Self> {
         Self::known(stream, rule).filter(|app| is_guarded(&app.token))
@@ -34,9 +46,13 @@ impl App {
         let token = token(stream)?;
         let mut who = GuestAttributes::new();
         who.set_audit_token(CFData::from_buffer(&token).as_concrete_TypeRef());
+        fits(&who, rule).then(|| Self::told(token)).flatten()
+    }
+    /// With a new word for this connection.
+    fn told(token: Token) -> Option<Self> {
         let mut word = [0; 16];
         aws_lc_rs::rand::fill(&mut word).ok()?;
-        fits(&who, rule).then(|| Self { token, word: word.iter().map(|b| format!("{b:02x}")).collect() })
+        Some(Self { token, word: word.iter().map(|b| format!("{b:02x}")).collect() })
     }
     /// Whether the app itself sent what was just read.
     pub fn sent(&self, stream: &UnixStream, word: Option<&str>) -> bool {

@@ -8,7 +8,6 @@ use std::{
         fd::{AsRawFd, FromRawFd, RawFd},
         unix::{fs::FileTypeExt, net::UnixStream},
     },
-    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -23,9 +22,6 @@ fn connect(socket: &str) -> Result<UnixStream> {
     let folder = guardian_setup::FOLDER;
     UnixStream::connect(format!("{folder}/{socket}")).map_err(|_| "not-running".into())
 }
-
-/// Whether the service said nothing at first, because it is from before the word below. Then there is no long wait.
-static SILENT: AtomicBool = AtomicBool::new(false);
 
 /// Another program may have started us with a connection to the service as our output. The service would then take what
 /// that program sends for ours as soon as we print something. Has to run before anything else.
@@ -49,20 +45,21 @@ fn drop_connection(fd: RawFd) {
     }
 }
 
+/// How long the service may take to say something.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 /// The service recognizes this app and then tells it a word, which has to come back with every command. So no other
-/// program can send one over a connection of ours.
+/// program can send one over a connection of ours. Looking at the app takes the service a moment, longer while the Mac is
+/// busy, so the word is waited for: without it the command would be refused and lost.
 fn with_word(stream: &mut UnixStream, command: &Value) -> std::io::Result<Value> {
     let (mut line, mut byte, mut command) = (Vec::new(), [0], command.clone());
-    stream.set_read_timeout(Some(Duration::from_millis(if SILENT.load(Ordering::Relaxed) { 50 } else { 2000 })))?;
+    stream.set_read_timeout(Some(PATIENCE))?;
     // Byte by byte, so nothing of a later answer is taken.
-    while line.len() < 256 && stream.read(&mut byte).is_ok_and(|n| n == 1) && byte != *b"\n" {
+    while line.len() < 256 && byte != *b"\n" {
+        stream.read_exact(&mut byte)?;
         line.push(byte[0]);
     }
-    let hello = serde_json::from_slice::<Value>(&line);
-    SILENT.store(hello.is_err(), Ordering::Relaxed);
-    if let Ok(hello) = hello {
-        command["word"] = hello["word"].clone();
-    }
+    command["word"] = serde_json::from_slice::<Value>(&line)?["word"].clone();
     Ok(command)
 }
 
@@ -71,18 +68,13 @@ fn send(command: &Value, socket: &str) -> Result<Value> {
     let run = || -> std::io::Result<Value> {
         let mut stream = connect(socket).map_err(std::io::Error::other)?;
         let command = if socket == APP { with_word(&mut stream, command)? } else { command.clone() };
-        stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+        stream.set_read_timeout(Some(PATIENCE))?;
         stream.write_all(format!("{command}\n").as_bytes())?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line)?;
         Ok(serde_json::from_str(&line)?)
     };
-    let mut answer = run().map_err(|_| "not-running".to_owned())?;
-    // The service was updated, and its word came later than we waited. Without it, nothing was done yet.
-    if socket == APP && answer["word"].is_string() {
-        SILENT.store(false, Ordering::Relaxed);
-        answer = run().map_err(|_| "not-running".to_owned())?;
-    }
+    let answer = run().map_err(|_| "not-running".to_owned())?;
     match answer["error"].as_str() {
         Some(e) => Err(e.into()),
         None => Ok(answer),
@@ -271,5 +263,18 @@ mod tests {
         let mut line = String::new();
         BufReader::new(a).read_line(&mut line).unwrap();
         assert_eq!(line, "{\"next\":1}\n", "nothing of the next answer is lost");
+    }
+
+    #[test]
+    fn a_word_that_comes_late_is_waited_for() {
+        let (mut a, mut b) = UnixStream::pair().unwrap();
+        let service = std::thread::spawn(move || {
+            // As when a build keeps the Mac busy.
+            std::thread::sleep(Duration::from_millis(2500));
+            b.write_all(b"{\"word\":\"late\"}\n").unwrap();
+            b
+        });
+        assert_eq!(with_word(&mut a, &json!({ "command": "keep-waiting" })).unwrap()["word"], "late");
+        drop(service.join().unwrap());
     }
 }
