@@ -98,6 +98,7 @@ These are settings in GitHub, not files, so they are not in a pull request. Do t
 | `NOTARY_KEY_P8` | the App Store Connect API key for `notarytool` (the text of the `.p8` file) |
 | `NOTARY_KEY_ID` | the key id |
 | `NOTARY_ISSUER_ID` | the issuer id |
+| `TRIGGER_TOKEN` | a fine-grained token for `mikepenz/homebrew-tap` only, with *Contents: write* (what `repository_dispatch` needs). The last job of a stable release uses it to tell the Homebrew tap; the tap then checks the attestation, the hash and the notarization itself before it opens a pull request with the new cask. Prereleases do not use it. |
 
 ```sh
 base64 -i cert.p12 | gh secret set MACOS_CERTIFICATE_P12 --env release --repo mikepenz/guardian-shield

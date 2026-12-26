@@ -30,14 +30,20 @@
 | 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
 | 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |
 | 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. |
-| 🔎 **Releases you can check** | One public workflow builds, signs and notarizes every release. Each file has a signed build attestation, and the repository is graded in public by the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield). [How to verify](docs/releasing.md#verify-a-release). |
+| 🔎 **Releases you can check** | One public workflow builds, signs and notarizes every release, and the Homebrew cask is only updated after the same checks. Each file has a signed build attestation, and the repository is graded in public by the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield). [How to verify](docs/releasing.md#verify-a-release). |
 
 > [!WARNING]
 > **Early software, version 0.0.1.** Signed and notarized packages will come with the first release; until then you build and sign it yourself. It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
 
 ## Quickstart
 
-1. **Install the app.** The first release will be a signed and notarized package, and this step will become a download. Until then, build it from source (macOS 15 or later, Xcode, Rust, Apple's [`container`](https://github.com/apple/container), and an Apple Developer team; [details](https://mikepenz.github.io/guardian-shield/install.html)).
+1. **Install the app.** From the first release on, with [Homebrew](https://brew.sh) (the cask is in [`mikepenz/tap`](https://github.com/mikepenz/homebrew-tap)), or as a signed and notarized download from the releases page:
+
+   ```sh
+   brew install --cask mikepenz/tap/guardian-shield
+   ```
+
+   Until the first release, build it from source (macOS 15 or later, Xcode, Rust, Apple's [`container`](https://github.com/apple/container), and an Apple Developer team; [details](https://mikepenz.github.io/guardian-shield/install.html)).
 
    ```sh
    git clone https://github.com/mikepenz/guardian-shield.git
@@ -45,7 +51,7 @@
    scripts/bundle.sh
    ```
 
-2. **Open `Guardian Shield.app`** from `target/` (copy it to `/Applications`) and follow the first run: service, certificate, network extension. Each step can be undone.
+2. **Open `Guardian Shield.app`** (from `/Applications`, or from `target/` after a build from source; copy it to `/Applications`) and follow the first run: service, certificate, network extension. Each step can be undone.
 
 3. **Use your tools as before.** A version that came out an hour ago waits, and shows up under Approvals. In a terminal:
 
