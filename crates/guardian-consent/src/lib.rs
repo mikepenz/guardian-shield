@@ -40,8 +40,8 @@ fn covers_more(c: &Value, now: &Value) -> bool {
 pub fn reason(c: &Value, now: &Value) -> Option<String> {
     let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
     match c["command"].as_str().unwrap_or_default() {
-        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories"
-        | "mirrors" | "posture" | "repositories" | "commits" => None,
+        "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "live" | "settings" | "history" | "details"
+        | "advisories" | "mirrors" | "posture" | "repositories" | "commits" => None,
         // Names and lists allow nothing.
         "name-project" | "archive-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
         // Stops more commits, or takes something off a list of the person.
@@ -132,6 +132,8 @@ mod tests {
         }
         for c in [
             json!({ "command": "overview" }),
+            // The Statistics screen asks this every second.
+            json!({ "command": "live" }),
             json!({ "command": "mirrors" }),
             json!({ "command": "revoke", "id": 1 }),
             json!({ "command": "protection", "on": true }),
