@@ -7,6 +7,7 @@ pub mod ca;
 mod digest;
 pub mod engine;
 pub mod java;
+pub mod local;
 pub mod mirror;
 pub mod server;
 mod signers;

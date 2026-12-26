@@ -229,6 +229,39 @@ impl Ecosystem for PyPi {
         &["pypi.python.org"]
     }
 
+    fn mounts(&self) -> &'static [(&'static str, &'static str)] {
+        &[("_pypi", "pypi.org"), ("_pypi-files", "files.pythonhosted.org")]
+    }
+    fn relink(&self, body: &[u8], link: &dyn Fn(&str) -> Option<String>) -> Option<Vec<u8>> {
+        let doc = Entries::parse(body)?;
+        doc.get("files")?;
+        let mut out = Vec::with_capacity(body.len() + 1024);
+        let mut w = Writer::open(&mut out);
+        for (key, value) in &doc.0 {
+            if key != "files" {
+                w.raw(key, value);
+                continue;
+            }
+            let mut changed = Vec::new();
+            for raw in items(value)? {
+                let file = Entries::of(raw)?;
+                let mut one = Vec::with_capacity(raw.len());
+                let mut fields = Writer::open(&mut one);
+                for (key, value) in &file.0 {
+                    match (key == "url").then(|| link(&json::string(value)?)).flatten() {
+                        Some(url) => serde_json::to_writer(fields.key(key), &url).ok()?,
+                        None => fields.raw(key, value),
+                    }
+                }
+                fields.close();
+                changed.push(String::from_utf8(one).ok()?);
+            }
+            list(w.key(key), changed.iter().map(String::as_str));
+        }
+        w.close();
+        Some(out)
+    }
+
     fn registries(&self) -> &'static [Registry] {
         &[Registry { name: "PyPI", hosts: &["pypi.org", "files.pythonhosted.org"] }]
     }

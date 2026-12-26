@@ -166,6 +166,16 @@ impl Ecosystem for Npm {
         &[Registry { name: "npm", hosts: &["registry.npmjs.org"] }]
     }
 
+    // At the root, since npm replaces the public address in a lockfile with the whole address of its registry, and some of
+    // its parts drop a path. Listings keep the public links, which is also what lockfiles get.
+    fn mounts(&self) -> &'static [(&'static str, &'static str)] {
+        &[("", "registry.npmjs.org")]
+    }
+    // What `npm audit` sends.
+    fn only_asks(&self, path: &str) -> bool {
+        matches!(path, "/-/npm/v1/security/advisories/bulk" | "/-/npm/v1/security/audits/quick")
+    }
+
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
         matches!(crate::classify(self, host, path), Request::Listing { .. } | Request::Artifact { .. }).then(|| path[1..].to_owned())
     }
