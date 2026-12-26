@@ -478,7 +478,7 @@ fn print(question: &Value, a: &Value) {
         }
         _ => {
             for v in list(a, "not_set_up") {
-                println!("Not set up  {} hung up on the certificate for {} {}", text(v, "tool"), text(v, "host"), text(v, "project"));
+                println!("Not set up  {} could not download from {} {}", text(v, "tool"), text(v, "host"), text(v, "project"));
             }
             for v in list(a, "alerts") {
                 println!("Alert    {} {} ({})", text(v, "package"), text(v, "version"), text(v, "advisory"));

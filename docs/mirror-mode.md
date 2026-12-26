@@ -1,6 +1,6 @@
 # Plan: a mode without a system certificate
 
-A plan from 2026-12-26. The first version is built, for npm, pip and Cargo, and is turned on from the command line; [what is still missing](#order-of-work) includes the app's screens. It has not been run as an installed service yet. "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
+A plan from 2026-12-26. The first version is built, for npm, pip and Cargo, and is turned on from the command line; [what is still missing](#order-of-work) includes the app's screens. It was run installed in a VM with npm and pip ([what that showed](#installed-in-a-vm)). "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
 
 ```sh
 sudo guardian service mode local         # HTTPS; local-plain for no certificate at all
@@ -128,7 +128,7 @@ The keys for the ten years are in `leaves.pem`, readable by root only. Someone w
 
 1. **The upstream fix and the backup exclusion.** Done.
 2. **First version:** server with its limits, launchd sockets, links that lead back, npm, pip, Cargo, closing direct connections, the protection check, mode switch, update and removal. Built.
-3. **Before it is offered:** run it installed in a VM with each tool, then the app: the switch with its consent, the tools and their switches, and uv.
+3. **Before it is offered:** Cargo downloading through the installed service in a VM, then the app: the switch with its consent, the tools and their switches, and uv.
 4. **Tamper checks:** listeners, self-connection, settings watch, lockfile hashes.
 5. **More tools:** stage 2, then 3.
 6. **Optional:** containers, then other machines.
@@ -153,9 +153,21 @@ On 2026-12-26 with the server run alone, downloading only:
 
 npm, pip, uv and Cargo send requests for `127.0.0.1` to the proxy named in `HTTP_PROXY` or `HTTPS_PROXY`. With `NO_PROXY=127.0.0.1` they work again, so the tool settings have to exclude it.
 
+### Installed, in a VM
+
+On 2026-12-26, in a macOS 27.3 VM with one user, npm and pip:
+
+- Switching on: `launchd` held the port on both addresses, macOS no longer trusted the certificate, the settings were written, and npm and pip downloaded.
+- HTTPS straight to npm and PyPI was closed. Other websites and the protection check still worked.
+- Plain HTTP straight to npm was answered with the refusal for unencrypted downloads, as without this mode: the extension hands over an address, so only the request names the registry.
+- An update started the service again, and a program that kept trying could not bind the port meanwhile.
+- Switching back, and removing the service while the mode was on, restored every setting. The first run did not: the old port was passed to the command line tool as a word that it read as a command.
+- Without HTTPS, npm downloaded. pip got a 502, so the server did not reach PyPI; the VM's network had trouble during that run. Not repeated.
+
 ## Not verified
 
-- The installed service in this mode as a whole: the switch, the extension's connections being closed, an update and removal. The `launchd` tests above used a job of one user, not of the system.
+- Cargo downloading through the installed service (only its settings were tried), pip without HTTPS, and a restart of the Mac in this mode.
+- Restoring the settings of another user than the one who switches.
 - Binding beside our sockets as another user (from XNU source of macOS 26, not of 27).
 - Homebrew, Bundler, Maven and Gradle accept a certificate for `127.0.0.1` from a file, without the keychain.
 - pnpm and Yarn 2+ lockfiles stay unchanged when listings link to us.
