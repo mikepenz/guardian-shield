@@ -735,7 +735,8 @@ fn menu_size(app: AppHandle, height: f64) {
 }
 
 fn tools() -> Result<Vec<guardian_setup::Tool>> {
-    guardian_setup::check(&home()?, &shell(), &PathBuf::from(guardian_setup::FOLDER)).map_err(|e| e.to_string())
+    let served = guardian_setup::service::served();
+    guardian_setup::check(&home()?, &shell(), &PathBuf::from(guardian_setup::FOLDER), served).map_err(|e| e.to_string())
 }
 
 /// Whether the service that runs is the one that came with this app.
@@ -763,7 +764,8 @@ async fn setup_state() -> Result<Value> {
     Ok(json!({
         "service": running && is_current().await,
         "installed": running,
-        "trusted": guardian_setup::service::is_trusted(),
+        // With tools asking the server on this Mac, macOS is not meant to trust anything of ours.
+        "trusted": guardian_setup::service::served().is_some() || guardian_setup::service::is_trusted(),
         "extension": bridge::call("extension", "").await.unwrap_or_default(),
         "extension_old": bridge::call("extension-version", "").await.is_ok_and(|v| v == "old"),
         "command": guardian_setup::service::is_linked(),
@@ -777,7 +779,9 @@ async fn setup_state() -> Result<Value> {
 /// Changes the settings files as shown before: of one tool, or of all.
 #[tauri::command]
 fn setup_apply(only: Option<String>) -> Result<()> {
-    guardian_setup::connect(&home()?, &shell(), &PathBuf::from(guardian_setup::FOLDER), only.as_deref()).map_err(|e| e.to_string())?;
+    let served = guardian_setup::service::served();
+    guardian_setup::connect(&home()?, &shell(), &PathBuf::from(guardian_setup::FOLDER), served, only.as_deref())
+        .map_err(|e| e.to_string())?;
     session();
     Ok(())
 }
@@ -800,8 +804,10 @@ async fn confirm_with(way: String) -> Result<Value> {
 async fn install_service() -> Result<()> {
     use guardian_setup::service;
     as_admin("service install without-trust", "Guardian Shield installs its background service.").await?;
-    let trusted =
-        tauri::async_runtime::spawn_blocking(|| if service::is_trusted() { Ok(()) } else { service::trust().map_err(|e| e.to_string()) });
+    let trusted = tauri::async_runtime::spawn_blocking(|| {
+        let needed = service::served().is_none() && !service::is_trusted();
+        if needed { service::trust().map_err(|e| e.to_string()) } else { Ok(()) }
+    });
     trusted.await.map_err(|e| e.to_string())?.inspect_err(|e| guardian_log::error!("the certificate is not trusted: {e}"))?;
     trust_no_other().await;
     Ok(())
@@ -810,7 +816,9 @@ async fn install_service() -> Result<()> {
 /// macOS may still trust certificates that were replaced. Everything works with them there, so a refusal is no error.
 async fn trust_no_other() {
     let done = tauri::async_runtime::spawn_blocking(|| {
-        guardian_setup::service::trust_only(&guardian_setup::service::certificates()).map_err(|e| e.to_string())
+        use guardian_setup::service;
+        let keep = if service::served().is_some() { Vec::new() } else { service::certificates() };
+        service::trust_only(&keep).map_err(|e| e.to_string())
     })
     .await;
     if let Err(e) = done.map_err(|e| e.to_string()).flatten() {
@@ -826,6 +834,9 @@ async fn check_repositories(ids: Vec<i64>) -> Result<()> {
     let blocking = |f: fn() -> std::result::Result<(), String>| async move {
         tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
     };
+    if setup::served().is_some() {
+        return Err("Added repositories are not checked while tools ask the server on this Mac.".into());
+    }
     let made = service::act(json!({ "command": "prepare-repositories", "ids": ids })).await?;
     if made["certificate"].is_string() {
         blocking(|| setup::trust_in(&setup::prepared()).map_err(|e| e.to_string()))
@@ -875,7 +886,7 @@ fn shell() -> String {
 /// Takes our lines out of the settings files again.
 #[tauri::command]
 fn setup_undo() -> Result<()> {
-    let files = guardian_setup::undo(&home()?).map_err(|e| e.to_string())?;
+    let files = guardian_setup::undo(&home()?, guardian_setup::service::served()).map_err(|e| e.to_string())?;
     guardian_log::info!("tools disconnected: {files:?}");
     session();
     Ok(())

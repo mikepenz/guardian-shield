@@ -4,7 +4,9 @@ use crate::{ADDED, CERTIFICATE, FOLDER, ROOT, stand_in};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use std::{
     ffi::{CStr, OsStr},
-    fs, io,
+    fs,
+    io::{self, Read as _},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
     os::unix::{
         fs::{DirBuilderExt, MetadataExt, PermissionsExt},
         process::CommandExt,
@@ -56,8 +58,22 @@ pub const INSTALL: &[&str] = &[
 pub const REMOVE: &[&str] = &[
     "stop the network extension, so registries are reached directly again",
     "remove our settings from Gradle, Maven, Node and uv, and the skill from coding agents",
+    "take back what sends the tools of everyone on this Mac to our server, if that mode is on",
     "stop the service and delete /Library/GuardianShield, with its history, approvals and the logins of mirrors",
     "no longer trust the certificate",
+];
+
+/// What `guardian service mode` says it will do, before it has the rights to.
+pub const WITHOUT_CERTIFICATE: &[&str] = &[
+    "start a server for npm, pip and Cargo on this Mac only, on a port that is kept",
+    "no longer let macOS trust our certificate",
+    "send your npm, pip and Cargo to that server, and close their own connections to the registries",
+    "close the connections of other tools to registries until you let them download directly",
+    "stop checking repositories that you added",
+];
+pub const WITH_CERTIFICATE: &[&str] = &[
+    "let macOS trust our certificate again, which can only vouch for package registries",
+    "take back what sends tools to the server on this Mac, for everyone, and stop it",
 ];
 
 pub fn is_root() -> bool {
@@ -69,8 +85,64 @@ fn plist_path() -> PathBuf {
     Path::new("/Library/LaunchDaemons").join(format!("{LABEL}.plist"))
 }
 
-fn plist() -> String {
-    let arguments = [
+/// The mode without a certificate that macOS trusts: tools are told to ask a server on this Mac.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Served {
+    /// Over HTTPS, with a certificate that only the tools are told about. Without, anything on this Mac can stand in.
+    pub tls: bool,
+    /// Chosen once and kept, since the settings of the tools name it.
+    pub port: u16,
+}
+
+impl Served {
+    /// What the tools are told.
+    pub fn address(self) -> String {
+        format!("{}://127.0.0.1:{}", if self.tls { "https" } else { "http" }, self.port)
+    }
+}
+
+/// Above these, macOS hands out ports for outgoing connections.
+const PORTS: std::ops::RangeInclusive<u16> = 20000..=48999;
+/// The name that the service asks for its sockets with.
+const SOCKETS: &str = "Local";
+
+/// Whether nothing on this Mac has the port. Also one that listens for the whole network would get some of its own.
+fn is_free(port: u16) -> bool {
+    let addresses = [IpAddr::from(Ipv4Addr::LOCALHOST), IpAddr::from(Ipv6Addr::LOCALHOST)];
+    addresses.iter().all(|a| {
+        let at = SocketAddr::new(*a, port);
+        TcpStream::connect_timeout(&at, Duration::from_millis(200)).is_err() && TcpListener::bind(at).is_ok()
+    })
+}
+
+fn choose_port() -> Result<u16> {
+    let mut random = fs::File::open("/dev/urandom")?;
+    let count = PORTS.end() - PORTS.start() + 1;
+    for _ in 0..100 {
+        let mut bytes = [0; 2];
+        random.read_exact(&mut bytes)?;
+        let port = PORTS.start() + u16::from_le_bytes(bytes) % count;
+        if is_free(port) {
+            return Ok(port);
+        }
+    }
+    Err("no free port was found".into())
+}
+
+/// The mode that is installed. Everyone can read the description of the service.
+pub fn served() -> Option<Served> {
+    served_in(&fs::read_to_string(plist_path()).ok()?)
+}
+
+fn served_in(plist: &str) -> Option<Served> {
+    let after = |mark: &str| Some(plist.split_once(mark)?.1.split_once('<')?.0);
+    let how = after("<string>--local</string>\n\t\t<string>")?;
+    let port = after("<key>SockServiceName</key><string>")?.parse().ok()?;
+    Some(Served { tls: how != "plain", port })
+}
+
+fn plist(served: Option<Served>) -> String {
+    let mut arguments = vec![
         format!("{FOLDER}/bin/guardiand"),
         "--data".into(),
         FOLDER.into(),
@@ -78,11 +150,24 @@ fn plist() -> String {
         format!("{FOLDER}/extension.sock"),
         "--containers".into(),
     ];
+    // macOS holds these ports also while the service is not running, so that nothing else can take them. Only on the
+    // addresses of this Mac itself: beside `0.0.0.0`, another program could still get `127.0.0.1`.
+    let sockets = served.map_or_else(String::new, |s| {
+        arguments.extend(["--local".into(), if s.tls { "tls" } else { "plain" }.into()]);
+        let each: String = [("127.0.0.1", "IPv4"), ("::1", "IPv6")]
+            .iter()
+            .map(|(address, family)| {
+                format!("\t\t<dict><key>SockNodeName</key><string>{address}</string><key>SockServiceName</key><string>{}</string><key>SockFamily</key><string>{family}</string></dict>\n", s.port)
+            })
+            .collect();
+        format!("\t<key>Sockets</key><dict><key>{SOCKETS}</key><array>\n{each}\t</array></dict>\n\
+                 \t<key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>4096</integer></dict>\n")
+    });
     let arguments: String = arguments.iter().map(|a| format!("\t\t<string>{a}</string>\n")).collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\"><dict>\n\t<key>Label</key><string>{LABEL}</string>\n\t<key>ProgramArguments</key><array>\n{arguments}\t</array>\n\
-         \t<key>RunAtLoad</key><true/>\n\t<key>KeepAlive</key><true/>\n\
+         \t<key>RunAtLoad</key><true/>\n\t<key>KeepAlive</key><true/>\n{sockets}\
          \t<key>StandardOutPath</key><string>{FOLDER}/guardiand.log</string>\n\t<key>StandardErrorPath</key><string>{FOLDER}/guardiand.log</string>\n</dict></plist>\n"
     )
 }
@@ -150,6 +235,22 @@ fn stop() -> Result<()> {
     let _ = run("/bin/launchctl", &["bootout", &target()]);
     // It answers before the service has really ended.
     wait(|| run("/bin/launchctl", &["print", &target()]).is_err()).then_some(()).ok_or_else(|| "the service does not stop".into())
+}
+
+/// Ends the service and lets macOS keep its job, with the sockets.
+fn end() -> Result<()> {
+    let running = || {
+        run("/bin/launchctl", &["print", &target()])
+            .ok()
+            .and_then(|o| o.lines().find_map(|l| l.trim().strip_prefix("pid = ")?.parse::<u32>().ok()))
+    };
+    let Some(before) = running() else { return Ok(()) };
+    let _ = run("/bin/launchctl", &["kill", "SIGTERM", &target()]);
+    wait(|| running() != Some(before)).then_some(()).ok_or_else(|| "the service does not stop".into())
+}
+
+fn is_loaded() -> bool {
+    run("/bin/launchctl", &["print", &target()]).is_ok()
 }
 
 fn wait(done: impl Fn() -> bool) -> bool {
@@ -265,9 +366,97 @@ pub fn trust_in(certificate: &Path) -> Result<()> {
     run("/usr/bin/security", &[&args[..], &[certificate.as_os_str()]].concat()).map(drop)
 }
 
-/// Installs the programs next to the running one, or updates to them. What the service knows is kept.
+/// Installs the programs next to the running one, or updates to them. What the service knows is kept, and the mode.
 /// The app trusts the certificate afterwards, since macOS refuses that behind its password window.
 pub fn install(trust: bool) -> Result<()> {
+    set_up(trust, served())
+}
+
+/// Switches between the certificate that macOS trusts, `None`, and the server on this Mac. The settings of the tools
+/// have to follow, which the person does.
+pub fn switch(to: Option<bool>) -> Result<Option<Served>> {
+    let before = served();
+    let served = match to {
+        Some(tls) => Some(Served { tls, port: before.map_or_else(choose_port, |s| Ok(s.port))? }),
+        None => None,
+    };
+    set_up(served.is_none(), served)?;
+    if served.is_some() {
+        // Nothing of ours is trusted by macOS in this mode.
+        let hashes: Vec<_> = certificates().iter().filter_map(|c| fingerprint(c)).collect();
+        untrust();
+        forget(&hashes);
+    }
+    let was = before.map(|s| s.port.to_string());
+    match (caller(), &served) {
+        // The settings of whoever switches follow at once.
+        (Some(person), _) => {
+            let mut args = vec!["setup", "--apply"];
+            args.extend(was.iter().flat_map(|port| ["--was", port.as_str()]));
+            if !run_as(&person, &args)? {
+                return Err("switched, but the settings of your tools could not be changed: run `guardian setup --apply`".into());
+            }
+        }
+        (None, _) => println!("Run `guardian setup --apply` to change the settings of your tools."),
+    }
+    if served.is_none() && before.is_some() {
+        leave_for_others(before)?;
+    }
+    Ok(served)
+}
+
+/// Runs our command line tool as a person: these are their files, which root must not write.
+fn run_as((uid, gid, home): &(u32, u32, PathBuf), args: &[&str]) -> Result<bool> {
+    let program = Path::new(FOLDER).join("bin/guardian");
+    let status = Command::new(program).args(args).uid(*uid).gid(*gid).env_clear().env("HOME", home).stdin(Stdio::null()).status()?;
+    Ok(status.success())
+}
+
+/// Everyone with a home folder on this Mac.
+fn people() -> Vec<(u32, u32, PathBuf)> {
+    let Ok(homes) = fs::read_dir("/Users") else { return Vec::new() };
+    homes
+        .filter_map(|home| {
+            let home = home.ok()?.path();
+            let owner = fs::symlink_metadata(&home).ok()?;
+            // People's accounts start here.
+            (owner.is_dir() && owner.uid() >= 501).then(|| (owner.uid(), owner.gid(), home))
+        })
+        .collect()
+}
+
+/// Takes back what sends tools of other people to the server, whose port anyone could take once it is gone.
+fn leave_for_others(before: Option<Served>) -> Result<()> {
+    let Some(before) = before else { return Ok(()) };
+    let caller = caller().map(|c| c.0);
+    let port = before.port.to_string();
+    for person in people().into_iter().filter(|p| Some(p.0) != caller) {
+        if !run_as(&person, &["setup", "--leave", "--was", &port]).unwrap_or(false) {
+            println!("The settings in {} could not be restored: `guardian setup --leave --was {port}` there.", person.2.display());
+        }
+    }
+    Ok(())
+}
+
+/// Takes back the trust in our certificates for everyone on this Mac.
+fn untrust() {
+    for (certificate, hash) in certificates().into_iter().chain([prepared()]).filter_map(|c| fingerprint(&c).map(|h| (c, h))) {
+        let _ = run("/usr/bin/security", &["remove-trusted-cert".as_ref(), "-d".as_ref(), certificate.as_os_str()]);
+        let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash, KEYCHAIN]);
+    }
+}
+
+/// Takes certificates out of the keychain of the person, where the app puts them.
+fn forget(hashes: &[String]) {
+    if let Some((uid, gid, home)) = caller() {
+        for hash in hashes {
+            let _ =
+                Command::new("/usr/bin/security").args(["delete-certificate", "-Z", hash]).uid(uid).gid(gid).env("HOME", &home).output();
+        }
+    }
+}
+
+fn set_up(trust: bool, served: Option<Served>) -> Result<()> {
     let source = std::env::current_exe()?.canonicalize()?;
     let source = source.parent().ok_or("no folder")?;
     let bin = Path::new(FOLDER).join("bin");
@@ -290,7 +479,14 @@ pub fn install(trust: bool) -> Result<()> {
     }
     let before = certificate();
     let old = fs::read(&before).ok().zip(fingerprint(&before));
-    stop()?;
+    let description = plist(served);
+    // With the server on this Mac, giving up the job would free its port for a moment. It stays when nothing about it
+    // changes and macOS holds the port. One that it could not take at the start needs the job anew.
+    let keep =
+        served.is_some_and(|s| !is_free(s.port)) && is_loaded() && fs::read_to_string(plist_path()).is_ok_and(|old| old == description);
+    if !keep {
+        stop()?;
+    }
     for name in ["guardiand", "guardian"] {
         fs::rename(new(name), bin.join(name))?;
     }
@@ -300,15 +496,21 @@ pub fn install(trust: bool) -> Result<()> {
     let _ = fs::remove_file(commands.join(stand_in::NAME));
     std::os::unix::fs::symlink("../bin/guardian", commands.join(stand_in::NAME))?;
     let temp = plist_path().with_extension("new");
-    fs::write(&temp, plist())?;
+    fs::write(&temp, description)?;
     fs::set_permissions(&temp, fs::Permissions::from_mode(0o644))?;
     fs::rename(&temp, plist_path())?;
     let socket = Path::new(FOLDER).join("control.sock");
-    let _ = fs::remove_file(&socket);
     // It names packages and projects. Made by macOS, everyone could read it.
     let log = Path::new(FOLDER).join("guardiand.log");
     fs::OpenOptions::new().create(true).append(true).open(&log)?.set_permissions(fs::Permissions::from_mode(0o600))?;
-    run("/bin/launchctl", &["bootstrap".as_ref(), "system".as_ref(), plist_path().as_os_str()])?;
+    // Removed before the old service ends, since macOS can start the new one at once.
+    let _ = fs::remove_file(&socket);
+    if keep {
+        end()?;
+        run("/bin/launchctl", &["kickstart", &target()])?;
+    } else {
+        run("/bin/launchctl", &["bootstrap".as_ref(), "system".as_ref(), plist_path().as_os_str()])?;
+    }
     if !wait(|| socket.exists()) {
         return Err(format!("the service did not start, see {FOLDER}/guardiand.log").into());
     }
@@ -320,7 +522,7 @@ pub fn install(trust: bool) -> Result<()> {
         // Taking back the trust as well would open a window of macOS, which nobody can see from here. The app does that.
         let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash, KEYCHAIN]);
     }
-    if trust && !is_trusted() {
+    if trust && served.is_none() && !is_trusted() {
         let args = ["add-trusted-cert", "-d", "-r", "trustRoot", "-p", "ssl", "-k", KEYCHAIN].map(OsStr::new);
         run("/usr/bin/security", &[&args[..], &[certificate.as_os_str()]].concat())?;
     }
@@ -353,17 +555,14 @@ pub fn remove() -> Result<()> {
     let hashes: Vec<_> = certificates().iter().chain(&[prepared()]).filter_map(|c| fingerprint(c)).collect();
     remove_system()?;
     // The app puts it into the keychain of the person.
-    if let Some((uid, gid, home)) = caller() {
-        for hash in hashes {
-            let _ =
-                Command::new("/usr/bin/security").args(["delete-certificate", "-Z", &hash]).uid(uid).gid(gid).env("HOME", &home).output();
-        }
-    }
+    forget(&hashes);
     Ok(())
 }
 
 /// The part that needs root. The caller has stopped the extension and restored the tools before.
 pub fn remove_system() -> Result<()> {
+    // While our programs are still there.
+    leave_for_others(served())?;
     stop()?;
     link(false)?;
     // One for each mirror with a login. Without one left, this fails.
@@ -372,10 +571,7 @@ pub fn remove_system() -> Result<()> {
             break;
         }
     }
-    for (certificate, hash) in certificates().into_iter().chain([prepared()]).filter_map(|c| fingerprint(&c).map(|h| (c, h))) {
-        let _ = run("/usr/bin/security", &["remove-trusted-cert".as_ref(), "-d".as_ref(), certificate.as_os_str()]);
-        let _ = run("/usr/bin/security", &["delete-certificate", "-Z", &hash, KEYCHAIN]);
-    }
+    untrust();
     for gone in [fs::remove_file(plist_path()), fs::remove_dir_all(FOLDER)] {
         if let Err(e) = gone
             && e.kind() != io::ErrorKind::NotFound
@@ -432,11 +628,31 @@ mod tests {
     fn the_service_description_is_valid() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a.plist");
-        fs::write(&file, plist()).unwrap();
-        run("/usr/bin/plutil", &["-lint".as_ref(), file.as_os_str()]).unwrap();
-        let first =
-            run("/usr/bin/plutil", &["-extract".as_ref(), "ProgramArguments.0".as_ref(), "raw".as_ref(), file.as_os_str()]).unwrap();
-        assert_eq!(first.trim(), "/Library/GuardianShield/bin/guardiand");
+        let read = |key: &str| run("/usr/bin/plutil", &["-extract".as_ref(), key.as_ref(), "raw".as_ref(), file.as_os_str()]);
+        for served in [None, Some(Served { tls: true, port: 31999 }), Some(Served { tls: false, port: 20000 })] {
+            fs::write(&file, plist(served)).unwrap();
+            run("/usr/bin/plutil", &["-lint".as_ref(), file.as_os_str()]).unwrap();
+            assert_eq!(read("ProgramArguments.0").unwrap().trim(), "/Library/GuardianShield/bin/guardiand");
+            assert_eq!(served_in(&plist(served)), served, "an update reads back what was installed");
+            let Some(s) = served else {
+                assert!(read("Sockets").is_err());
+                continue;
+            };
+            for (i, address) in ["127.0.0.1", "::1"].iter().enumerate() {
+                assert_eq!(read(&format!("Sockets.{SOCKETS}.{i}.SockNodeName")).unwrap().trim(), *address);
+                assert_eq!(read(&format!("Sockets.{SOCKETS}.{i}.SockServiceName")).unwrap().trim(), s.port.to_string());
+            }
+        }
+    }
+
+    #[test]
+    fn a_port_that_something_listens_on_is_not_taken() {
+        for address in ["127.0.0.1:0", "[::1]:0", "0.0.0.0:0"] {
+            let other = TcpListener::bind(address).unwrap();
+            assert!(!is_free(other.local_addr().unwrap().port()), "{address}");
+        }
+        let port = choose_port().unwrap();
+        assert!(PORTS.contains(&port) && is_free(port));
     }
 
     #[test]

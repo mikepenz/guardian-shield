@@ -5,11 +5,13 @@
 
 mod block;
 pub mod git_hook;
+mod local;
 pub mod service;
 pub mod session;
 pub mod skill;
 pub mod stand_in;
 
+use service::Served;
 use std::{
     fs,
     io::{self, Write as _},
@@ -74,15 +76,20 @@ struct Rule {
     file: &'static str,
     /// Used instead when only this one is there, since the tool reads one of the two.
     instead: Option<&'static str>,
-    /// Start of our line, for a tool that writes its settings anew and drops the marks around it.
-    unmarked: Option<&'static str>,
+    /// Used instead when the folder of `file` is not there, since the tool then reads another.
+    elsewhere: Option<&'static str>,
+    /// Starts of our lines, for a tool that writes its settings anew and drops the marks around them.
+    unmarked: &'static [&'static str],
+    /// The header that our lines stand under, which the file may have already.
+    section: Option<&'static str>,
     /// TOML: a setting at the end would belong to the last table.
     top: bool,
-    /// Settings of the user that this would override, or that would override this.
+    /// Settings of the user that this would override, or that would override this: a part of a line, or with `^` its start.
     conflicts: &'static [&'static str],
     /// Other files that can hold them.
     others: &'static [&'static str],
-    lines: fn(&Path) -> Vec<String>,
+    /// From the folder of the service and, for the server on this Mac, its address. Without lines there is nothing to set.
+    lines: fn(&Path, &str) -> Vec<String>,
 }
 
 fn rules(shell: &str) -> Vec<Rule> {
@@ -94,12 +101,14 @@ fn rules(shell: &str) -> Vec<Rule> {
             signs: &[".gradle"],
             file: ".gradle/gradle.properties",
             instead: None,
-            unmarked: None,
+            elsewhere: None,
+            unmarked: &[],
+            section: None,
             top: false,
             // Also finds it in `org.gradle.jvmargs`, and a password that would not fit our list.
             conflicts: &["javax.net.ssl.trustStore"],
             others: &[],
-            lines: |dir| vec![format!("systemProp.javax.net.ssl.trustStore={}", dir.join(JAVA).display())],
+            lines: |dir, _| vec![format!("systemProp.javax.net.ssl.trustStore={}", dir.join(JAVA).display())],
         },
         Rule {
             name: "Maven",
@@ -107,11 +116,13 @@ fn rules(shell: &str) -> Vec<Rule> {
             signs: &[".m2"],
             file: ".mavenrc",
             instead: None,
-            unmarked: None,
+            elsewhere: None,
+            unmarked: &[],
+            section: None,
             top: false,
             conflicts: &["javax.net.ssl.trustStore"],
             others: &[],
-            lines: |dir| vec![format!("MAVEN_OPTS=\"$MAVEN_OPTS -Djavax.net.ssl.trustStore={}\"", dir.join(JAVA).display())],
+            lines: |dir, _| vec![format!("MAVEN_OPTS=\"$MAVEN_OPTS -Djavax.net.ssl.trustStore={}\"", dir.join(JAVA).display())],
         },
         Rule {
             name: "Node and containers",
@@ -119,11 +130,13 @@ fn rules(shell: &str) -> Vec<Rule> {
             signs: &[".npm", ".bun", ".nvm", ".yarn", "Library/pnpm", "Library/Application Support/com.apple.container"],
             file: profile,
             instead: None,
-            unmarked: None,
+            elsewhere: None,
+            unmarked: &[],
+            section: None,
             top: false,
             conflicts: &["NODE_EXTRA_CA_CERTS"],
             others: &[".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"],
-            lines: |dir| {
+            lines: |dir, _| {
                 vec![
                     format!("export NODE_EXTRA_CA_CERTS=\"{}\"", dir.join(CERTIFICATE).display()),
                     // Gives new containers the certificate. The program itself stays as it is.
@@ -149,11 +162,13 @@ fn rules(shell: &str) -> Vec<Rule> {
             ],
             file: profile,
             instead: None,
-            unmarked: None,
+            elsewhere: None,
+            unmarked: &[],
+            section: None,
             top: false,
             conflicts: &["javax.net.ssl.trustStore"],
             others: &[".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"],
-            lines: |dir| {
+            lines: |dir, _| {
                 let list = dir.join(JAVA);
                 let list = list.display();
                 // Once, however many shells are inside each other, and never a list that is not there.
@@ -168,11 +183,13 @@ fn rules(shell: &str) -> Vec<Rule> {
             signs: &[".cache/uv", ".local/share/uv", ".config/uv"],
             file: ".config/uv/uv.toml",
             instead: None,
-            unmarked: None,
+            elsewhere: None,
+            unmarked: &[],
+            section: None,
             top: true,
             conflicts: &["system-certs", "native-tls"],
             others: &[],
-            lines: |_| vec!["system-certs = true".into()],
+            lines: |_, _| vec!["system-certs = true".into()],
         },
         // RubyGems reads this, and Bundler does too unless it has a setting of its own. RubyGems adds the file to its
         // certificates, Bundler reads nothing else, so it is the list with the public ones.
@@ -194,11 +211,13 @@ fn rules(shell: &str) -> Vec<Rule> {
             ],
             file: ".gemrc",
             instead: Some(".config/gem/gemrc"),
-            unmarked: Some(":ssl_ca_cert:"),
+            elsewhere: None,
+            unmarked: &[":ssl_ca_cert:"],
+            section: None,
             top: false,
             conflicts: &["ssl_ca_cert", "BUNDLE_SSL_CA_CERT"],
             others: &[".bundle/config", ".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"],
-            lines: |dir| vec![format!(":ssl_ca_cert: {}", dir.join(TRUST).join(BUNDLE).display())],
+            lines: |dir, _| vec![format!(":ssl_ca_cert: {}", dir.join(TRUST).join(BUNDLE).display())],
         },
     ]
 }
@@ -223,12 +242,24 @@ pub fn container_arguments(folder: &Path, args: &[String]) -> Vec<String> {
     out
 }
 
-/// Looks at every tool in use. Changes nothing.
-pub fn check(home: &Path, shell: &str, folder: &Path) -> io::Result<Vec<Tool>> {
+/// Looks at every tool in use. Changes nothing. With the server on this Mac, its settings are looked at as well.
+pub fn check(home: &Path, shell: &str, folder: &Path, served: Option<Served>) -> io::Result<Vec<Tool>> {
+    let mut all = rules(shell);
+    if served.is_some() {
+        all.extend(local::rules(shell));
+    }
+    let address = served.map(Served::address).unwrap_or_default();
+    let port = served.map(|s| s.port);
     let mut tools = Vec::new();
-    for r in rules(shell).into_iter().filter(|r| r.signs.iter().any(|s| home.join(s).exists())) {
-        let name = r.instead.filter(|other| !home.join(r.file).exists() && home.join(other).exists()).unwrap_or(r.file);
-        let (file, lines) = (home.join(name), (r.lines)(folder));
+    for r in all.into_iter().filter(|r| r.signs.iter().any(|s| home.join(s).exists())) {
+        let mut name = r.instead.filter(|other| !home.join(r.file).exists() && home.join(other).exists()).unwrap_or(r.file);
+        if let Some(other) = r.elsewhere.filter(|_| !home.join(r.file).parent().is_some_and(Path::is_dir)) {
+            name = other;
+        }
+        let (file, lines) = (home.join(name), (r.lines)(folder, &address));
+        if lines.is_empty() {
+            continue;
+        }
         let state = match read(&file) {
             Ok(before) => match r
                 .others
@@ -237,7 +268,7 @@ pub fn check(home: &Path, shell: &str, folder: &Path) -> io::Result<Vec<Tool>> {
                 .find_map(|o| Some((o, conflict(&r, &r.block.remove(&read(&home.join(o)).ok()??)?)?)))
             {
                 Some((other, line)) => State::Conflict(format!("Already set in ~/{other}: {line}")),
-                None => state(&r, before, &lines, folder),
+                None => state(&r, before, &lines, folder, port),
             },
             Err(e) if e.kind() == io::ErrorKind::InvalidData => State::Conflict("This file is not plain text.".into()),
             Err(e) => return Err(e),
@@ -247,10 +278,10 @@ pub fn check(home: &Path, shell: &str, folder: &Path) -> io::Result<Vec<Tool>> {
     Ok(tools)
 }
 
-fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path) -> State {
+fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path, port: Option<u16>) -> State {
     let text = before.clone().unwrap_or_default();
     let Some(own) = r.block.remove(&text) else { return State::Conflict("Our block in this file is damaged. Remove it by hand.".into()) };
-    let own = without_unmarked(r, own, folder);
+    let own = without_unmarked(r, own, folder, port);
     // A setting that is already right needs nothing from us.
     if lines.iter().all(|l| own.lines().any(|o| o.trim() == l)) {
         return State::Ready;
@@ -259,20 +290,22 @@ fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path) -> S
         return State::Conflict(format!("Already set to something else: {line}"));
     }
     // Another part of ours can stand after this one, such as the `container` command. Only at the top does the place count.
-    if !r.top && r.block.holds(&text, lines) {
+    if !r.top && r.section.map_or_else(|| r.block.holds(&text, lines), |s| r.block.holds_under(&text, s, lines)) {
         return State::Ready;
     }
     // Such a line swallows the one after it, which would be ours.
     if !r.top && own.trim_end().ends_with('\\') {
         return State::Conflict("The last line ends with \\ and is not complete.".into());
     }
-    let after = r.block.add(&own, lines, r.top);
+    let after = r.section.map_or_else(|| r.block.add(&own, lines, r.top), |s| r.block.add_under(&own, s, lines));
     if after == text { State::Ready } else { State::Change { before, after } }
 }
 
 /// A line of the user that sets the same thing.
 fn conflict(r: &Rule, text: &str) -> Option<String> {
-    text.lines().map(str::trim).filter(|l| !l.starts_with('#')).find(|l| r.conflicts.iter().any(|c| l.contains(c))).map(str::to_owned)
+    let sets =
+        |line: &str| r.conflicts.iter().any(|c| c.strip_prefix('^').map_or_else(|| line.contains(c), |start| line.starts_with(start)));
+    text.lines().map(str::trim).filter(|l| !l.starts_with(['#', ';'])).find(|l| sets(l)).map(str::to_owned)
 }
 
 /// Makes the change that was shown. Fails if the file is different by now.
@@ -282,10 +315,10 @@ pub fn apply(tool: &Tool) -> io::Result<()> {
 }
 
 /// Makes the change of one tool, or of every one. Each is looked at again right before, as two can share a file.
-pub fn connect(home: &Path, shell: &str, folder: &Path, only: Option<&str>) -> io::Result<()> {
-    let names: Vec<_> = check(home, shell, folder)?.iter().map(|t| t.name).filter(|name| only.is_none_or(|o| o == *name)).collect();
+pub fn connect(home: &Path, shell: &str, folder: &Path, served: Option<Served>, only: Option<&str>) -> io::Result<()> {
+    let names: Vec<_> = check(home, shell, folder, served)?.iter().map(|t| t.name).filter(|name| only.is_none_or(|o| o == *name)).collect();
     for name in names {
-        if let Some(tool) = check(home, shell, folder)?.into_iter().find(|t| t.name == name) {
+        if let Some(tool) = check(home, shell, folder, served)?.into_iter().find(|t| t.name == name) {
             apply(&tool)?;
         }
     }
@@ -301,13 +334,28 @@ pub fn replace(file: &Path, before: Option<&str>, after: &str) -> io::Result<()>
 }
 
 /// Removes our blocks, for every tool, whether in use or not, and the `container` command. Returns the changed files.
-pub fn undo(home: &Path) -> io::Result<Vec<PathBuf>> {
+pub fn undo(home: &Path, served: Option<Served>) -> io::Result<Vec<PathBuf>> {
+    let mut changed = remove(home, rules("zsh").into_iter().chain(rules("bash")), served)?;
+    changed.extend(leave(home, served)?);
+    changed.extend(stand_in::remove(home)?);
+    changed.sort();
+    changed.dedup();
+    Ok(changed)
+}
+
+/// Takes back what sends tools to the server on this Mac, for when the certificate is used instead. `served` is what
+/// was installed until now. Returns the changed files.
+pub fn leave(home: &Path, served: Option<Served>) -> io::Result<Vec<PathBuf>> {
+    remove(home, local::rules("zsh").into_iter().chain(local::rules("bash")), served)
+}
+
+fn remove(home: &Path, rules: impl Iterator<Item = Rule>, served: Option<Served>) -> io::Result<Vec<PathBuf>> {
     let mut changed = Vec::new();
-    for r in rules("zsh").into_iter().chain(rules("bash")) {
-        for file in [Some(r.file), r.instead].into_iter().flatten().map(|f| home.join(f)) {
+    for r in rules {
+        for file in [Some(r.file), r.instead, r.elsewhere].into_iter().flatten().map(|f| home.join(f)) {
             let Ok(Some(text)) = read(&file) else { continue };
             let own = r.block.remove(&text).ok_or_else(|| io::Error::other(format!("the block in {} is damaged", file.display())))?;
-            let own = without_unmarked(&r, own, Path::new(FOLDER));
+            let own = without_unmarked(&r, own, Path::new(FOLDER), served.map(|s| s.port));
             if own == text {
                 continue;
             }
@@ -319,17 +367,23 @@ pub fn undo(home: &Path) -> io::Result<Vec<PathBuf>> {
             changed.push(file);
         }
     }
-    changed.extend(stand_in::remove(home)?);
     changed.sort();
     changed.dedup();
     Ok(changed)
 }
 
-/// The text without our line where it lost its marks. A line is ours if it leads into our folder.
-fn without_unmarked(r: &Rule, text: String, folder: &Path) -> String {
-    let Some(start) = r.unmarked else { return text };
-    let ours =
-        |line: &str| line.strip_prefix(start).is_some_and(|value| Path::new(value.trim().trim_matches(['"', '\''])).starts_with(folder));
+/// The text without our lines where they lost their marks. A line is ours if it leads into our folder or to our server.
+fn without_unmarked(r: &Rule, text: String, folder: &Path, port: Option<u16>) -> String {
+    if r.unmarked.is_empty() {
+        return text;
+    }
+    let ours = |line: &str| {
+        r.unmarked.iter().filter_map(|start| line.strip_prefix(start)).any(|value| {
+            let value = value.trim().trim_matches(['"', '\'']);
+            let server = |p| ["http", "https"].iter().any(|s| value == format!("{s}://127.0.0.1:{p}/"));
+            Path::new(value).starts_with(folder) || port.is_some_and(server)
+        })
+    };
     text.split_inclusive('\n').filter(|line| !ours(line.trim_end())).collect()
 }
 
@@ -376,7 +430,7 @@ mod tests {
         dir
     }
     fn setup(home: &Path) -> Vec<Tool> {
-        check(home, "/bin/zsh", Path::new("/t")).unwrap()
+        check(home, "/bin/zsh", Path::new("/t"), None).unwrap()
     }
 
     #[test]
@@ -394,7 +448,7 @@ mod tests {
         let dir = home(&[(".zshenv", "export JAVA_TOOL_OPTIONS=-Xss2m\n")]);
         let folder = tempfile::tempdir().unwrap();
         fs::write(folder.path().join(JAVA), "").unwrap();
-        connect(dir.path(), "/bin/zsh", folder.path(), Some("Java")).unwrap();
+        connect(dir.path(), "/bin/zsh", folder.path(), None, Some("Java")).unwrap();
         let text = fs::read_to_string(dir.path().join(".zshenv")).unwrap();
         // As a shell inside a shell would read it.
         let script = format!("{text}{text}printf %s \"$JAVA_TOOL_OPTIONS\"");
@@ -420,7 +474,8 @@ mod tests {
         let service = tempfile::tempdir().unwrap();
         fs::create_dir_all(service.path().join(stand_in::COMMANDS)).unwrap();
         fs::write(service.path().join(stand_in::COMMANDS).join(stand_in::NAME), "").unwrap();
-        let node = || check(dir.path(), "/bin/zsh", service.path()).unwrap().into_iter().find(|t| t.name == "Node and containers").unwrap();
+        let node =
+            || check(dir.path(), "/bin/zsh", service.path(), None).unwrap().into_iter().find(|t| t.name == "Node and containers").unwrap();
         apply(&node()).unwrap();
         stand_in::install(dir.path(), "/bin/zsh", service.path()).unwrap();
         assert_eq!(node().state, State::Ready);
@@ -432,16 +487,16 @@ mod tests {
         let files = [(".gradle/gradle.properties", "a=b\n"), (".zshenv", "export A=1"), (".config/uv/uv.toml", "[pip]\nstrict = true\n")];
         let dir = home(&files);
         assert_eq!(setup(dir.path()).len(), 5);
-        connect(dir.path(), "/bin/zsh", Path::new("/t"), None).unwrap();
+        connect(dir.path(), "/bin/zsh", Path::new("/t"), None, None).unwrap();
         assert!(setup(dir.path()).iter().all(|t| t.state == State::Ready), "nothing is added twice");
         let uv = fs::read_to_string(dir.path().join(".config/uv/uv.toml")).unwrap();
         assert!(uv.find("system-certs").unwrap() < uv.find("[pip]").unwrap());
-        assert_eq!(undo(dir.path()).unwrap().len(), 4);
+        assert_eq!(undo(dir.path(), None).unwrap().len(), 4);
         for (f, text) in files {
             assert_eq!(fs::read_to_string(dir.path().join(f)).unwrap(), text, "{f}");
         }
         assert!(!dir.path().join(".mavenrc").exists(), "made by us");
-        assert_eq!(undo(dir.path()).unwrap(), [""; 0].map(PathBuf::from));
+        assert_eq!(undo(dir.path(), None).unwrap(), [""; 0].map(PathBuf::from));
     }
 
     #[test]
@@ -458,7 +513,7 @@ mod tests {
         apply(tools.iter().find(|t| t.name.starts_with("Node")).unwrap()).unwrap();
         let file = dir.path().join(".zshenv");
         fs::write(&file, fs::read_to_string(&file).unwrap() + "export LATER=1\n").unwrap();
-        undo(dir.path()).unwrap();
+        undo(dir.path(), None).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "# NODE_EXTRA_CA_CERTS\nexport LATER=1\n");
     }
 
@@ -482,15 +537,16 @@ mod tests {
         let text = "org.gradle.jvmargs=-Xmx4g\r\n  spaced = 1  \n\n\na=1\na=2\n# comment \u{e4}\n";
         let dir = home(&[(".gradle/gradle.properties", text)]);
         let file = dir.path().join(".gradle/gradle.properties");
-        let gradle =
-            |folder: &str| check(dir.path(), "/bin/zsh", Path::new(folder)).unwrap().into_iter().find(|t| t.name == "Gradle").unwrap();
+        let gradle = |folder: &str| {
+            check(dir.path(), "/bin/zsh", Path::new(folder), None).unwrap().into_iter().find(|t| t.name == "Gradle").unwrap()
+        };
         apply(&gradle("/t")).unwrap();
         assert!(fs::read_to_string(&file).unwrap().starts_with(text));
         // Our own block is replaced when it changes, not added again.
         apply(&gradle("/new")).unwrap();
         let now = fs::read_to_string(&file).unwrap();
         assert!(now.starts_with(text) && now.matches(START).count() == 1 && now.contains("/new/") && !now.contains("=/t/"));
-        undo(dir.path()).unwrap();
+        undo(dir.path(), None).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
 
@@ -502,7 +558,7 @@ mod tests {
         assert!(apply(tools.iter().find(|t| t.name.starts_with("Node")).unwrap()).is_err());
         fs::write(dir.path().join(".zshenv"), format!("{START}\nexport A=1\n")).unwrap();
         assert!(setup(dir.path()).iter().any(|t| matches!(t.state, State::Conflict(_))));
-        assert!(undo(dir.path()).is_err());
+        assert!(undo(dir.path(), None).is_err());
     }
 
     #[test]
@@ -518,14 +574,14 @@ mod tests {
                 fs::read_to_string(dir.path().join(file)).unwrap(),
                 format!("{own}{START}\n:ssl_ca_cert: /t/trust/bundle.pem\n{END}\n")
             );
-            undo(dir.path()).unwrap();
+            undo(dir.path(), None).unwrap();
             assert_eq!(fs::read_to_string(dir.path().join(file)).unwrap(), own);
         }
         // Without settings, the file that RubyGems looks for first is made.
         let dir = home(&[(".rbenv/version", "3.4\n")]);
         apply(setup(dir.path()).iter().find(|t| t.name.starts_with("Ruby")).unwrap()).unwrap();
         assert!(dir.path().join(".gemrc").exists());
-        undo(dir.path()).unwrap();
+        undo(dir.path(), None).unwrap();
         assert!(!dir.path().join(".gemrc").exists());
     }
 
@@ -560,7 +616,7 @@ mod tests {
         let text = fs::read_to_string(dir.path().join(".gemrc")).unwrap();
         assert_eq!((text.matches(":ssl_ca_cert:").count(), text.matches(START).count()), (1, 1));
         fs::write(dir.path().join(".gemrc"), rewritten(FOLDER)).unwrap();
-        undo(dir.path()).unwrap();
+        undo(dir.path(), None).unwrap();
         assert_eq!(fs::read_to_string(dir.path().join(".gemrc")).unwrap(), "---\n:verbose: true\n");
     }
 

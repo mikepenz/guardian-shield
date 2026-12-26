@@ -18,7 +18,7 @@
     ...waiting.slice(0, 4).map((w) => ({ title: w.package, text: w.fixes.length ? 'Fixes a known problem' : w.why === 'other-signer' ? 'Signed with a new key' : w.why ? 'Not signed' : w.published ? `Came out ${ago(w.published, d.now)}` : 'Has no known publish date', go: () => go('approvals', w.id) })),
     ...(d.problems ? [{ title: `${plural(d.problems, 'package has', 'packages have')} known problems`, text: d.fixable === d.problems ? 'All have a fixed version' : `${d.fixable.toLocaleString('en-US')} have a fixed version`, go: () => go('packages', '', 'problem') }] : []),
     ...(unseen().length ? [{ title: `${plural(unseen().length, 'repository isn’t', 'repositories aren’t')} checked`, text: 'Your projects use more than the public registries', go: () => go('repositories') }] : []),
-    ...failed(d.not_set_up).slice(0, 3).map((f) => ({ title: `${f.tool} couldn’t download`, text: `${f.projects.length ? `In ${folder(f.projects[0])}, ` : ''}${ago(f.at, d.now)}. It didn’t accept the certificate`, go: () => go('setup') })),
+    ...failed(d.not_set_up).slice(0, 3).map((f) => ({ title: `${f.tool} couldn’t download`, text: `${f.projects.length ? `In ${folder(f.projects[0])}, ` : ''}${ago(f.at, d.now)}. ${d.status.tools_ask ? 'It is not set to ask Guardian Shield' : 'It didn’t accept the certificate'}`, go: () => go('setup') })),
   ]);
   const title = $derived(
     isOff() ? 'Protection is off.'

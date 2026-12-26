@@ -679,6 +679,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     findings.retain(|f| f.malware || concerns(&f.projects, &aside));
     let mut status = control::status(store)?;
     status["off"] = store.policy().off.into();
+    status["tools_ask"] = store.state(crate::local::ADDRESS)?.filter(|a| !a.is_empty()).into();
     status["paused_until"] = paused_until(store, now)?.into();
     Ok(json!({
         "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "bytes": bytes, "waiting": waiting, "blocked": blocked, "cleared": store.cleared()?, "not_set_up": control::not_set_up(store, now - DAY)?,
@@ -1273,7 +1274,7 @@ pub fn history(store: &Store, since: i64) -> Result<Value, Error> {
 /// Settings that every ecosystem has one of, such as `signed:npm`.
 fn known(key: &str) -> bool {
     let Some((what, eco)) = key.split_once(':').and_then(|(w, e)| Some((w, by_id(e)?))) else { return false };
-    (what == "wait" && !eco.waits()) || (what == "signed" && eco.signed_by().is_some())
+    (what == "wait" && !eco.waits()) || (what == "signed" && eco.signed_by().is_some()) || what == "direct"
 }
 
 fn settings(store: &Store, now: i64) -> Result<Value, Error> {
