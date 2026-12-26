@@ -9,11 +9,21 @@ use guardian_registry::Ecosystem;
 use http::{Method, Request, Response, StatusCode, Uri, header};
 use hyper::{body::Incoming, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use std::{convert::Infallible, net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    io,
+    net::SocketAddr,
+    path::Path,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::{Duration, Instant},
+};
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpListener,
     sync::Semaphore,
+    time::Sleep,
 };
 use tokio_rustls::TlsAcceptor;
 
@@ -21,7 +31,9 @@ use tokio_rustls::TlsAcceptor;
 pub const ADDRESSES: [&str; 2] = ["127.0.0.1", "::1"];
 /// Connections at once. Whoever comes next waits.
 const OPEN: usize = 128;
-/// How long a connection may take for its greeting or for the next request, also while it is idle.
+/// How long a connection may take for its greeting or for the next request, also while it is idle, and for how long it
+/// may take nothing of an answer. After twice as long, it is closed with its next answer, so that those who wait for a
+/// place get one.
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The certificate of this server, kept in `dir`. macOS is never told to trust its root.
@@ -101,13 +113,20 @@ impl Local {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        let (since, patience) = (Instant::now(), self.patience);
         let service = service_fn(move |request: Request<Incoming>| {
             let (this, origin) = (self.clone(), origin.clone());
-            async move { Ok::<_, Infallible>(this.answer(request, port, &origin).await) }
+            async move {
+                let mut response = this.answer(request, port, &origin).await;
+                if since.elapsed() > patience * 2 {
+                    response.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close"));
+                }
+                Ok::<_, Infallible>(response)
+            }
         });
         let mut server = hyper::server::conn::http1::Builder::new();
-        server.timer(TokioTimer::new()).header_read_timeout(self.patience);
-        Ok(server.serve_connection(TokioIo::new(stream), service).await?)
+        server.timer(TokioTimer::new()).header_read_timeout(patience);
+        Ok(server.serve_connection(TokioIo::new(Taking { stream, patience, waiting: None }), service).await?)
     }
 
     async fn answer(&self, mut request: Request<Incoming>, port: u16, origin: &Arc<dyn Origin>) -> Response<Body> {
@@ -151,6 +170,47 @@ impl Local {
             response.headers_mut().insert(header::LOCATION, to);
         }
         response
+    }
+}
+
+/// Gives up on a tool that does not take what it asked for. It would hold its place, and the registry's answer, for good.
+struct Taking<S> {
+    stream: S,
+    patience: Duration,
+    /// Runs while something waits to be taken.
+    waiting: Option<Pin<Box<Sleep>>>,
+}
+
+impl<S> Taking<S> {
+    fn wait<T>(&mut self, cx: &mut Context, done: Poll<io::Result<T>>) -> Poll<io::Result<T>> {
+        if done.is_ready() {
+            self.waiting = None;
+            return done;
+        }
+        let waiting = self.waiting.get_or_insert_with(|| Box::pin(tokio::time::sleep(self.patience)));
+        match waiting.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Err(io::ErrorKind::TimedOut.into())),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Taking<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context, buf: &mut ReadBuf) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+impl<S: AsyncWrite + Unpin> AsyncWrite for Taking<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context, buf: &[u8]) -> Poll<io::Result<usize>> {
+        let done = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.wait(cx, done)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<io::Result<()>> {
+        let done = Pin::new(&mut self.stream).poll_flush(cx);
+        self.wait(cx, done)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
 

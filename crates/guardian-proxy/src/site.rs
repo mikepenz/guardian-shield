@@ -31,10 +31,14 @@ impl Site {
     pub fn at(self, address: &str) -> Self {
         Self { at: Some(address.into()), ..self }
     }
-    /// A document as the tool that asked has to see it, and where it asked, unless it stays as it is.
-    pub fn relink(&self, body: &[u8]) -> Option<(Vec<u8>, &str)> {
-        let at = self.at.as_deref()?;
-        Some((self.eco.relink(body, &|url| crate::local::moved(at, url))?, at))
+    /// The address of our own server, if that is where was asked.
+    pub fn address(&self) -> Option<&str> {
+        self.at.as_deref()
+    }
+    /// A document as a tool that asked at our own server has to see it, unless it stays as it is.
+    pub fn relink(&self, body: &[u8]) -> Option<Vec<u8>> {
+        let at = self.address()?;
+        self.eco.relink(body, &|url| crate::local::moved(at, url))
     }
     /// Nothing for an ecosystem that we do not know.
     pub fn own(own: Own) -> Option<Self> {

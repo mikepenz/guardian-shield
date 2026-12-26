@@ -285,7 +285,7 @@ impl Engine {
             Kind::Artifact { package, version, file } => self.artifact(site, &path, Item { package, version, file }, origin, request).await,
             Kind::Contents { package } => self.contents(site, &path, &package, request).await,
             Kind::Other if let Some(text) = site.constant(&path) => {
-                let moved = site.relink(text.as_bytes()).map(|(body, _)| Bytes::from(body));
+                let moved = site.relink(text.as_bytes()).map(Bytes::from);
                 Ok(Response::new(moved.unwrap_or_else(|| Bytes::from_static(text.as_bytes())).into()))
             }
             Kind::Other => self.forward(self.mirror(site, host, &path), host, &path, request).await.map(|r| r.map(Body::Stream)),
@@ -406,17 +406,15 @@ impl Engine {
             return Ok(digest::hex(a, &served.body)
                 .map_or_else(|| message(StatusCode::NOT_FOUND, "not available"), |h| Response::new(Bytes::from(h).into())));
         }
-        // What is kept has the public links. They are moved on the way out, for whoever asked at our own server.
-        let moved = site.relink(&served.body);
-        // Tools keep listings, and must not take one with other links for the same.
-        let etag = match &moved {
-            Some((_, at)) => {
+        // What is kept has the public links. At our own server they are moved on the way out, and tools, which keep
+        // listings, must not take one with other links for the same.
+        let etag = match site.address() {
+            Some(at) => {
                 let both = [served.etag.as_bytes(), at.as_bytes()].concat();
                 HeaderValue::try_from(format!("\"{}\"", digest::hex(Algorithm::Sha256, &both).ok_or("no checksum")?))?
             }
             None => served.etag.clone(),
         };
-        let listing = moved.map_or_else(|| served.body.clone(), |(body, _)| Bytes::from(body));
         let mut response = Response::new(Body::Empty);
         let h = response.headers_mut();
         // Clients ask every time, which costs no network here, so an approval works on the next run.
@@ -427,6 +425,7 @@ impl Engine {
             *response.status_mut() = StatusCode::NOT_MODIFIED;
             return Ok(response);
         }
+        let listing = tokio::task::block_in_place(|| site.relink(&served.body)).map_or_else(|| served.body.clone(), Bytes::from);
         let (body, kind) = match eco.present(&listing, client_accept) {
             Some((body, kind)) => (body.into(), kind),
             None => (listing, content_type(query.accept, path)),

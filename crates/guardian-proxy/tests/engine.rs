@@ -1458,3 +1458,38 @@ async fn the_certificate_of_our_own_server_is_for_this_mac() {
     let root = CertificateDer::from_pem_slice(authority.root_pem.as_bytes()).unwrap();
     assert!(!root.windows(5).any(|w| w == [6, 3, 0x55, 0x1d, 0x1e]), "no name constraints");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn our_server_gives_up_on_who_takes_nothing_and_keeps_nobody_for_good() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let s = setup().await;
+    let large = 32 << 20;
+    s.registry.put(&format!("{NPM}/-/large"), &[], vec![7u8; large]);
+    let server = local::Local::new(s.engine.clone(), None).patience(std::time::Duration::from_millis(200));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(server.serve(listener, |_, _| Arc::new(Unknown)));
+    let ask = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: {address}\r\n\r\n");
+
+    let mut slow = tokio::net::TcpStream::connect(&address).await.unwrap();
+    slow.write_all(ask("/-/large").as_bytes()).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let mut got = Vec::new();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), slow.read_to_end(&mut got)).await.expect("closed");
+    assert!(got.len() < large, "{} bytes of {large}", got.len());
+
+    // Someone who asks again and again, before the time for silence is over.
+    let mut busy = tokio::net::TcpStream::connect(&address).await.unwrap();
+    let mut answer = [0; 4096];
+    let told = async {
+        loop {
+            busy.write_all(ask(guardian_proxy::engine::HEALTH).as_bytes()).await.unwrap();
+            let n = busy.read(&mut answer).await.unwrap();
+            if String::from_utf8_lossy(&answer[..n]).contains("connection: close") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), told).await.expect("told to close");
+}
