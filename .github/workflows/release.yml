@@ -299,7 +299,8 @@ jobs:
       - name: Checksums
         working-directory: release-assets
         run: sha256sum -- * | tee CHECKSUMS-SHA256.txt
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release-assets/*
       # Check the attestation the way a user would, before anyone can download the release.
@@ -311,6 +312,17 @@ jobs:
           for f in release-assets/*; do
             gh attestation verify "$f" --repo "$GH_REPO" --signer-workflow "$SIGNER" --source-ref "$GITHUB_REF"
           done
+      # The attestation also goes into the release as a file, so it can be checked from the file
+      # (`gh attestation verify <file> --bundle <this file> --repo ...`), and so that OpenSSF Scorecard,
+      # which looks for *.intoto.jsonl among the release files, can see that the release is signed.
+      - name: Attach the attestation
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" "release-assets/GuardianShield-${VERSION}.intoto.jsonl"
+          ls -l release-assets
       - name: Release notes
         env:
           # Pull request titles are text from anyone: they go in through the environment and are printed with %s.
@@ -327,7 +339,7 @@ jobs:
             printf '## Built by this repository, and nothing else\n\n'
             printf -- '- Commit: [`%s`](%s/%s/commit/%s), tag `%s`\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_REF_NAME"
             printf -- '- Workflow run, with every log line: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
-            printf -- '- Signed build attestation (Sigstore) for every file here; `CHECKSUMS-SHA256.txt` has the SHA-256 of each\n\n'
+            printf -- '- Signed build attestation (Sigstore) for every file here, also as `GuardianShield-%s.intoto.jsonl`; `CHECKSUMS-SHA256.txt` has the SHA-256 of each\n\n' "$VERSION"
             printf '```sh\nshasum -a 256 -c CHECKSUMS-SHA256.txt\ngh attestation verify GuardianShield-%s-macos-arm64.dmg --repo %s \\\n  --signer-workflow %s/.github/workflows/release.yml\nxcrun stapler validate GuardianShield-%s-macos-arm64.dmg\n```\n\n' "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" "$VERSION"
             printf 'More: [how to verify a release](%s/%s/blob/%s/docs/releasing.md#verify-a-release)\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
           } > release-body.md
