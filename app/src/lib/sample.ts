@@ -23,6 +23,8 @@ const problems = [
   found(9, 'swift', 'github.com/quietfold/fjord-net', '1.2.0', 'High', '1.2.4', ['lantern-ios']),
 ];
 /** What was marked as not relevant. ?marked starts with some. Kept until the page is loaded again. */
+/** The projects that were archived in this preview. */
+const setAside = new Set<string>();
 let marks: { project: string; ecosystem: string; package: string; advisory: string; reason: string }[] = new URLSearchParams(location.search).has('marked') ? [
   { project: base + 'harbor-web', ecosystem: 'npm', package: 'pebble-colors', advisory: 'GHSA-xxxx-sample-5', reason: 'Only used while building' },
   { project: base + 'lantern-android', ecosystem: 'maven', package: 'org.quartzite:lock', advisory: 'GHSA-xxxx-sample-7', reason: 'The lock is only taken by the release script on the build server, which nobody can reach from outside and which runs on our own files' },
@@ -76,7 +78,7 @@ const overview: Overview = {
     ...(flag === 'strict' ? [held('npm', 'quietfold', '0.4.0', 90 * D, 'harbor-web', { allowed_at: null, why: 'unsigned' }), held('maven', 'org.quietfold:lantern', '2.4.1', 60 * D, 'harbor-web', { allowed_at: null, why: 'other-signer', publisher: 'org.quietfold:*' })] : []),
     held('maven', 'org.lantern.ui:ui', '1.12.1', 2 * D, 'lantern-android', { asked: false, used: '1.12.0' }),
   ],
-  blocked: [{ ecosystem: 'npm', package: 'quillbox-logger', version: '1.0.4', project: base + 'harbor-web', tool: 'container', reason: 'malware', advisory: 'MAL-0000-0000', at: now - (flag === 'bad' ? 60 : 19 * H) }],
+  blocked: [...(flag === 'stopped' ? [{ ecosystem: 'maven', package: 'org.quartzite:crypto', version: '1.80.2', project: base + 'lantern-android', tool: 'Gradle', reason: 'vulnerable', advisory: 'GHSA-xxxx-sample-8', at: now - 90 }] : []), { ecosystem: 'npm', package: 'quillbox-logger', version: '1.0.4', project: base + 'harbor-web', tool: 'container', reason: 'malware', advisory: 'MAL-0000-0000', at: now - (flag === 'bad' ? 60 : 19 * H) }],
   not_set_up: [{ tool: 'Studio > java', project: base + 'lantern-android', host: 'repo.maven.apache.org', at: now - H }],
   problems: problems.length, fixable: problems.filter((v) => v.fixed_in).length, malware: [],
   differing: apps.filter((a) => a.check === 'differs'),
@@ -196,7 +198,8 @@ export function answer(name: string, args: Record<string, any>): unknown {
     case 'advisories': return { more: false, found: problems.filter((p) => p.package.includes(c.search)).map((p, i) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, affected: i ? [] : [p.version], used: true })) };
     case 'projects': return { projects: [...['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })),
       { path: base + 'lantern-ios', ecosystems: ['Swift'], packages: 26, last: now - 4 * H, problems: problems.filter((v) => v.ecosystem === 'swift'), moved: moves() },
-      ...many(Number(new URLSearchParams(location.search).get('projects')) || 0), ...(flag === 'deleted' ? deleted : [])].map((p) => ({ ...p, ...judged(p.path, p.problems) })) };
+      ...many(Number(new URLSearchParams(location.search).get('projects')) || 0), ...(flag === 'deleted' ? deleted : [])].map((p) => ({ ...p, ...judged(p.path, p.problems), archived: setAside.has(p.path) || setAside.has(overview.folders!.find((f) => f.path === p.path)?.part_of ?? '') })) };
+    case 'archive-project': if (c.on) setAside.add(c.path as string); else setAside.delete(c.path as string); return { ok: true };
     case 'moved-fine': fine = c.reason; overview.moved = moves(); return { ok: true };
     case 'not-relevant': {
       marks = marks.filter((m) => !(m.project === c.project && m.ecosystem === c.ecosystem && m.package === c.package && m.advisory === c.advisory));

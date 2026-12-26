@@ -7,11 +7,12 @@
   import Choices from '../lib/settings/Choice.svelte';
   import Never from '../lib/settings/Never.svelte';
   import Mirrors from '../lib/settings/Mirrors.svelte';
+  import PackageForm from '../lib/settings/PackageForm.svelte';
   import RepositoriesRow from '../lib/settings/RepositoriesRow.svelte';
   import Report from '../lib/settings/Report.svelte';
   import { accent, ACCENTS, setAccent } from '../lib/accent.svelte';
   import { glide } from '../lib/motion';
-  import { act, app, fail, go, inspect, isOff, outdated, refresh, showEarly, toast, trust, turnOn, update } from '../lib/state.svelte';
+  import { act, allow, app, fail, go, inspect, isOff, outdated, refresh, showEarly, toast, trust, turnOn, update } from '../lib/state.svelte';
   import { ago, clock, span } from '../lib/text';
 
   let s = $state<Settings | null>(null);
@@ -69,6 +70,13 @@
   async function trustGoogle() {
     if (!google) return trust('maven', 'Google', GOOGLE);
     for (const pattern of GOOGLE) if (!(await act('Google’s new versions wait again', 'untrust', { ecosystem: 'maven', pattern }))) return;
+  }
+  let adding = $state(false);
+  /** One version is allowed at once. Every new version is trust, which explains itself before it asks. */
+  async function addAllowed(ecosystem: string, name: string, version: string) {
+    if (version) await allow({ ecosystem, package: name, version }, true);
+    else trust(ecosystem, name, [name]);
+    return true;
   }
   async function toggleLogin() {
     try { await call('login', { on: !login }); } catch (e) { fail(e); }
@@ -128,10 +136,9 @@
       {#if s.signed?.length}<Choices title="Only signed packages" text="Strict. A version without a signature waits for your decision." all={s.signed} every={(on) => act('Saved', 'set', { key: 'signed', value: on ? 1 : 0 })} one={(c) => act('Saved', 'set', { key: `signed:${c.ecosystem}`, value: c.on ? 0 : 1 })} />{/if}
     </div>
   </section>
-  {#if offerGoogle || trusted.length || s.approvals.length || s.unsigned?.length}
-    <section class="sec">
-      <header><h3>What you allowed</h3></header>
-      <div class="card">
+  <section class="sec">
+    <header><h3>What you allowed</h3></header>
+    <div class="card">
         {#if offerGoogle}<div class="row"><span class="m"><b>Trust Google</b><small>Maven and Gradle only. New versions of androidx.* and com.google.* never wait.</small></span>{@render toggle(google, 'Trust Google', trustGoogle)}</div>{/if}
         {#each trusted as t}
           <div class="row"><span class="m"><b>{t.pattern}</b><small>{t.name}, new versions never wait</small></span><button class="btn sm" onclick={() => act('New versions wait again', 'untrust', { ecosystem: t.ecosystem, pattern: t.pattern })}>Remove</button></div>
@@ -142,9 +149,13 @@
         {#each s.approvals as a (a.id)}
           <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, until(a)].filter(Boolean).join(', ')}</small></span>{#if a.ecosystem && a.package && a.version}<button class="btn sm ghost" onclick={() => how(a)}>How to install</button>{/if}<button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>
         {/each}
-      </div>
-    </section>
-  {/if}
+      {#if adding}
+        <PackageForm button="Allow" versions add={addAllowed} close={() => (adding = false)} />
+      {:else}
+        <div class="row"><span class="m"><b>Allow a package</b><small>One version of it, or every new version without the wait. Known malware stays blocked.</small></span><button class="btn sm" onclick={() => (adding = true)}>Add…</button></div>
+      {/if}
+    </div>
+  </section>
   {#if s.denied}<Never denied={s.denied} />{/if}
   <RepositoriesRow />
   <Mirrors />

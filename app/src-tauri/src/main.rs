@@ -94,11 +94,9 @@ fn main() {
                 api.prevent_close();
                 menus::close(window.app_handle());
             }
-            WindowEvent::Focused(false) if window.label() == "menu" => {
-                if window.is_visible().unwrap_or(false) {
-                    *BLURRED.lock().unwrap() = Some(Instant::now());
-                    let _ = window.hide();
-                }
+            WindowEvent::Focused(false) if window.label() == "menu" && window.is_visible().unwrap_or(false) => {
+                *BLURRED.lock().unwrap() = Some(Instant::now());
+                let _ = window.hide();
             }
             _ => {}
         })

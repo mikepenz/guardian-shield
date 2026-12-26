@@ -9,7 +9,9 @@
 
   let search = $state('');
   const or = (v: string) => (v === 'all' ? null : v);
-  const asked = () => ({ search, ecosystem: or(app.ecosystem), project: or(app.project), state: app.filter });
+  // Besides a path, the project is 'all', which leaves archived ones out, or 'every'.
+  const one = () => (app.project === 'all' || app.project === 'every' ? null : app.project);
+  const asked = () => ({ search, ecosystem: or(app.ecosystem), project: one(), state: app.filter, archived: app.project === 'every' });
   // What was shown last time is there at once, and the new answer replaces it.
   let data = $state<Packages | null>(last('packages', asked()));
   $effect(() => {
@@ -24,6 +26,9 @@
     return () => { current = false; clearTimeout(timer); };
   });
   const STATES: [string, string][] = [['all', 'All'], ['problem', 'Known problems'], ['waiting', 'Waiting'], ['blocked', 'Blocked']];
+  const aside = $derived(data?.projects.some((p) => p.archived) || app.project === 'every');
+  const projects = $derived([...(aside ? [{ id: 'every', name: 'All projects', note: 'Also the archived ones' }] : []),
+    ...(data?.projects ?? []).map((p) => ({ id: p.path, name: folder(p.path), note: p.archived ? `Archived, ${home(p.path)}` : home(p.path), n: p.n }))]);
   const filtered = $derived(!!search || app.filter !== 'all' || app.ecosystem !== 'all' || app.project !== 'all');
   const COMPARED = { matches: 'Matches', differs: 'File differs', 'no-checksum': 'Not checkable', unchecked: 'Not compared' };
   function reset() { search = ''; Object.assign(app, { filter: 'all', ecosystem: 'all', project: 'all' }); }
@@ -32,7 +37,7 @@
 <div class="head"><div><h1>Packages</h1><p class="lead">Everything your projects have used, checked against new reports.</p></div></div>
 <div class="bar">
   <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Find a package" aria-label="Search packages" bind:value={search} /></label>
-  <Pick label="Project" all="All projects" value={app.project} options={(data?.projects ?? []).map((p) => ({ id: p.path, name: folder(p.path), note: home(p.path), n: p.n }))} pick={(id) => (app.project = id)} />
+  <Pick label="Project" all={aside ? 'Active projects' : 'All projects'} value={app.project} options={projects} pick={(id) => (app.project = id)} />
   <Pick label="Ecosystem" all="All ecosystems" value={app.ecosystem} options={data?.ecosystems ?? []} pick={(id) => (app.ecosystem = id)} />
   <span class="sp"></span>
   <Seg label="State" value={app.filter} options={STATES} pick={(id) => (app.filter = id)} />
@@ -40,7 +45,7 @@
 {#if data}
   <div class="card">
     {#each data.packages as p}
-      <button class="row" onclick={() => (app.details = { ecosystem: p.ecosystem, package: p.package, version: p.version, project: app.project === 'all' ? undefined : app.project })}>
+      <button class="row" onclick={() => (app.details = { ecosystem: p.ecosystem, package: p.package, version: p.version, project: one() ?? undefined })}>
         <span class="eco">{p.name}</span>
         <span class="m"><b>{p.package} <span class="tag">{p.version}</span></b><small>{names(p.projects)}{(p.problems ?? 0) > 1 ? `, ${p.problems} known problems` : ''}{p.moved && p.state !== 'ok' ? ', version moved' : ''}</small></span>
         {#if p.state === 'problem'}

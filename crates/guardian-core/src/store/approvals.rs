@@ -171,7 +171,8 @@ mod tests {
             s.record(Event { at: now + 60, eco: "npm", package: "a".into(), version: version.into(), result, ..Default::default() });
         }
         assert!(allowed(now + 3599));
-        let used = |at| s.record(Event { at, eco: "npm", package: "a".into(), version: "1.0.0".into(), result: "ok", ..Default::default() });
+        let used =
+            |at| s.record(Event { at, eco: "npm", package: "a".into(), version: "1.0.0".into(), result: "ok", ..Default::default() });
         used(now + 60);
         assert!(allowed(now + 659) && !allowed(now + 660));
         // More files of the same install do not make it longer.

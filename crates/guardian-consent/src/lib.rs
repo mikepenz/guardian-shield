@@ -42,7 +42,7 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories"
         | "mirrors" | "posture" | "repositories" | "commits" => None,
         // Names and lists allow nothing.
-        "name-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
+        "name-project" | "archive-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
         // Stops more commits, or takes something off a list of the person.
         "disallow-secret" | "dismiss-stopped" => None,
         "commit-check" if c["on"] == true => None,
@@ -134,6 +134,7 @@ mod tests {
             json!({ "command": "revoke", "id": 1 }),
             json!({ "command": "protection", "on": true }),
             json!({ "command": "name-project", "path": "/p", "name": "x" }),
+            json!({ "command": "archive-project", "path": "/p", "on": true }),
             json!({ "command": "set", "key": "min_age", "value": 14 * 86400 }),
             json!({ "command": "set", "key": "block_critical", "value": 1 }),
             json!({ "command": "set", "key": "advisory_interval", "value": 3600 }),

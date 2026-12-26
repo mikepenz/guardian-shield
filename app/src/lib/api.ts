@@ -12,7 +12,8 @@ export interface Blocked { ecosystem: string; package: string; version: string; 
 export interface Lane { id: string; name: string; bars: number[]; marks: { hour: number; bad: boolean }[]; projects: number }
 export interface Problem { ecosystem: string; package: string; version: string; advisory: string; malware: boolean; severity: string; fixed_in: string | null; projects: string[] }
 /** What is known about a project folder besides its path. */
-export interface Folder { path: string; name: string; part_of: string; kind: '' | 'worktree' | 'scratch' | 'chosen' }
+/** `archived` is told by the service for the folder itself, not for the ones that belong to it. An older one tells nothing. */
+export interface Folder { path: string; name: string; part_of: string; kind: '' | 'worktree' | 'scratch' | 'chosen'; archived?: boolean }
 export interface Overview {
   now: number; folders?: Folder[];
   status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number;
@@ -36,7 +37,7 @@ export interface Package {
   ecosystem: string; name: string; package: string; version: string; projects: string[]; state: 'ok' | 'problem' | 'waiting' | 'blocked';
   check?: Compared; moved?: boolean; unversioned?: boolean; severity?: string; malware?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string; why?: string;
 }
-export interface Packages { total: number; packages: Package[]; ecosystems: { id: string; name: string; n: number }[]; projects: { path: string; n: number }[] }
+export interface Packages { total: number; packages: Package[]; ecosystems: { id: string; name: string; n: number }[]; projects: { path: string; n: number; archived?: boolean }[] }
 export interface Report { id: string; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string }
 export interface Details {
   ecosystem: string; name: string; package: string; version: string; page: string; update_to: string | null; reports: Report[];
@@ -53,7 +54,7 @@ export interface Found extends Report { ecosystem: string; name: string; package
 export interface Import { folders: string[]; usual: string[]; at: number | null; projects: number; packages: number; running: boolean }
 /** A problem that a person marked as not relevant. `from` is the project it was marked in, which also covers what belongs to it. */
 export type Marked = Problem & { reason: string; from: string };
-export interface Project { path: string; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[]; moved?: Version[] }
+export interface Project { path: string; archived?: boolean; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[]; moved?: Version[] }
 /** What comes through right now. `seconds` are the last two minutes, the newest last. `recent` are the latest downloads, the newest first. */
 export interface Live {
   now: number;

@@ -15,7 +15,7 @@
     void app.version;
     void ask<{ projects: Project[] }>('projects').then((a) => (projects = a.projects)).catch(() => {});
   });
-  let search = $state(''), only = $state<'all' | 'fix'>('all'), removed = $state(false);
+  let search = $state(''), only = $state<'all' | 'fix'>('all'), removed = $state(false), archived = $state(false);
   const ORDERS = [{ id: 'active', name: 'Last active' }, { id: 'severe', name: 'Most severe' }];
   let order = $state(remembered());
   function remembered() { try { return localStorage.getItem('projects-order') === 'severe' ? 'severe' : 'active'; } catch { return 'active'; } }
@@ -30,8 +30,9 @@
   /** Shown until someone looked for existing projects once. */
   let fresh = $state(false);
   void call<Found>('import_state').then((i) => (fresh = !i?.at)).catch(() => {});
-  const gone = $derived((projects ?? []).filter((p) => p.gone && !p.problems.length).length);
-  const shown = $derived((projects ?? []).filter((p) => ((p.path === kept && p.path === app.chosen) || ((removed || !p.gone || p.problems.length) && (only === 'all' || p.problems.length || p.moved?.length)))
+  const gone = $derived((projects ?? []).filter((p) => p.gone && !p.problems.length && !p.archived).length);
+  const aside = $derived((projects ?? []).filter((p) => p.archived).length);
+  const shown = $derived((projects ?? []).filter((p) => ((p.path === kept && p.path === app.chosen) || (p.archived ? archived : (removed || !p.gone || p.problems.length) && (only === 'all' || p.problems.length || p.moved?.length)))
     && `${own(p.path)} ${relation(p.path)} ${p.path} ${p.ecosystems.join(' ')}`.toLowerCase().includes(search.trim().toLowerCase())));
   /** Every project, followed by its worktrees and scratch folders. */
   const rows = $derived.by(() => {
@@ -74,6 +75,12 @@
     const part_of = part === 'all' ? '' : part;
     if (await act('Saved', 'name-project', { path: editing, name: title, ...(part_of !== (known(editing)?.part_of ?? '') && { part_of }) })) editing = '';
   }
+  /** A part of an archived project is archived with it, so only that project can bring it back. */
+  const withOwner = (path: string) => { const of = known(path)?.part_of; return !!of && !!known(of)?.archived; };
+  async function archive(path: string, on: boolean) {
+    hold();
+    await act(on ? 'Archived. Its packages are left out unless you ask for them.' : 'No longer archived', 'archive-project', { path, on });
+  }
   /** What a project can belong to: every other one that does not belong to something itself. */
   const owners = $derived([...new Set([...(projects ?? []).map((p) => p.path), ...(app.data?.folders ?? []).map((f) => f.part_of)])]
     .filter((p) => p && p !== editing && !known(p)?.part_of).map((p) => ({ id: p, name: own(p), note: home(p) })));
@@ -82,6 +89,11 @@
 
 {#snippet fix(problems: Problem[])}
   <Level level={worst(problems)} title={split(problems)}>{problems.length} to fix<span class="vh">: {split(problems)}</span></Level>
+{/snippet}
+
+{#snippet hidden()}
+  {#if gone}<button class="btn sm ghost" onclick={() => (removed = !removed)}>{removed ? 'Hide' : 'Show'} {plural(gone, 'deleted folder')}</button>{/if}
+  {#if aside}<button class="btn sm ghost" onclick={() => (archived = !archived)}>{archived ? 'Hide' : 'Show'} {aside.toLocaleString('en-US')} archived</button>{/if}
 {/snippet}
 
 <div class="head"><div><h1>Projects</h1><p class="lead">Which project uses what, and what to fix first.</p></div></div>
@@ -99,12 +111,12 @@
     <div><div class="card list" role="listbox" tabindex="-1" aria-label="Projects" bind:this={list} onkeydown={arrows}>
       {#each rows as { p, inner } (p.path)}
         <button class="row" class:inner role="option" aria-selected={p === current} tabindex={p === current ? 0 : -1} onclick={() => (app.chosen = p.path)}>
-          <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small><small>{p.gone ? deleted(p) : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
+          <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small><small>{p.archived ? 'Archived' : p.gone ? deleted(p) : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
           {#if p.moved?.length}<span class="st held">Moved</span>{/if}
           {#if p.problems.length}{@render fix(p.problems)}{/if}
         </button>
       {/each}
-    </div>{#if gone}<button class="btn sm ghost" onclick={() => (removed = !removed)}>{removed ? 'Hide' : 'Show'} {plural(gone, 'deleted folder')}</button>{/if}</div>
+    </div>{@render hidden()}</div>
     {#key current.path}<div class="detail">
       {#if editing === current.path}
         <form class="card naming" onsubmit={(e) => { e.preventDefault(); void save(); }}>
@@ -118,7 +130,7 @@
       {/if}
       <p class="lead path">{home(current.path)}</p>
       {#if relation(current.path)}<p class="key">{relation(current.path)}</p>{/if}
-      <div class="acts" style="margin:14px 0 22px; align-items:center"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, 'package')}</button>{#if current.problems.length}{@render fix(current.problems)}{/if}</div>
+      <div class="acts" style="margin:14px 0 22px; align-items:center"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, 'package')}</button>{#if !withOwner(current.path)}<button class="btn sm ghost" title={current.archived ? 'Show it and its packages again' : 'You are done with it: leave it and its packages out of the lists'} onclick={() => archive(current.path, !current.archived)}>{current.archived ? 'Unarchive' : 'Archive'}</button>{/if}{#if current.problems.length}{@render fix(current.problems)}{/if}</div>
       {#if current.moved?.length}
         <section class="sec">
           <header><h3>Versions that moved</h3></header>
@@ -133,5 +145,5 @@
     </div>{/key}
   </div>
 {:else if projects}
-  <div class="card"><p class="empty">{projects.length ? 'No project fits.' : 'Projects show up here after their first download.'}</p></div>{#if gone && !removed}<button class="btn sm ghost" onclick={() => (removed = true)}>Show {plural(gone, 'deleted folder')}</button>{/if}
+  <div class="card"><p class="empty">{projects.length ? 'No project fits.' : 'Projects show up here after their first download.'}</p></div>{@render hidden()}
 {/if}
