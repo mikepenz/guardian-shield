@@ -59,9 +59,10 @@ impl Upstream {
             .pool_timer(TokioTimer::new())
             .timer(TokioTimer::new())
             .pool_idle_timeout(Duration::from_secs(60))
-            // Room for many downloads at once on one connection.
+            // Room for many downloads at once on one connection. Each holds at most its own window, so that a few that
+            // nobody reads cannot stop all the others.
             .http2_initial_stream_window_size(2 << 20)
-            .http2_initial_connection_window_size(8 << 20)
+            .http2_initial_connection_window_size(1 << 30)
             .http2_keep_alive_interval(Duration::from_secs(20))
             .build(connector);
         Self(client, own)

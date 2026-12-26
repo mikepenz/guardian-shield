@@ -1,6 +1,6 @@
 # Plan: a mode without a system certificate
 
-A proposal from 2026-12-26. The mode is not built. "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
+A proposal from 2026-12-26. The server itself exists (`crates/guardian-proxy/src/local.rs`), for npm, PyPI and Cargo, with HTTPS or plain HTTP. The service does not start it yet, so the mode cannot be turned on. "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
 
 ## The idea
 
@@ -27,7 +27,7 @@ Over plain HTTP a tool cannot tell who answers. Whoever gets the port can hand i
 
 **Proposal:** build both on the same server, make HTTPS the default, and offer plain HTTP as "no certificate at all" behind a confirmation. The certificate code exists: `Authority::open` already makes a root that is thrown away and certificates for IP addresses. Where a tool's certificate file replaces all others (Java, Node, uv), we write the roots of this Mac, company ones included, plus ours, as `java-trust.jks` does today.
 
-The root of the mirror needs no name constraints: macOS does not trust it and its key is thrown away. That matters, since Xcode's Python cannot read limits on addresses (see the [threat model](threat-model.md)). Switching modes removes the old root, its trust and `leaves.pem`.
+The root of the mirror has no name constraints: macOS does not trust it and its key is thrown away. That matters, since Xcode's Python refuses limits on addresses (tested). Switching modes removes the old root, its trust and `leaves.pem`.
 
 ## The server
 
@@ -38,7 +38,7 @@ The root of the mirror needs no name constraints: macOS does not trust it and it
 - **Only this Mac.** Accept loopback peers only. Require `Host: 127.0.0.1:PORT` (against DNS rebinding), and refuse requests that carry `Origin` or `Sec-Fetch-Site`, so that web pages get nothing. Loopback means anything that can reach loopback: `ssh -R`, a local proxy or a sandboxed program allowed only local connections would get to the registries through us.
 - **Reading only.** Accept `GET` and `HEAD`, plus the one `POST` that `npm audit` needs. Today the engine sends any method, body and `Authorization` on to the registry, which must not carry over. Over HTTP, drop `Authorization`.
 - **No way out through the path.** Match whole prefix segments of the raw path, require the rest to start with `/`, and build the upstream address from its parts. Today it is one string, `https://{host}{path}`, so a sloppy prefix cut could name another host.
-- **Limits.** Today only root's extension connects, and there are no caps. Add caps for all and for each user, time limits for idle connections, and a higher file limit for the service (macOS gives it 256), so that a local program cannot stall it.
+- **Limits.** Today only root's extension connects, and there are no caps. The server has a cap for all, closes connections that are silent or take nothing, and closes old ones with their next answer. Still to do with the service: a cap for each user, without which one program can take most places, and a higher file limit (macOS gives it 256).
 - **Who asks:** the process at the other end of a connection can be found with `proc_pidfdinfo`. That is good enough to name a project in the history, not to permit anything.
 - **Paths:** one prefix for each registry (`/npm/`, `/pypi/`, `/cargo/`, `/maven/central/`, ...). Each ecosystem module declares its own prefixes; a small front turns a prefix into the `Site` that the engine already takes.
 - **Links in listings** must lead back to us in the first version already, or tools download around the mirror and are refused. Cargo's `config.json` is a constant that names `static.crates.io`, and PyPI listings name `files.pythonhosted.org`. npm is the exception: it wants the public address. Links are written when a listing is handed out, not in the cache that both modes share.
@@ -131,12 +131,25 @@ The keys for the ten years are in `leaves.pem`, readable by root only. Someone w
 2. Is it acceptable that unsupported tools cannot reach the registries until you let them through?
 3. Is serving other machines wanted at all, given that it needs HTTPS and a token?
 
+## Tried
+
+On 2026-12-26 with the server run alone, downloading only:
+
+| Tool | HTTPS with a certificate file | Plain HTTP |
+|---|---|---|
+| npm 11.21.3, `cafile` | works | works |
+| pip 21.2.4 of Xcode, `--cert` | works | works |
+| uv 0.14.0, `SSL_CERT_FILE` | works | works |
+| Cargo 1.100.1, `http.cainfo` | works, `Cargo.lock` keeps crates.io | works |
+| Apple's `curl`, `--cacert` | works, and fails without the file | works |
+
+npm, pip, uv and Cargo send requests for `127.0.0.1` to the proxy named in `HTTP_PROXY` or `HTTPS_PROXY`. With `NO_PROXY=127.0.0.1` they work again, so the tool settings have to exclude it.
+
 ## Not verified
 
 - launchd keeps the sockets through a crash and `kickstart -k`; what it does if the port is taken when the job loads.
 - Binding beside our sockets as another user (from XNU source of macOS 26, not of 27).
-- uv, Homebrew, Bundler, Apple's `curl` and Xcode's Python accept a certificate for `127.0.0.1` from a file, without the keychain.
-- Whether tools send `127.0.0.1` through `HTTP_PROXY`.
+- Homebrew, Bundler, Maven and Gradle accept a certificate for `127.0.0.1` from a file, without the keychain.
 - pnpm and Yarn 2+ lockfiles stay unchanged when listings link to us.
 - What a blocked connection looks like to each tool, since no message can be sent inside it.
 - A root service can use a Secure Enclave key before anyone has logged in.

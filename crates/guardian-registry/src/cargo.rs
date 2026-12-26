@@ -2,7 +2,11 @@
 
 mod repositories;
 
-use crate::{Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Read, Registry, Release, Request, text};
+use crate::{
+    Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Read, Registry, Release, Request,
+    json::{self, Entries, Writer},
+    text,
+};
 use serde::Deserialize;
 use std::{borrow::Cow, cmp::Ordering};
 
@@ -131,6 +135,26 @@ impl Ecosystem for Cargo {
                 .replace("{prefix}", &prefix(name)?)
                 .replace("{lowerprefix}", &prefix(&name.to_ascii_lowercase())?),
         )
+    }
+
+    fn mounts(&self) -> &'static [(&'static str, &'static str)] {
+        &[("_cargo", "index.crates.io"), ("_crates", "static.crates.io")]
+    }
+    /// Only the index says where the files are, in its `config.json`.
+    fn relink(&self, body: &[u8], link: &dyn Fn(&str) -> Option<String>) -> Option<Vec<u8>> {
+        let doc = Entries::parse(body)?;
+        let dl = link(&json::string(doc.get("dl")?)?)?;
+        let mut out = Vec::with_capacity(body.len() + dl.len());
+        let mut w = Writer::open(&mut out);
+        for (key, value) in &doc.0 {
+            if key == "dl" {
+                serde_json::to_writer(w.key(key), &dl).ok()?;
+            } else {
+                w.raw(key, value);
+            }
+        }
+        w.close();
+        Some(out)
     }
 
     fn constant(&self, host: &str, path: &str) -> Option<&'static str> {

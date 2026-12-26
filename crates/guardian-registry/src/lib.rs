@@ -121,6 +121,22 @@ pub trait Ecosystem: Sync {
         None
     }
 
+    /// Where our own server on this Mac has these hosts, for tools that are told to use it: the start of the path, and the
+    /// host. A start begins with `_`, which no npm package does, or is empty for the one ecosystem that has the rest.
+    /// Nothing for an ecosystem that this server does not serve yet.
+    fn mounts(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
+    }
+    /// A document of the public registry with its links moved. `link` says where an address has moved to, and nothing for
+    /// one that stays. `None` leaves the document as it is.
+    fn relink(&self, _body: &[u8], _link: &dyn Fn(&str) -> Option<String>) -> Option<Vec<u8>> {
+        None
+    }
+    /// Whether a `POST` to this path only asks something, such as which packages have known problems.
+    fn only_asks(&self, _path: &str) -> bool {
+        false
+    }
+
     /// Registries that a mirror can stand in for.
     fn registries(&self) -> &'static [Registry];
     /// Path below the address of a mirror, for a raw path of the public registry. `None` stays with the public one.
@@ -516,6 +532,39 @@ mod tests {
             assert!(page(e.id(), "a?b#c\"<", "1").starts_with("https://"));
             assert!(!page(e.id(), "a?b\"<", "1").contains(['?', '"', '<']));
         }
+    }
+
+    #[test]
+    fn each_part_of_our_own_server_has_one_owner() {
+        let mut starts = HashSet::new();
+        for e in ALL {
+            for (start, host) in e.mounts() {
+                assert!(starts.insert(*start), "{start} is taken twice");
+                assert!(e.hosts().contains(host), "{host} is not of {}", e.id());
+                assert!(start.is_empty() || (start.starts_with('_') && !start.contains('/')), "{start}");
+            }
+        }
+    }
+
+    #[test]
+    fn links_move_where_a_document_has_them() {
+        let link = |url: &str| url.strip_prefix("https://").map(|rest| format!("here/{rest}"));
+        let moved = |id: &str, body: &str| by_id(id).unwrap().relink(body.as_bytes(), &link).map(|b| String::from_utf8(b).unwrap());
+        assert_eq!(
+            moved("cargo", r#"{"dl":"https://static.crates.io/crates","api":"https://crates.io"}"#).unwrap(),
+            r#"{"dl":"here/static.crates.io/crates","api":"https://crates.io"}"#,
+            "only the address of the files"
+        );
+        assert_eq!(
+            moved(
+                "pypi",
+                r#"{"name":"a","files":[{"filename":"a-1.tar.gz","url":"https://files.pythonhosted.org/a-1.tar.gz","hashes":{}},{"url":"a-2.tar.gz"}]}"#
+            )
+            .unwrap(),
+            r#"{"name":"a","files":[{"filename":"a-1.tar.gz","url":"here/files.pythonhosted.org/a-1.tar.gz","hashes":{}},{"url":"a-2.tar.gz"}]}"#
+        );
+        assert_eq!(moved("npm", r#"{"versions":{}}"#), None, "npm wants the public address");
+        assert_eq!(moved("pypi", "not a listing"), None);
     }
 
     #[test]

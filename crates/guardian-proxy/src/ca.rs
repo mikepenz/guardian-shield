@@ -54,8 +54,18 @@ impl Authority {
     /// Loads the certificates from `dir`, or creates them when there are none for exactly these hosts. `name` tells
     /// several of them apart, for people and for programs.
     pub fn open(dir: &Path, name: &str, hosts: &[&str]) -> Result<Self, Error> {
-        if !Self::is_for(dir, name, hosts) {
-            Self::make(dir, name, hosts)?;
+        Self::open_as(dir, name, hosts, Limit::ToHosts)
+    }
+
+    /// Like [`Self::open`], for a root that macOS is never told to trust, only single tools. Its limit to these hosts
+    /// would add little, since its key is gone as well, and some tools refuse a limit on addresses.
+    pub fn open_for_tools(dir: &Path, name: &str, hosts: &[&str]) -> Result<Self, Error> {
+        Self::open_as(dir, name, hosts, Limit::None)
+    }
+
+    fn open_as(dir: &Path, name: &str, hosts: &[&str], limit: Limit) -> Result<Self, Error> {
+        if !Self::made_for(dir, name, hosts, limit) {
+            Self::make(dir, name, hosts, limit)?;
         }
         // Also for keys from before this was done.
         if let Err(e) = backup::exclude(&dir.join(LEAVES)) {
@@ -64,8 +74,8 @@ impl Authority {
         Self::load(fs::read_to_string(dir.join(ROOT))?, &fs::read_to_string(dir.join(LEAVES))?)
     }
 
-    fn make(dir: &Path, name: &str, hosts: &[&str]) -> Result<(), Error> {
-        let (root_pem, leaves) = create(name, hosts, SystemTime::now())?;
+    fn make(dir: &Path, name: &str, hosts: &[&str], limit: Limit) -> Result<(), Error> {
+        let (root_pem, leaves) = create(name, hosts, SystemTime::now(), limit)?;
         fs::create_dir_all(dir)?;
         for file in EARLIER {
             if let Err(e) = fs::remove_file(dir.join(file))
@@ -83,13 +93,18 @@ impl Authority {
         };
         write(LEAVES, &leaves, 0o600)?;
         write(ROOT, &root_pem, 0o644)?;
-        write("hosts", &wanted(name, hosts), 0o644)?;
+        write("hosts", &wanted(name, hosts, limit), 0o644)?;
         Ok(())
     }
 
     /// Whether `dir` already has the certificates for exactly these hosts.
     pub fn is_for(dir: &Path, name: &str, hosts: &[&str]) -> bool {
-        fs::read_to_string(dir.join("hosts")).is_ok_and(|l| l == wanted(name, hosts)) && [ROOT, LEAVES].iter().all(|f| dir.join(f).exists())
+        Self::made_for(dir, name, hosts, Limit::ToHosts)
+    }
+
+    fn made_for(dir: &Path, name: &str, hosts: &[&str], limit: Limit) -> bool {
+        let same = fs::read_to_string(dir.join("hosts")).is_ok_and(|l| l == wanted(name, hosts, limit));
+        same && [ROOT, LEAVES].iter().all(|f| dir.join(f).exists())
     }
 
     fn load(root_pem: String, leaves: &str) -> Result<Self, Error> {
@@ -183,19 +198,30 @@ fn only(hosts: &[&str]) -> NameConstraints {
 }
 
 /// What the certificates were made for.
-fn wanted(name: &str, hosts: &[&str]) -> String {
-    format!("{name}\n{}\n{LIMITS}", hosts.join("\n"))
+fn wanted(name: &str, hosts: &[&str], limit: Limit) -> String {
+    let limits = match limit {
+        Limit::ToHosts => LIMITS,
+        Limit::None => "no key that signs, for single tools",
+    };
+    format!("{name}\n{}\n{limits}", hosts.join("\n"))
+}
+
+/// Whether a root says for which servers it counts.
+#[derive(Clone, Copy)]
+enum Limit {
+    ToHosts,
+    None,
 }
 
 /// How the certificates are limited. When it changes, old ones are replaced.
 const LIMITS: &str = "no key that signs";
 
 /// The root certificate and the text with everything it signed. Its key ends here.
-fn create(name: &str, hosts: &[&str], now: SystemTime) -> Result<(String, String), Error> {
+fn create(name: &str, hosts: &[&str], now: SystemTime, limit: Limit) -> Result<(String, String), Error> {
     let mut root = params(&format!("{name} (this Mac only)"), now, now + YEARS * YEAR);
     root.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     root.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-    root.name_constraints = Some(only(hosts));
+    root.name_constraints = matches!(limit, Limit::ToHosts).then(|| only(hosts));
     let key = KeyPair::generate()?;
     let root_pem = root.self_signed(&key)?.pem();
     let root = Issuer::new(root, key);
@@ -234,7 +260,7 @@ mod tests {
     #[test]
     fn there_is_a_certificate_for_every_day_of_ten_years() {
         let now = SystemTime::now();
-        let (root, text) = create("T", &["a.test", "10.0.0.1"], now).unwrap();
+        let (root, text) = create("T", &["a.test", "10.0.0.1"], now, Limit::ToHosts).unwrap();
         let leaves = Leaves::read(&root, &text).unwrap();
         for day in 0..=YEARS * 365 {
             let at = now + day * DAY;

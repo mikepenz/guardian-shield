@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use guardian_core::{DAY, Store, advisory, policy::Approval};
-use guardian_proxy::{Authority, Engine, Mirror, Upstream, body::Body, engine::Unknown, now, server, site::Own};
+use guardian_proxy::{Authority, Engine, Mirror, Upstream, body::Body, engine::Unknown, local, now, server, site::Own};
 use http::{Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use hyper_util::{rt::TokioExecutor, rt::TokioIo, server::conn::auto};
@@ -1314,4 +1314,182 @@ fn the_keys_stay_out_of_backups() {
     assert!(status.success() && !marked("leaves.pem"));
     Authority::open(dir.path(), "Own", &["a.test"]).unwrap();
     assert!(marked("leaves.pem"));
+}
+
+/// The server for tools on this Mac, before the same fake registry.
+async fn local_server(s: &Setup, tls: bool) -> (String, Upstream) {
+    let authority = tls.then(|| local::certificate(&s.dir.path().join("local")).unwrap());
+    let server = local::Local::new(s.engine.clone(), authority.as_ref());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(server.serve(listener, |_, _| Arc::new(Unknown)));
+    let roots = authority.as_ref().map_or_else(RootCertStore::empty, |a| trust(&a.root_pem));
+    (address.to_string(), Upstream::fixed(roots, HashMap::new()).unwrap())
+}
+
+/// Sends one request as it is written, and returns the whole answer.
+async fn raw(address: &str, request: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    stream.write_all(request.replace("HERE", address).as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.unwrap();
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+fn status(answer: &str) -> u16 {
+    answer.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tool_that_asks_our_server_gets_checked_packages() {
+    let s = setup().await;
+    npm(&s.registry, "a", &[("1.0.0", 30 * DAY), ("1.1.0", DAY)], &[]);
+    let (address, client) = local_server(&s, true).await;
+    let get = |path: &'static str| {
+        let request = Request::get(format!("https://{address}{path}")).header("host", &address).body(Body::Empty).unwrap();
+        let client = client.clone();
+        async move {
+            let response = client.send(request).await.unwrap();
+            (response.status(), response.into_body().collect().await.unwrap().to_bytes())
+        }
+    };
+    let (found, listing) = get("/a").await;
+    assert_eq!(found, StatusCode::OK);
+    let listing: serde_json::Value = serde_json::from_slice(&listing).unwrap();
+    assert_eq!(listing["versions"].as_object().unwrap().len(), 1, "the new version waits");
+    assert_eq!(get("/a/-/a-1.0.0.tgz").await, (StatusCode::OK, Bytes::from("a@1.0.0")));
+    assert_eq!(get("/a/-/a-1.1.0.tgz").await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn links_lead_back_to_our_server() {
+    let s = setup().await;
+    let file = "my_pkg-1.0-py3-none-any.whl";
+    let doc = serde_json::json!({"name": "my-pkg", "files": [{"filename": file,
+        "url": format!("https://files.pythonhosted.org/packages/{file}"), "upload-time": iso(now() - 30 * DAY),
+        "hashes": {"sha256": sha(&aws_lc_rs::digest::SHA256, b"wheel").iter().map(|b| format!("{b:02x}")).collect::<String>()}}]});
+    s.registry.put("pypi.org/simple/my-pkg/", &[], doc.to_string());
+    s.registry.put(&format!("files.pythonhosted.org/packages/{file}"), &[], "wheel");
+    let (address, _) = local_server(&s, false).await;
+    let get = |path: &str, more: &str| {
+        let request = format!("GET {path} HTTP/1.1\r\nHost: HERE\r\n{more}Connection: close\r\n\r\n");
+        let address = address.clone();
+        async move { raw(&address, &request).await }
+    };
+    let moved = format!("http://{address}/_pypi-files/packages/{file}");
+    for accept in ["application/vnd.pypi.simple.v1+json", "text/html"] {
+        let listing = get("/_pypi/simple/my-pkg/", &format!("Accept: {accept}\r\n")).await;
+        assert!(listing.contains(&moved) && !listing.contains("files.pythonhosted.org"), "{listing}");
+    }
+    assert!(get(&format!("/_pypi-files/packages/{file}"), "").await.ends_with("wheel"));
+    let config = get("/_cargo/config.json", "").await;
+    assert!(config.contains(&format!(r#""dl":"http://{address}/_crates/crates""#)), "{config}");
+    // The listing that other tools get is unchanged.
+    let kept = self::get(&s.client, "pypi.org/simple/my-pkg/", &[("accept", "application/vnd.pypi.simple.v1+json")]).await.2.unwrap();
+    assert!(String::from_utf8_lossy(&kept).contains("https://files.pythonhosted.org/"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn our_server_answers_only_tools_of_this_mac_that_read() {
+    let s = setup().await;
+    npm(&s.registry, "a", &[("1.0.0", 30 * DAY)], &[]);
+    s.registry.put(&format!("{NPM}/-/npm/v1/security/advisories/bulk"), &[], "{}");
+    let (address, _) = local_server(&s, false).await;
+    let ask = |line: &str, host: &str, more: &str| {
+        let request = format!("{line} HTTP/1.1\r\nHost: {host}\r\n{more}Content-Length: 0\r\nConnection: close\r\n\r\n");
+        let address = address.clone();
+        async move { status(&raw(&address, &request).await) }
+    };
+    let port = address.rsplit(':').next().unwrap();
+    assert_eq!(ask("GET /a", "HERE", "").await, 200);
+    for host in [&format!("localhost:{port}"), &format!("evil.test:{port}"), "127.0.0.1", "registry.npmjs.org"] {
+        assert_eq!(ask("GET /a", host, "").await, 421, "{host}");
+    }
+    assert_eq!(ask("GET http://evil.test/a", "HERE", "").await, 421);
+    for header in ["Origin: http://evil.test\r\n", "Sec-Fetch-Site: cross-site\r\n"] {
+        assert_eq!(ask("GET /a", "HERE", header).await, 403, "{header}");
+    }
+    s.registry.asked();
+    for line in ["PUT /a", "DELETE /a", "POST /a", "POST /_pypi/legacy/", "OPTIONS /a"] {
+        assert_eq!(ask(line, "HERE", "").await, 405, "{line}");
+    }
+    for line in ["GET /_nothing/a", "GET //evil.test/a", "GET /_pypi//evil.test/"] {
+        assert_eq!(ask(line, "HERE", "").await, 404, "{line}");
+    }
+    assert_eq!(s.registry.asked(), [""; 0], "none of this went further");
+    assert_eq!(ask("POST /-/npm/v1/security/advisories/bulk", "HERE", "").await, 200, "npm audit only asks");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_dropped_without_encryption() {
+    let s = setup().await;
+    npm(&s.registry, "a", &[("1.0.0", 30 * DAY)], &[("private", String::new())]);
+    let (address, _) = local_server(&s, false).await;
+    let request = "GET /a HTTP/1.1\r\nHost: HERE\r\nAuthorization: Bearer secret\r\nConnection: close\r\n\r\n";
+    assert_eq!(status(&raw(&address, request).await), 404);
+    assert!(s.registry.asked().iter().all(|r| !r.contains("+token")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn our_server_closes_idle_connections_and_stays_on_this_mac() {
+    let s = setup().await;
+    let server = local::Local::new(s.engine.clone(), None).patience(std::time::Duration::from_millis(100));
+    let open = TcpListener::bind("0.0.0.0:0").await.unwrap();
+    assert!(server.clone().serve(open, |_, _| Arc::new(Unknown)).await.is_err());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(server.serve(listener, |_, _| Arc::new(Unknown)));
+    let silent = tokio::time::timeout(std::time::Duration::from_secs(5), raw(&address, ""));
+    assert!(silent.await.is_ok(), "a silent connection is not kept");
+}
+
+#[tokio::test]
+async fn the_certificate_of_our_own_server_is_for_this_mac() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = local::certificate(dir.path()).unwrap();
+    for name in local::ADDRESSES {
+        assert!(accepts(&authority, name).await, "{name}");
+    }
+    for name in [NPM, "127.0.0.2", "localhost"] {
+        assert!(!accepts(&authority, name).await, "{name}");
+    }
+    // Xcode's Python refuses a root that limits addresses.
+    let root = CertificateDer::from_pem_slice(authority.root_pem.as_bytes()).unwrap();
+    assert!(!root.windows(5).any(|w| w == [6, 3, 0x55, 0x1d, 0x1e]), "no name constraints");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn our_server_gives_up_on_who_takes_nothing_and_keeps_nobody_for_good() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let s = setup().await;
+    let large = 32 << 20;
+    s.registry.put(&format!("{NPM}/-/large"), &[], vec![7u8; large]);
+    let server = local::Local::new(s.engine.clone(), None).patience(std::time::Duration::from_millis(200));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(server.serve(listener, |_, _| Arc::new(Unknown)));
+    let ask = |path: &str| format!("GET {path} HTTP/1.1\r\nHost: {address}\r\n\r\n");
+
+    let mut slow = tokio::net::TcpStream::connect(&address).await.unwrap();
+    slow.write_all(ask("/-/large").as_bytes()).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let mut got = Vec::new();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), slow.read_to_end(&mut got)).await.expect("closed");
+    assert!(got.len() < large, "{} bytes of {large}", got.len());
+
+    // Someone who asks again and again, before the time for silence is over.
+    let mut busy = tokio::net::TcpStream::connect(&address).await.unwrap();
+    let mut answer = [0; 4096];
+    let told = async {
+        loop {
+            busy.write_all(ask(guardian_proxy::engine::HEALTH).as_bytes()).await.unwrap();
+            let n = busy.read(&mut answer).await.unwrap();
+            if String::from_utf8_lossy(&answer[..n]).contains("connection: close") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), told).await.expect("told to close");
 }

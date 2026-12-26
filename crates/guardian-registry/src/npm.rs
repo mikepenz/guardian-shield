@@ -70,7 +70,8 @@ impl Ecosystem for Npm {
         }
         if rest.is_empty() && !path.ends_with('/') && (!package.starts_with('@') || package.contains('/')) {
             Request::Listing { package: package.into(), checksum: None }
-        } else if path.ends_with(".tgz") {
+        // The registry answers `name/` with the listing as well, which would pass with every version.
+        } else if path.ends_with(".tgz") || (rest.is_empty() && path.ends_with('/')) {
             Request::Unrecognized
         } else {
             Request::Other
@@ -164,6 +165,16 @@ impl Ecosystem for Npm {
 
     fn registries(&self) -> &'static [Registry] {
         &[Registry { name: "npm", hosts: &["registry.npmjs.org"] }]
+    }
+
+    // At the root, since npm replaces the public address in a lockfile with the whole address of its registry, and some of
+    // its parts drop a path. Listings keep the public links, which is also what lockfiles get.
+    fn mounts(&self) -> &'static [(&'static str, &'static str)] {
+        &[("", "registry.npmjs.org")]
+    }
+    // What `npm audit` sends.
+    fn only_asks(&self, path: &str) -> bool {
+        matches!(path, "/-/npm/v1/security/advisories/bulk" | "/-/npm/v1/security/audits/quick")
     }
 
     fn mirror_path(&self, host: &str, path: &str) -> Option<String> {
@@ -297,6 +308,9 @@ mod tests {
         assert_eq!(c("/is-odd/latest"), Request::Other);
         assert_eq!(c("/a/-/b-1.0.0.tgz"), Request::Unrecognized);
         assert_eq!(c("/a/b/c-1.0.0.tgz"), Request::Unrecognized);
+        for listing_in_disguise in ["/is-odd/", "/@babel/core/", "/@babel%2fcore/", "/@babel/"] {
+            assert_eq!(c(listing_in_disguise), Request::Unrecognized, "{listing_in_disguise}");
+        }
     }
 
     #[test]

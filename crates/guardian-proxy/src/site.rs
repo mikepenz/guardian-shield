@@ -19,16 +19,31 @@ pub struct Site {
     /// As it stands in an address, with the port if it is not the usual one.
     pub host: Arc<str>,
     own: Option<Arc<(Own, String)>>,
+    /// The address of our own server, for a tool that asked there. Links in documents have to lead back to it.
+    at: Option<Arc<str>>,
 }
 
 impl Site {
     pub fn public(eco: &'static dyn Ecosystem, host: &'static str) -> Self {
-        Self { eco, host: host.into(), own: None }
+        Self { eco, host: host.into(), own: None, at: None }
+    }
+    /// As asked for at our own server, whose address this is.
+    pub fn at(self, address: &str) -> Self {
+        Self { at: Some(address.into()), ..self }
+    }
+    /// The address of our own server, if that is where was asked.
+    pub fn address(&self) -> Option<&str> {
+        self.at.as_deref()
+    }
+    /// A document as a tool that asked at our own server has to see it, unless it stays as it is.
+    pub fn relink(&self, body: &[u8]) -> Option<Vec<u8>> {
+        let at = self.address()?;
+        self.eco.relink(body, &|url| crate::local::moved(at, url))
     }
     /// Nothing for an ecosystem that we do not know.
     pub fn own(own: Own) -> Option<Self> {
         let (host, source) = (own.address.authority(), own.address.to_string());
-        Some(Self { eco: by_id(&own.ecosystem)?, host: host.into(), own: Some(Arc::new((own, source))) })
+        Some(Self { eco: by_id(&own.ecosystem)?, host: host.into(), own: Some(Arc::new((own, source))), at: None })
     }
 
     pub fn is_own(&self) -> bool {
