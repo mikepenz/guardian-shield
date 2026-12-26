@@ -3,6 +3,9 @@
 
 use crate::{BUNDLE, Rule, block::Block};
 
+mod gradle;
+mod maven;
+
 /// In the folder of the service: what the server shows, for tools.
 const FOLDER: &str = "local";
 
@@ -22,23 +25,31 @@ fn certificates(folder: &std::path::Path, address: &str) -> Option<String> {
     address.starts_with("https:").then(|| folder.join(FOLDER).join(BUNDLE).display().to_string())
 }
 
+/// What a rule sets unless it says otherwise.
+const BASE: Rule = Rule {
+    name: "",
+    block: &SERVER,
+    signs: &[],
+    file: "",
+    instead: None,
+    elsewhere: None,
+    unmarked: &[],
+    section: None,
+    top: false,
+    conflicts: &[],
+    others: &[],
+    lines: |_, _| Vec::new(),
+};
+
+/// Where the server has a host of a registry: the start of the path, without the slash.
+fn start(host: &str) -> Option<&'static str> {
+    guardian_registry::ALL.iter().flat_map(|e| e.mounts()).find(|(_, h)| *h == host).map(|(start, _)| *start)
+}
+
 pub(crate) fn rules(shell: &str) -> Vec<Rule> {
     let profile = if shell.ends_with("bash") { ".bash_profile" } else { ".zshenv" };
-    let rule = Rule {
-        name: "",
-        block: &SERVER,
-        signs: &[],
-        file: "",
-        instead: None,
-        elsewhere: None,
-        unmarked: &[],
-        section: None,
-        top: false,
-        conflicts: &[],
-        others: &[],
-        lines: |_, _| Vec::new(),
-    };
-    vec![
+    let rule = BASE;
+    let mut rules = vec![
         // pnpm and Yarn read this file too. They take the addresses of packages as listed, which are the registry's own,
         // so they are refused until a person lets npm packages go there directly.
         Rule {
@@ -114,7 +125,10 @@ pub(crate) fn rules(shell: &str) -> Vec<Rule> {
             },
             ..rule
         },
-    ]
+    ];
+    rules.extend(maven::rules());
+    rules.extend(gradle::rules());
+    rules
 }
 
 #[cfg(test)]
@@ -289,6 +303,98 @@ mod tests {
         leave(dir.path(), TLS).unwrap();
         let tools = check(dir.path(), "/bin/zsh", Path::new(crate::FOLDER), TLS).unwrap();
         assert!(matches!(tools.iter().find(|t| t.name == "npm").unwrap().state, State::Conflict(_)));
+    }
+
+    /// A home folder with Maven and Gradle in use.
+    fn java_home(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in [".m2", ".gradle"] {
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        for (file, text) in files {
+            fs::create_dir_all(dir.path().join(file).parent().unwrap()).unwrap();
+            fs::write(dir.path().join(file), text).unwrap();
+        }
+        dir
+    }
+    const SETTINGS: &str = ".m2/guardian-shield-settings.xml";
+    const INIT: &str = ".gradle/init.d/guardian-shield.gradle";
+
+    #[test]
+    fn maven_and_gradle_are_sent_to_the_server_and_leaving_takes_it_back() {
+        let own = [
+            (".mavenrc", "MAVEN_OPTS=-Xmx1g\n"),
+            (
+                ".m2/settings.xml",
+                "<settings><mirrors><mirror><id>mine</id><mirrorOf>*</mirrorOf><url>https://nexus.acme.test/</url></mirror></mirrors></settings>\n",
+            ),
+            (".gradle/gradle.properties", "org.gradle.parallel=true\n"),
+            (".gradle/init.d/own.gradle", "allprojects { }\n"),
+        ];
+        let dir = java_home(&own);
+        set_up(dir.path(), TLS);
+        let settings = read(dir.path(), SETTINGS);
+        assert!(settings.starts_with("<!-- Guardian Shield server: start"), "{settings}");
+        assert!(settings.contains("<url>https://127.0.0.1:31999/_maven/maven2/</url>"), "{settings}");
+        assert!(settings.trim_end().ends_with("<!-- Guardian Shield server: end -->"), "{settings}");
+        let rc = read(dir.path(), ".mavenrc");
+        assert!(rc.starts_with("MAVEN_OPTS=-Xmx1g\n"), "what the person wrote stays first: {rc}");
+        assert!(rc.contains("-gs \"$HOME/.m2/guardian-shield-settings.xml\""), "{rc}");
+        // The certificate for Java stays beside it: the server is in the same list.
+        assert!(rc.contains("javax.net.ssl.trustStore=/Library/GuardianShield/java-trust.jks"), "{rc}");
+        let init = read(dir.path(), INIT);
+        assert!(init.contains("def guardianServer = 'https://127.0.0.1:31999'") && init.contains("'dl.google.com': '_google'"), "{init}");
+        let again = check(dir.path(), "/bin/zsh", Path::new(crate::FOLDER), TLS).unwrap();
+        assert!(again.iter().all(|t| t.state == State::Ready), "{again:?}");
+        // From HTTPS to plain, the same files change.
+        set_up(dir.path(), PLAIN);
+        assert!(read(dir.path(), SETTINGS).contains("<url>http://127.0.0.1:31999/_google/dl/android/maven2/</url>"));
+        assert!(read(dir.path(), INIT).contains("def guardianServer = 'http://127.0.0.1:31999'"));
+        assert_eq!(read(dir.path(), ".mavenrc").matches("Guardian Shield server: start").count(), 1);
+        for served in [PLAIN, TLS] {
+            leave(dir.path(), served).unwrap();
+            for (file, text) in own {
+                let now = read(dir.path(), file);
+                // The certificate for Java is not part of the server, and stays until the service goes.
+                assert!(now.starts_with(text) && !now.contains("Guardian Shield server"), "{file}: {now}");
+            }
+            assert!(!dir.path().join(SETTINGS).exists() && !dir.path().join(INIT).exists());
+            assert!(!dir.path().join(".gradle/init.d").join("guardian-shield.gradle").exists());
+            set_up(dir.path(), served);
+        }
+        undo(dir.path(), TLS).unwrap();
+        for (file, text) in own {
+            assert_eq!(read(dir.path(), file), text, "{file}");
+        }
+        assert!(!dir.path().join(SETTINGS).exists() && !dir.path().join(INIT).exists());
+    }
+
+    #[test]
+    fn maven_with_its_own_global_settings_is_not_sent() {
+        for (file, text) in
+            [(".mavenrc", "set -- \"$@\" -gs /company/settings.xml\n"), (".mavenrc", "MAVEN_ARGS=--global-settings=/c.xml\n")]
+        {
+            let dir = java_home(&[(file, text)]);
+            let tools = check(dir.path(), "/bin/zsh", Path::new(crate::FOLDER), TLS).unwrap();
+            let state = |name: &str| tools.iter().find(|t| t.name == name).map(|t| t.state.clone()).unwrap();
+            assert!(matches!(state("Maven server"), State::Conflict(_)), "{text}: {:?}", state("Maven server"));
+        }
+        // A file of that name that is not ours stays as it is.
+        let dir = java_home(&[(SETTINGS, "<settings><offline>true</offline></settings>\n")]);
+        let tools = check(dir.path(), "/bin/zsh", Path::new(crate::FOLDER), TLS).unwrap();
+        assert!(matches!(tools.iter().find(|t| t.name == "Maven server settings").unwrap().state, State::Conflict(_)));
+        // The person's own settings.xml is not read for this: mirrors there come first anyway.
+        let dir =
+            java_home(&[(".m2/settings.xml", "<settings><mirrors><mirror><mirrorOf>central</mirrorOf></mirror></mirrors></settings>")]);
+        let tools = check(dir.path(), "/bin/zsh", Path::new(crate::FOLDER), TLS).unwrap();
+        assert!(tools.iter().filter(|t| t.name.starts_with("Maven server")).all(|t| matches!(t.state, State::Change { .. })));
+    }
+
+    #[test]
+    fn gradle_and_maven_are_left_alone_that_are_not_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        set_up(dir.path(), TLS);
+        assert!(!dir.path().join(".gradle").exists() && !dir.path().join(".m2").exists() && !dir.path().join(".mavenrc").exists());
     }
 
     #[test]

@@ -646,6 +646,7 @@ name = "guardian-setup"
 version = "0.1.2"
 dependencies = [
  "base64",
+ "guardian-registry",
  "libc",
  "tempfile",
 ]
