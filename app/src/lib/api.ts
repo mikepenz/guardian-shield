@@ -54,6 +54,12 @@ export interface Import { folders: string[]; usual: string[]; at: number | null;
 /** A problem that a person marked as not relevant. `from` is the project it was marked in, which also covers what belongs to it. */
 export type Marked = Problem & { reason: string; from: string };
 export interface Project { path: string; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[]; moved?: Version[] }
+/** What comes through right now. `seconds` are the last two minutes, the newest last. `recent` are the latest downloads, the newest first. */
+export interface Live {
+  now: number;
+  seconds: { checked: number; waited: number; blocked: number; bytes: number }[];
+  recent: { n: number; at: number; ecosystem: string; package: string; version: string; result: string; project: string; tool: string; bytes: number }[];
+}
 export interface Statistics {
   now: number; step: 'day' | 'month'; series: { at: string; ecosystem: string; kind: 'checked' | 'waited' | 'blocked'; n: number; bytes?: number }[];
   ecosystems: { id: string; name: string; checked: number; bytes?: number; first: number; held: number; malware: number; problems: number }[];

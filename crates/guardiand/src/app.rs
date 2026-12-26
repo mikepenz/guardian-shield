@@ -39,6 +39,8 @@ enum Command {
     /// From now on, one line whenever something changed.
     Watch,
     Overview,
+    /// What comes through right now, second by second. Asked every second by an open window.
+    Live,
     /// What to notify about since a moment.
     Notices {
         since: i64,
@@ -382,6 +384,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             done
         }
         Command::Overview => overview(store, now),
+        Command::Live => Ok(serde_json::to_value(store.live(now))?),
         Command::Notices { since } => notices(store, since, now),
         Command::Packages { search, ecosystem, project, state } => {
             packages(store, &search, ecosystem.as_deref(), project.as_deref(), &state, now)
@@ -1769,5 +1772,22 @@ mod tests {
         reset_confirmation(&store).unwrap();
         assert_eq!(fingerprints(), Value::Null);
         assert_eq!(run(json!({ "command": "notices", "since": 1 })).unwrap()["confirmation_reset"], true, "the person hears about it");
+    }
+
+    #[test]
+    fn what_comes_through_is_told_at_once_without_waiting_for_the_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        assert!(run(json!({ "command": "live" }))["recent"].as_array().unwrap().is_empty(), "a new Mac");
+        store.record(event("left-pad", "1.3.0", "ok", None));
+        store.record(event("evil", "1.0.0", "malware", None));
+        // Not flushed: the window sees it before it is stored.
+        let live = run(json!({ "command": "live" }));
+        assert_eq!(live["seconds"].as_array().unwrap().len(), 120);
+        assert_eq!(live["recent"][0]["package"], "evil");
+        assert_eq!(live["recent"][1]["package"], "left-pad");
+        let counted = |k: &str| live["seconds"].as_array().unwrap().iter().map(|s| s[k].as_i64().unwrap()).sum::<i64>();
+        assert_eq!((counted("checked"), counted("blocked"), counted("waited")), (1, 1, 0));
     }
 }

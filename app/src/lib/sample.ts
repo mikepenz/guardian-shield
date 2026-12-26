@@ -203,6 +203,14 @@ export function answer(name: string, args: Record<string, any>): unknown {
       if (c.reason !== null) marks.push({ project: c.project, ecosystem: c.ecosystem, package: c.package, advisory: c.advisory, reason: c.reason });
       return { ok: true };
     }
+    case 'live': {
+      // Moves with the clock, like the real one: a download every other second or so.
+      const t = Math.floor(Date.now() / 1000), pick = (v: number) => ((v * 2654435761) >>> 0) % 7;
+      const seconds = Array.from({ length: 120 }, (_, i) => { const k = pick(t - 119 + i); return { checked: k < 3 ? 0 : k, waited: k === 5 ? 1 : 0, blocked: k === 6 && i % 17 === 0 ? 1 : 0, bytes: k < 3 ? 0 : k * 1_400_000 }; });
+      const what = [['npm', 'pebble-colors', '4.1.0', 'ok', 'harbor-web', 'npm'], ['maven', 'io.kestrel:kestrel-compiler', '2.3.0', 'ok', 'lantern-android', 'Gradle'], ['npm', 'left-pad', '2.0.0', 'too-new', 'harbor-web', 'npm'], ['pypi', 'requests', '2.32.0', 'ok', 'tide-api', 'uv'], ['npm', 'evil-pkg', '1.0.0', 'malware', 'harbor-web', 'npm']] as const;
+      const recent = Array.from({ length: 10 }, (_, k) => { const at = t - (t % 2) - 2 * k, w = what[pick(at) % what.length]; return { n: at, at, ecosystem: w[0], package: w[1], version: w[2], result: w[3], project: base + w[4], tool: w[5], bytes: w[3] === 'ok' ? 380_000 + (at % 9) * 210_000 : 0 }; });
+      return { now: t, seconds, recent };
+    }
     case 'statistics': return { now, step: c.days > 90 ? 'month' : 'day', series: Array.from({ length: 30 }, (_, i) => ({ at: c.days > 90 ? day(i * 30).slice(0, 7) : day(i), ecosystem: 'npm', kind: 'checked', n: i % 7 < 2 ? 12 : 200 + ((i * 97) % 260) })).concat([{ at: day(3), ecosystem: 'maven', kind: 'checked', n: 88 }, { at: day(3), ecosystem: 'npm', kind: 'waited', n: 2 }, { at: day(3), ecosystem: 'npm', kind: 'blocked', n: 1 }]),
       ecosystems: PASSING.map(([id, name], i) => ({ id, name, checked: [4120, 1860, 640, 90, 12, 0][i], bytes: [4_810_000_000, 912_000_000, 610_000_000, 74_000_000, 14_000_000, 0][i], first: [210, 96, 40, 9, 5, 0][i], held: [6, 9, 3, 1, 0, 0][i], malware: i === 1 ? 1 : 0, problems: [1, 0, 1, 1, 0, 0][i] })), projects: [{ project: base + 'lantern-android', n: 3180, bytes: 4_810_000_000 }, { project: base + 'harbor-web', n: 1860, bytes: 912_000_000 }],
       traffic: { total: 6_420_000_000, again: 2_150_000_000, since: now - 12 * D, repeated: [

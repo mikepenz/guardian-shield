@@ -253,6 +253,9 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
 .more { display: flex; align-items: center; gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); } .more .m { flex: 1; min-width: 0; } .more b { display: block; font-weight: 500; overflow-wrap: anywhere; } .more small { color: var(--text-3); font-size: 12.5px; }
 
 /* what a bar stands for */
+.live .pulse { display: flex; align-items: flex-end; gap: 2px; height: 64px; border-bottom: 1px solid var(--line-2); } .live .pulse i { flex: 1; min-height: 0; border-radius: 2px 2px 0 0; background: var(--bar); transition: height var(--d-m) var(--out); } .live .pulse i.held { background: var(--warn-mark); } .live .pulse i.bad { background: var(--bad); } .live .pulse i:last-child { background: var(--accent); }
+.live .figs.now { margin: 14px -4px 0; } .live .feed { margin-top: 12px; } .live .feed .row { min-height: 46px; } .live .feed .when { flex: none; width: 64px; text-align: right; color: var(--text-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.skel { min-height: 92px; background: var(--subtle); } .skel.tall { min-height: 190px; }
 .chart { position: relative; } .cols24 { cursor: crosshair; }
 .tip { position: absolute; z-index: 6; bottom: calc(100% - 26px); min-width: 170px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; pointer-events: none; } .tip dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; margin-top: 6px; } .tip dt { color: var(--text-2); } .tip dt.in { padding-left: 10px; color: var(--text-3); } .tip dt.held { color: var(--warn); } .tip dt.bad { color: var(--bad); } .tip dd { text-align: right; font-variant-numeric: tabular-nums; }
 .card:has(.chart) { overflow: visible; }
@@ -292,6 +295,8 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
   .floating[inert] .drawer { animation: away var(--d-s) ease-in forwards; } @keyframes away { to { opacity: 0; transform: translateX(24px); } }
 
   .nav .badge { animation: count var(--d-m) var(--out); } @keyframes count { from { opacity: 0; transform: scale(.6); } }
+  .live .feed .fresh { animation: arrive var(--d-m) var(--out); } .sec.late, .card.late { animation: arrive var(--d-l) var(--out); }
+  .skel { animation: breathe 1.6s ease-in-out infinite; } @keyframes breathe { 50% { opacity: .55; } }
   .figs b { animation: settle var(--d-m) var(--out); } @keyframes settle { from { opacity: 0; transform: translateY(4px); } }
   .rise .track > i, .cols24.rise i { animation: rise var(--d-l) var(--out); } @keyframes rise { from { transform: scaleY(0); } }
   .age .f { animation: grow var(--d-l) var(--out); } @keyframes grow { from { transform: scaleX(0); } }

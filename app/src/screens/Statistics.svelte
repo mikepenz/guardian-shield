@@ -3,6 +3,7 @@
   import { app, go } from '../lib/state.svelte';
   import Icon from '../lib/Icon.svelte';
   import { rise } from '../lib/motion';
+  import Live from '../lib/stats/Live.svelte';
   import Seg from '../lib/Seg.svelte';
   import { date, folder, home, plural, size } from '../lib/text';
 
@@ -11,6 +12,8 @@
   let data = $state<Statistics | null>(earlier);
   /** The period of the figures on screen. They settle in anew when it changes, not when they only count on. */
   let shown = $state(earlier ? 30 : 0);
+  /** Sections that were not there when the screen opened come in with a fade. */
+  const late = !earlier;
   $effect(() => {
     void app.version;
     const wanted = days;
@@ -51,12 +54,16 @@
   <span class="sp"></span>
   <Seg label="Period" value={days} options={RANGES} pick={(d) => { days = d; at = -1; }} />
 </div>
-{#if data}
+<Live />
+{#if !data}
+  <div class="card skel" aria-hidden="true"></div>
+  <section class="sec"><div class="card skel tall" aria-hidden="true"></div></section>
+{:else}
   {@const most = Math.max(1, ...data.ecosystems.map((e) => e.checked))}
-  <div class="card figs">
+  <div class="card figs" class:late>
     {#each [[sum('checked'), 'files checked'], [sum('first'), 'versions used for the first time'], [sum('held'), 'versions had to wait'], [sum('malware'), 'malware blocked']] as [v, name]}<div>{#key shown}<b>{n(v as number)}</b>{/key}<small>{name}</small></div>{/each}
   </div>
-  <section class="sec">
+  <section class="sec" class:late>
     <header><h3>Files checked</h3><span>{data.step === 'month' ? 'Per month' : 'Per day'}</span></header>
     <div class="card pad">
       <div class="chart" onpointerleave={() => (at = -1)} role="presentation">
@@ -81,7 +88,7 @@
       <div class="ends"><span>{bars[0].name}</span><span>{bars.at(-1)!.name}</span></div>
     </div>
   </section>
-  <section class="sec">
+  <section class="sec" class:late>
     <header><h3>By ecosystem</h3></header>
     <div class="card">
       <table>
@@ -96,7 +103,7 @@
   </section>
   {#if data.traffic?.total}
     {@const t = data.traffic}
-    <section class="sec">
+    <section class="sec" class:late>
       <header><h3>Traffic</h3>{#if t.since}<span>Package files, sizes counted since {date(t.since)}</span>{/if}</header>
       <div class="card figs">
         <div><b>{size(t.total)}</b><small>came through</small></div>
@@ -104,7 +111,7 @@
       </div>
     </section>
     {#if t.repeated.length}
-      <section class="sec">
+      <section class="sec" class:late>
         <header><h3>Downloaded again and again</h3><span>A cache that lasts between builds would save this</span></header>
         <div class="card">
           {#each t.repeated as r (`${r.ecosystem} ${r.package} ${r.version} ${r.file}`)}
@@ -118,7 +125,7 @@
     {/if}
   {/if}
   {#if data.projects.length}
-    <section class="sec">
+    <section class="sec" class:late>
       <header><h3>Busiest projects</h3></header>
       <div class="card">{#each data.projects as p}<button class="row" onclick={() => go('packages', '', 'all', 'all', p.project)}><span class="m"><b>{folder(p.project)}</b><small class="path">{home(p.project)}</small></span><span class="num tag">{n(p.n)} files{p.bytes ? `, ${size(p.bytes)}` : ''}</span><Icon name="chev" size={14} tone="dim" /></button>{/each}</div>
     </section>

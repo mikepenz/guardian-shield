@@ -3,6 +3,7 @@
 mod approvals;
 mod commits;
 mod downloads;
+pub mod live;
 mod repositories;
 mod stamps;
 
@@ -75,6 +76,7 @@ pub struct Store {
     read: Mutex<Connection>,
     /// For questions that can take a while, so that none of them makes a decision wait for the one connection above.
     reports: Reports,
+    live: live::Live,
     write: Mutex<Connection>,
     log: Mutex<Option<mpsc::SyncSender<Job>>>,
     logger: Mutex<Option<thread::JoinHandle<()>>>,
@@ -287,6 +289,7 @@ impl Store {
             path: path.to_owned(),
             read: Mutex::new(open(path)?),
             reports: Reports::open(path, REPORTERS)?,
+            live: live::Live::default(),
             write: Mutex::new(write),
             log: Mutex::new(Some(tx)),
             logger: Mutex::new(Some(logger)),
@@ -666,6 +669,7 @@ impl Store {
     }
 
     pub fn record(&self, event: Event) {
+        self.live.note(&event);
         self.send(Job::Event(event));
         self.tell();
     }
@@ -972,6 +976,11 @@ impl Store {
             Ok((r.get(0)?, r.get(1)?, a))
         })?
         .collect()
+    }
+
+    /// What is coming through right now, second by second. Never reads the database.
+    pub fn live(&self, now: i64) -> live::Snapshot {
+        self.live.look(now)
     }
 
     /// Runs a query for reports that has as many words to look for as it needs.
