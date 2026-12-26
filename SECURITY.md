@@ -12,20 +12,20 @@ A good report says what you found, which version or commit it is in, how to repr
 This is a one-person project: I answer as soon as I can, and I will tell you what I decide and when a fix is out.
 If you want to be named in the advisory, say so.
 
-## What counts
+## What to report
 
-Guardian Shield runs a service as root, installs a certificate that your Mac trusts for package registry hosts, and
-decides what may be installed. These are in scope:
+Anything that breaks what Guardian Shield promises. For example:
 
-- a way around a check (a refused package version that gets through, a changed file that is not noticed);
-- anything that lets another program change what is allowed, which should only be possible for the app, with Touch ID;
-- a way to make the service or the network extension do something for a program that is not the app;
-- leaking secrets, tokens or private keys that the app reads, and flaws in how the certificate is made or stored;
-- a flaw in how a release is built, signed or published (see [docs/releasing.md](docs/releasing.md)).
+- a package version or file that should have been refused, but came through;
+- a program other than the app that can change what is allowed;
+- a leak of secrets or keys that the app handles, or a flaw in the certificate it makes for your Mac;
+- a flaw in how a release is built, signed or published.
 
-The [threat model](docs/threat-model.md) says, attacker by attacker, what Guardian Shield defends against and what it
-does not. A case that it says it does not defend against is not a vulnerability, but tell me if you think it should
-be defended.
+Guardian Shield runs a service as root and installs a certificate that your Mac trusts for package registry hosts, so
+a flaw can be serious. If you are not sure whether something counts, report it.
+
+The [threat model](docs/threat-model.md) says what Guardian Shield defends against and what it does not. A case it
+says it does not defend against is not a vulnerability, but tell me if you think it should be.
 
 ## Supported versions
 
