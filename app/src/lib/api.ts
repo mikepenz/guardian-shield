@@ -137,7 +137,24 @@ export async function call<T>(name: string, args: Record<string, unknown> = {}):
   if (preview) return (await import('./sample')).answer(name, args) as T;
   return invoke<T>(name, args);
 }
-export const ask = <T = unknown>(command: string, args: Record<string, unknown> = {}) => call<T>('ask', { command: { command, ...args } });
+/** Questions that only read. What they answered last is shown when a screen is opened again, until the new answer is there. */
+const READS = new Set(['packages', 'projects', 'statistics', 'history']);
+const seen = new Map<string, unknown>();
+const MOST_SEEN = 40;
+const keyOf = (command: string, args: Record<string, unknown>) => `${command} ${JSON.stringify(args)}`;
+/** The last answer to this question, or null if there was none yet. Only for display. Whatever is changed is asked of the service. */
+export const last = <T>(command: string, args: Record<string, unknown> = {}): T | null => (seen.get(keyOf(command, args)) as T | undefined) ?? null;
+export async function ask<T = unknown>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  const answer = await call<T>('ask', { command: { command, ...args } });
+  if (READS.has(command)) {
+    const key = keyOf(command, args);
+    seen.delete(key);
+    seen.set(key, answer);
+    // The oldest goes first, so that searches do not pile up.
+    if (seen.size > MOST_SEEN) seen.delete(seen.keys().next().value!);
+  }
+  return answer;
+}
 export const on = (event: string, f: (payload: unknown) => void) => { if (!preview) void listen(event, (e) => f(e.payload)); };
 
 /** Errors come as short words. These say what to do. */

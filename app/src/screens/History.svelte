@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { ask, explain, type History } from '../lib/api';
+  import { ask, explain, last, type History } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
   import { app } from '../lib/state.svelte';
   import { moment } from '../lib/text';
-  let data = $state<History | null>(null);
+  let data = $state<History | null>(last('history', { days: 365 }));
   let problem = $state('');
   $effect(() => { void app.version; void ask<History>('history', { days: 365 }).then((a) => { data = a; problem = ''; }).catch((e) => (problem = explain(e))); });
   const NAMES: Record<string, string> = {

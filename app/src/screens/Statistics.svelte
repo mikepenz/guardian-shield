@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ask, type Statistics } from '../lib/api';
+  import { ask, last, type Statistics } from '../lib/api';
   import { app, go } from '../lib/state.svelte';
   import Icon from '../lib/Icon.svelte';
   import { rise } from '../lib/motion';
@@ -7,9 +7,10 @@
   import { date, folder, home, plural, size } from '../lib/text';
 
   let days = $state(30);
-  let data = $state<Statistics | null>(null);
+  const earlier = last<Statistics>('statistics', { days: 30 });
+  let data = $state<Statistics | null>(earlier);
   /** The period of the figures on screen. They settle in anew when it changes, not when they only count on. */
-  let shown = $state(0);
+  let shown = $state(earlier ? 30 : 0);
   $effect(() => {
     void app.version;
     const wanted = days;
