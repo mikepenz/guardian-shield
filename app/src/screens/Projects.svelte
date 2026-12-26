@@ -137,7 +137,7 @@
           <header><h3>Versions that moved</h3></header>
           <div class="card">
             {#each current.moved as m (`${m.package} ${m.version}`)}
-              <button class="row" onclick={() => { hold(); app.details = { ...m, project: current!.path }; }}><span class="m"><b><Name text={m.package} /> <span class="tag">{m.version}</span></b><small>Don’t update until its authors explain it</small></span><Icon name="chev" size={14} tone="dim" /></button>
+              <button class="row" onclick={() => { hold(); app.details = { ...m, project: current!.path }; }}><span class="m"><b><Name text={m.package} short /></b><small>{m.version} · Don’t update until its authors explain it</small></span><Icon name="chev" size={14} tone="dim" /></button>
             {/each}
           </div>
         </section>
