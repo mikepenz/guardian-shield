@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import { ask, type Mirror } from '../api';
   import Icon from '../Icon.svelte';
+  import { unfold } from '../motion';
   import { app } from '../state.svelte';
   import MirrorForm from './MirrorForm.svelte';
   import { sentence, signIn } from './mirror';
@@ -42,6 +43,7 @@
         </button>
       {/if}
       {#if used || opened}
+        <div class="reveal" transition:unfold>
         {#each mirrors as m (m.registry)}
           {@const warning = m.url ? warnings[m.registry] : ''}
           <div class="entry">
@@ -62,13 +64,14 @@
           </div>
         {/each}
         <p class="note">A mirror stands in for a public registry. Your tools and projects stay as they are, and all checks still apply.</p>
+        </div>
       {/if}
     </div>
   </section>
 {/if}
 
 <style>
-  .entry + .entry, button.row + .entry { border-top: 1px solid var(--line); }
+  .entry + .entry { border-top: 1px solid var(--line); }
   /* The sign-in goes to its own line as a whole when the address leaves no room. */
   .row .m small.from { display: flex; flex-wrap: wrap; column-gap: 12px; }
   .url { min-width: 0; overflow-wrap: anywhere; color: var(--text-2); }

@@ -2,6 +2,7 @@
   // One question about every kind of package: a switch for all of them, and a list below it for those that differ.
   import type { Choice } from '../api';
   import Icon from '../Icon.svelte';
+  import { unfold } from '../motion';
 
   let { title, text, all, one, every }: { title: string; text: string; all: Choice[]; one: (c: Choice) => unknown; every?: (on: boolean) => unknown } = $props();
   let open = $state(false);
@@ -18,9 +19,11 @@
   <button class="toggle" role="switch" aria-checked={full} aria-label={title} onclick={flip}></button>
 </div>
 {#if open}
+  <div class="reveal" transition:unfold>
   {#each all as c (c.ecosystem)}
     <div class="row sub"><span class="m"><b>{c.name}</b>{#if c.text}<small>{c.text}</small>{/if}</span><button class="toggle" role="switch" aria-checked={c.on} aria-label="{title}: {c.name}" onclick={() => one(c)}></button></div>
   {/each}
+  </div>
 {/if}
 
 <style>

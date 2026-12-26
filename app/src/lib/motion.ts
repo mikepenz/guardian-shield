@@ -1,4 +1,12 @@
 // The few things CSS can't do alone. The motion itself is at the end of app.css.
+import { quintOut } from 'svelte/easing';
+import { slide } from 'svelte/transition';
+
+/** A section that opens and closes grows and shrinks, so what is below it moves instead of jumping. Same time and curve as
+ *  the rest (`--d-m`, `--out`). With reduced motion it is at once. Put it on the one element inside the `{#if}`. */
+export function unfold(node: Element) {
+  return slide(node, { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220, easing: quintOut });
+}
 
 /** Keeps the `.thumb` of a list under its chosen item. It glides when the choice changes, and jumps when only the layout does. */
 export function glide(node: HTMLElement, chosen: string) {
@@ -26,8 +34,13 @@ export function glide(node: HTMLElement, chosen: string) {
   return { destroy() { sizes.disconnect(); changes.disconnect(); } };
 }
 
-/** A new screen starts at its top. */
-export function top(node: HTMLElement) { node.parentElement!.scrollTop = 0; }
+/** A new screen starts at its top, or where it was left when it is the one that its subscreen came back to. */
+export function top(node: HTMLElement, at = 0) {
+  const scroller = node.parentElement!;
+  scroller.scrollTop = at;
+  // The page may not be tall enough yet at this very moment, as fonts and lists settle in the next frame.
+  if (at) requestAnimationFrame(() => { if (scroller.scrollTop !== at) scroller.scrollTop = at; });
+}
 
 const seen = new Set<string>();
 /** The bars of a chart grow the first time it is shown, and not again. */

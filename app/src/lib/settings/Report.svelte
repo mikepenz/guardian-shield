@@ -2,6 +2,7 @@
   // A text for a bug report. It is shown first, since people post such texts in public.
   import { call } from '../api';
   import Icon from '../Icon.svelte';
+  import { unfold } from '../motion';
   import { copy, fail } from '../state.svelte';
   let text = $state(''), busy = $state(false);
   async function make() {
@@ -15,7 +16,7 @@
 <div class="row"><span class="m"><b>Report a problem</b><small>Collects versions, settings and log lines, without names of your projects, packages or servers. Nothing is sent.</small></span>
   <button class="btn sm" aria-expanded={!!text} aria-busy={busy} onclick={make}>{busy ? 'Collecting…' : text ? 'Close' : 'Show report'}</button></div>
 {#if text}
-  <div class="report">
+  <div class="report" transition:unfold>
     <p>Read it before you post it. You can remove whatever you don’t want to share.</p>
     <textarea aria-label="Report" spellcheck="false" bind:value={text}></textarea>
     <button class="btn sm primary" onclick={() => copy(text, 'Report').catch(fail)}><Icon name="copy" size={14} />Copy report</button>

@@ -271,6 +271,8 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
 .toast { max-width: min(560px, 80%); border-radius: 16px; }
 .parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } .parts div { display: grid; gap: 7px; justify-items: start; padding: 14px 16px; box-shadow: -1px 0 var(--line); } .parts small { color: var(--text-3); font-size: 12.5px; } .parts + .row { border-top: 1px solid var(--line); }
 .update { border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); padding: 13px 16px; }
+/* A section that opens: the rows in it are inside one element, which brings its own line. */
+.reveal { display: flow-root; } .row + .reveal { border-top: 1px solid var(--line); } .reveal + .row { border-top: 1px solid var(--line); }
 .row.inner { padding-left: 34px; } .titled { display: flex; align-items: center; gap: 6px; } .naming { display: grid; gap: 14px; padding: 16px; margin-bottom: 14px; overflow: visible; } .path { overflow-wrap: anywhere; }
 .naming .pick { justify-self: start; }
 
@@ -279,6 +281,11 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
 @media (prefers-reduced-motion: no-preference) {
   /* The width is not a transform, but the thumb has nothing in it and nothing around it moves. */
   .thumb.glides { transition: transform var(--d-m) var(--out), width var(--d-m) var(--out); }
+
+  /* Native <details> open with their content growing, where the browser can (the rest opens at once). */
+  :root { interpolate-size: allow-keywords; }
+  details::details-content { block-size: 0; overflow: clip; transition: block-size var(--d-m) var(--out), content-visibility var(--d-m) allow-discrete; }
+  details[open]::details-content { block-size: auto; }
 
   .page { animation: arrive var(--d-m) var(--out); } @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
 

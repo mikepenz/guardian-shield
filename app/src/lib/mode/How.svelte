@@ -2,10 +2,12 @@
   // The choice of how downloads are checked, what it means, and the state of the server on this Mac.
   import type { Settings } from '../api';
   import Icon from '../Icon.svelte';
+  import { unfold } from '../motion';
   import { app, outdated } from '../state.svelte';
   import Direct from './Direct.svelte';
   import { losses, modeOf, served, where } from './mode';
   import { switching, switchTo } from './mode.svelte';
+  import { plural } from '../text';
 
   let { s }: { s: Settings } = $props();
   const setup = $derived(app.setup);
@@ -14,6 +16,8 @@
   const taken = $derived(!!app.data?.status.port_taken);
   const set = $derived(setup?.tools.filter((t) => t.server).map((t) => t.name) ?? []);
   const busy = $derived(switching.busy || app.updating);
+  let showLosses = $state(false);
+  const lost = $derived(losses(mode));
 </script>
 
 {#snippet pick(on: boolean, title: string, text: string, to: 'certificate' | 'local')}
@@ -30,6 +34,16 @@
   <div class="card">
     {@render pick(!local, 'A certificate that macOS trusts', 'Guardian Shield reads what your tools download through a certificate made for this Mac. Every tool works.', 'certificate')}
     {@render pick(local, 'A server on this Mac', 'Your tools are told to ask 127.0.0.1. macOS trusts nothing of ours. Some things stop working.', 'local')}
+    <button class="row" aria-expanded={showLosses} onclick={() => (showLosses = !showLosses)}>
+      <span class="m"><b>{local ? 'What doesn’t work now' : 'What stops working with a server on this Mac'}</b><small>{plural(lost.length + 1, 'thing')}</small></span>
+      <span class="turn" class:open={showLosses}><Icon name="chev" size={15} tone="dim" /></span>
+    </button>
+    {#if showLosses}
+      <div class="reveal" transition:unfold>
+        {#each lost as l (l.id)}<div class="row"><span class="m"><b>{l.title}</b><small>{l.text}</small></span></div>{/each}
+        <div class="row same"><span class="m"><b>Containers</b><small>They are checked as before.</small></span></div>
+      </div>
+    {/if}
   </div>
   {#if local}
     <div class="card status">
@@ -47,11 +61,6 @@
     </div>
     {#if taken}<div class="callout bad" role="alert"><Icon name="warn" /><span>Downloads are at risk. To get another port, switch back to the certificate, then to the server again.</span></div>{/if}
   {/if}
-  <h4 class="label">{local ? 'What doesn’t work now' : 'What stops working with a server on this Mac'}</h4>
-  <div class="card losses">
-    {#each losses(mode) as l (l.id)}<div class="row"><span class="m"><b>{l.title}</b><small>{l.text}</small></span></div>{/each}
-    <div class="row same"><span class="m"><b>Containers</b><small>They are checked as before.</small></span></div>
-  </div>
 </section>
 
 <style>
@@ -62,7 +71,8 @@
   .way.on .dot { border: 5px solid var(--accent); }
   .status { margin-top: 10px; }
   .addr { padding: 1px 7px; border-radius: 6px; background: var(--press); font-weight: 500; }
-  .label { margin: 18px 0 8px; color: var(--text-3); font-size: 12.5px; font-weight: 500; }
+  .turn { display: inline-flex; transition: transform 120ms; }
+  .turn.open { transform: rotate(90deg); }
   .same small { color: var(--text-3); }
   .callout { margin: 10px 0 0; }
 </style>
