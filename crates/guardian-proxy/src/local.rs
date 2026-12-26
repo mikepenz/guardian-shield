@@ -179,7 +179,7 @@ impl Local {
             return plain(StatusCode::FORBIDDEN, "not for web pages");
         }
         let asked = request.uri().path_and_query().map_or("/", |p| p.as_str());
-        let Some((eco, host, path)) = place(asked) else {
+        let Some((eco, host, path)) = place(asked).filter(|(eco, host, path)| eco.offers(host, path)) else {
             return plain(StatusCode::NOT_FOUND, "nothing is here");
         };
         let only_asks = request.method() == Method::POST && eco.only_asks(path.split('?').next().unwrap_or_default());
@@ -201,6 +201,8 @@ impl Local {
         }
         let site = Site::public(eco, host).at(&base);
         let mut response = self.engine.handle(&site, origin, request).await;
+        // We send no cookie to a registry, and what it sets is for its own name, which tools cannot use at this address.
+        response.headers_mut().remove(header::SET_COOKIE);
         // A registry that sends a tool to another of its addresses has to send it here.
         let to = response.headers().get(header::LOCATION).and_then(|l| moved(&base, l.to_str().ok()?));
         if let Some(to) = to.and_then(|t| t.parse().ok()) {
@@ -299,10 +301,21 @@ mod tests {
             ("/pypi", Some(("registry.npmjs.org", "/pypi"))),
             ("/_pypi/simple/a/", Some(("pypi.org", "/simple/a/"))),
             ("/_pypi-files/packages/x", Some(("files.pythonhosted.org", "/packages/x"))),
+            ("/_maven/maven2/org/a/b/1/b-1.pom", Some(("repo.maven.apache.org", "/maven2/org/a/b/1/b-1.pom"))),
+            ("/_repo1/maven2/a/", Some(("repo1.maven.org", "/maven2/a/"))),
+            (
+                "/_google/dl/android/maven2/androidx/core/core/1.0/core-1.0.aar",
+                Some(("dl.google.com", "/dl/android/maven2/androidx/core/core/1.0/core-1.0.aar")),
+            ),
+            ("/_gradle-plugins/m2/a/b/1/b-1.pom", Some(("plugins.gradle.org", "/m2/a/b/1/b-1.pom"))),
             ("/_cargo/config.json", Some(("index.crates.io", "/config.json"))),
             ("/_crates/crates/a/1/download", Some(("static.crates.io", "/crates/a/1/download"))),
             ("/_pypi", None),
             ("/_pypix/simple/", None),
+            ("/_mavenx/maven2/", None),
+            ("/_maven-/maven2/", None),
+            ("/_google@evil.test/", None),
+            ("/_gradle-plugins", None),
             ("/_pypi//evil.test/", None),
             ("/_pypi@evil.test/", None),
             ("/_unknown/a", None),
@@ -311,6 +324,54 @@ mod tests {
         ] {
             assert_eq!(to(asked), expected, "{asked}");
         }
+    }
+
+    #[test]
+    fn google_hands_out_only_its_repository() {
+        let offered = |asked: &str| place(asked).is_some_and(|(eco, host, path)| eco.offers(host, path));
+        for yes in [
+            "/_google/dl/android/maven2/androidx/core/core/1.0/core-1.0.aar",
+            "/_google/dl/android/maven2/androidx/core/core/maven-metadata.xml?x=1",
+            "/_google/android/maven2/androidx/core/core/1.0/core-1.0.pom",
+            "/_maven/maven2/org/a/b/1/b-1.jar",
+            "/_gradle-plugins/m2/a/b/1/b-1.pom",
+            "/lodash",
+        ] {
+            assert!(offered(yes), "{yes}");
+        }
+        for no in [
+            "/_google/chrome/mac/googlechrome.dmg",
+            "/_google/dl/android/studio/ide-zips/1/android-studio.dmg",
+            "/_google/dl/android/maven2",
+            "/_google/dl/android/maven2/../../chrome/mac/x.dmg",
+            "/_google/dl/android/maven2/%2e%2e/%2e%2e/chrome/mac/x.dmg",
+            "/_google/dl/android/maven2%2f../chrome",
+            "/_google/dl/android/maven2//chrome",
+            "/_google/dl/android/maven2/a\\b",
+            "/_google/dl/android/maven2x/a",
+            "/_google/",
+            "/_gradle-plugins/api/plugins",
+            "/_gradle-plugins/plugin/org.x",
+            "/_maven/",
+            "/_maven/index.html",
+            "/_repo1/",
+        ] {
+            assert!(!offered(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn maven_links_move_to_their_own_start() {
+        let here = |url: &str| moved("https://127.0.0.1:1", url);
+        for (url, expected) in [
+            ("https://repo.maven.apache.org/maven2/a/b/1/b-1.pom", "https://127.0.0.1:1/_maven/maven2/a/b/1/b-1.pom"),
+            ("https://repo1.maven.org/maven2/a/", "https://127.0.0.1:1/_repo1/maven2/a/"),
+            ("https://dl.google.com/dl/android/maven2/a/", "https://127.0.0.1:1/_google/dl/android/maven2/a/"),
+            ("https://plugins.gradle.org/m2/a/", "https://127.0.0.1:1/_gradle-plugins/m2/a/"),
+        ] {
+            assert_eq!(here(url).as_deref(), Some(expected), "{url}");
+        }
+        assert_eq!(here("https://repo.maven.apache.org.evil.test/maven2/"), None);
     }
 
     #[test]

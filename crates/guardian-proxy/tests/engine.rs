@@ -1391,6 +1391,81 @@ async fn links_lead_back_to_our_server() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn maven_and_gradle_get_checked_libraries_from_our_server() {
+    let s = setup().await;
+    let (address, _) = local_server(&s, false).await;
+    let get = |path: &str| {
+        let request = format!("GET {path} HTTP/1.1\r\nHost: HERE\r\nConnection: close\r\n\r\n");
+        let address = address.clone();
+        async move { raw(&address, &request).await }
+    };
+    let list = |v: &str| {
+        format!("<metadata><versioning><latest>2.0</latest><release>2.0</release><versions>{v}</versions></versioning></metadata>")
+    };
+    // Central, Google's repository under both of its addresses, and the plugin portal: the same checks as without the server.
+    for (host, from, mount, own) in [
+        ("repo.maven.apache.org", "/maven2", "/_maven/maven2", "org/x/lib"),
+        ("repo1.maven.org", "/maven2", "/_repo1/maven2", "org/x/lib"),
+        ("dl.google.com", "/dl/android/maven2", "/_google/dl/android/maven2", "androidx/x/lib"),
+        ("dl.google.com", "/android/maven2", "/_google/android/maven2", "androidx/x/lib"),
+        ("plugins.gradle.org", "/m2", "/_gradle-plugins/m2", "org/x/lib"),
+    ] {
+        // Google has one repository under two addresses.
+        let from = if from == "/android/maven2" { "/dl/android/maven2" } else { from };
+        let base = format!("{host}{from}/{own}");
+        s.registry.put(&format!("{base}/maven-metadata.xml"), &[], list("<version>1.0</version><version>2.0</version>"));
+        for (v, age) in [("1.0", 30 * DAY), ("2.0", DAY)] {
+            for kind in ["pom", "jar"] {
+                s.registry.put(&format!("{base}/{v}/lib-{v}.{kind}"), &[("last-modified", http_date(now() - age))], format!("{kind} {v}"));
+            }
+        }
+        // The same file twice for the second address of Google, which is rewritten to the first.
+        let listing = get(&format!("{mount}/{own}/maven-metadata.xml")).await;
+        assert_eq!(status(&listing), 200, "{mount}: {listing}");
+        assert!(
+            listing.contains("<version>1.0</version>") && !listing.contains("<version>2.0</version>"),
+            "{mount}: the new version waits: {listing}"
+        );
+        assert_eq!(get(&format!("{mount}/{own}/1.0/lib-1.0.jar")).await.split("\r\n\r\n").last(), Some("jar 1.0"), "{mount}");
+        assert_eq!(status(&get(&format!("{mount}/{own}/2.0/lib-2.0.jar")).await), 403, "{mount}");
+        // A path that leaves the repository does not.
+        assert_eq!(status(&get(&format!("{mount}/{own}/../../../../index.html")).await), 404, "{mount}");
+    }
+    s.registry.put("dl.google.com/chrome/mac/googlechrome.dmg", &[], "chrome");
+    s.registry.put("dl.google.com/dl/android/studio/ide-zips/1/android-studio.dmg", &[], "studio");
+    s.registry.put("plugins.gradle.org/plugin/org.x", &[], "page");
+    s.registry.asked();
+    for path in [
+        "/_google/chrome/mac/googlechrome.dmg",
+        "/_google/dl/android/studio/ide-zips/1/android-studio.dmg",
+        "/_google/dl/android/maven2/../../studio/ide-zips/1/android-studio.dmg",
+        "/_google/dl/android/maven2/%2e%2e/%2e%2e/chrome/mac/googlechrome.dmg",
+        "/_gradle-plugins/plugin/org.x",
+        "/_maven/index.html",
+    ] {
+        assert_eq!(status(&get(path).await), 404, "{path}");
+    }
+    assert_eq!(s.registry.asked(), [""; 0], "nothing but the repositories goes further");
+    // What a registry sets for itself is not passed on.
+    s.registry.put(
+        "repo.maven.apache.org/maven2/archetype-catalog.xml",
+        &[("set-cookie", "__cf_bm=x; Domain=repo.maven.apache.org".into())],
+        "<a/>",
+    );
+    let catalog = get("/_maven/maven2/archetype-catalog.xml").await.to_ascii_lowercase();
+    assert!(catalog.ends_with("<a/>") && !catalog.contains("set-cookie"), "{catalog}");
+    // A known problem is stopped as it is without the server.
+    s.store
+        .update_advisories(&[advisory::parse(
+            br#"{"id":"MAL-9","affected":[{"package":{"ecosystem":"Maven","name":"org.x:lib"},"versions":["1.0"]}]}"#,
+        )
+        .unwrap()])
+        .unwrap();
+    let blocked = get("/_maven/maven2/org/x/lib/1.0/lib-1.0.jar").await;
+    assert!(status(&blocked) >= 400 && !blocked.ends_with("jar 1.0"), "{blocked}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn our_server_answers_only_tools_of_this_mac_that_read() {
     let s = setup().await;
     npm(&s.registry, "a", &[("1.0.0", 30 * DAY)], &[]);
