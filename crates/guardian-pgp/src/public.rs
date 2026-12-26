@@ -7,7 +7,8 @@ use aws_lc_rs::{
     rsa::PublicKeyComponents,
     signature::{self as lc, EcdsaCurve, EcdsaSignatureFormat, EcdsaVerificationAlgorithm, RsaParameters, UnparsedPublicKey},
 };
-use num_bigint::BigUint;
+use crypto_bigint::BoxedUint;
+use dsa::{Components, VerifyingKey, signature::hazmat::PrehashVerifier};
 
 const NIST_P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
 const NIST_P384: &[u8] = &[0x2b, 0x81, 0x04, 0x00, 0x22];
@@ -143,20 +144,19 @@ fn rsa_parameters(hash: HashAlgorithm, bits: u64) -> Result<&'static RsaParamete
     })
 }
 
-/// DSA verification (FIPS 186-4, 4.7), which the crypto library does not offer.
+/// DSA verification (FIPS 186-4, 4.7), which aws-lc-rs does not offer, so it comes from RustCrypto. That takes the
+/// sizes of the standard only: 1024/160, 2048/224, 2048/256 and 3072/256.
 fn dsa(numbers: [&[u8]; 6], digest: &[u8]) -> Result<(), Problem> {
-    let [p, q, g, y, r, s] = numbers.map(BigUint::from_bytes_be);
-    if !matches!(q.bits(), 160 | 224 | 256) {
-        return Err(Problem::Unsupported(Unsupported::KeySize(q.bits())));
+    let [p, q, g, y, r, s] = numbers.map(BoxedUint::from_be_slice_vartime);
+    let bits = q.bit_width_vartime();
+    if !matches!(bits, 160 | 224 | 256) {
+        return Err(Problem::Unsupported(Unsupported::KeySize(bits.into())));
     }
     // Only the hash's leftmost bits count, and there must be enough of them.
-    let length = (q.bits() / 8) as usize;
-    let z = BigUint::from_bytes_be(digest.get(..length).ok_or(Problem::Weak(Weakness::KeySize(digest.len() as u64 * 8)))?);
-    let zero = BigUint::ZERO;
-    if r == zero || r >= q || s == zero || s >= q || g >= p || y >= p {
-        return Err(Problem::Wrong);
-    }
-    let w = s.modinv(&q).ok_or(Problem::Wrong)?;
-    let v = g.modpow(&(z * &w % &q), &p) * y.modpow(&(&r * &w % &q), &p) % &p % &q;
-    if v == r { Ok(()) } else { Err(Problem::Wrong) }
+    let z = digest.get(..bits as usize / 8).ok_or(Problem::Weak(Weakness::KeySize(digest.len() as u64 * 8)))?;
+    let size = u64::from(p.bit_width_vartime());
+    let components = Components::from_components(p, q, g).map_err(|_| Problem::Unsupported(Unsupported::KeySize(size)))?;
+    let key = VerifyingKey::from_components(components, y).map_err(|_| Problem::Wrong)?;
+    let signature = dsa::Signature::from_components(r, s).ok_or(Problem::Wrong)?;
+    key.verify_prehash(z, &signature).map_err(|_| Problem::Wrong)
 }

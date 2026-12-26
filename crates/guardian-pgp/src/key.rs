@@ -1,6 +1,6 @@
 //! Public keys as key servers return them, and which of their parts may sign.
 
-use crate::{Fingerprint, Problem, Signature, packet, packet::Reader, policy, public::Public};
+use crate::{Fingerprint, Problem, Signature, Weakness, packet, packet::Reader, policy, public::Public};
 use aws_lc_rs::digest::{self, Context, Digest};
 
 /// Popular keys collect many certifications by others, but not this many.
@@ -291,6 +291,13 @@ impl Key {
     /// The size in bits of the key or subkey `signature` names.
     pub fn bits(&self, signature: &Signature) -> Option<u64> {
         self.signers(signature).next().map(|(part, _)| part.public.bits())
+    }
+
+    /// What makes a signature by this key old-fashioned, if anything. `policy.rs` says what counts as that. It says
+    /// nothing about whether the signature is right.
+    pub fn old(&self, signature: &Signature) -> Option<Weakness> {
+        let (signer, _) = self.signers(signature).next()?;
+        policy::old(signature.hash_algorithm(), [&self.primary.public, &signer.public])
     }
 
     fn signers<'a>(&'a self, signature: &'a Signature) -> impl Iterator<Item = (&'a Part, Option<&'a Subkey>)> {

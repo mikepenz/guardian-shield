@@ -1165,6 +1165,7 @@ fn load_policy(c: &Connection) -> Result<Policy> {
         block_critical: setting("block_critical")?.is_some_and(|v| v != 0),
         off: setting("off")?.is_some_and(|v| v != 0),
         require_https: setting("require_https")?.is_none_or(|v| v != 0),
+        old_signatures: setting("old_signatures")?.is_some_and(|v| v != 0),
         trusted,
         denied: rule(DENY)?,
         unsigned: rule(UNSIGNED)?,

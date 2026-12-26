@@ -121,8 +121,11 @@ fn real_artifacts() {
             }
             let bits = all.iter().find_map(|k| k.bits(&signature)).map_or_else(|| "?".into(), |b| b.to_string());
             let year = 1970 + signature.created().unwrap_or(0) / 31_556_952;
+            // Whether it counts for someone who did not say that old signatures do.
+            let old = all.iter().find_map(|k| k.old(&signature));
+            let old = old.map_or_else(|| "current".into(), |w| format!("old: {w:?}"));
             rows.push(format!(
-                "| {name} | {year} | {:?} {bits} | {:?} | {} | {} | {} |",
+                "| {name} | {year} | {:?} {bits} | {:?} | {} | {} | {} | {old} |",
                 signature.public_key_algorithm(),
                 signature.hash_algorithm(),
                 cells[0],
@@ -131,7 +134,9 @@ fn real_artifacts() {
             ));
         }
     }
-    println!("| artifact | signed | key | hash | keys.openpgp.org | keyserver.ubuntu.com | both |\n|---|---|---|---|---|---|---|");
+    println!(
+        "| artifact | signed | key | hash | keys.openpgp.org | keyserver.ubuntu.com | both | strength |\n|---|---|---|---|---|---|---|---|"
+    );
     rows.iter().for_each(|row| println!("{row}"));
     assert!(broken.is_empty(), "signatures that should have been checked: {broken:?}");
 }

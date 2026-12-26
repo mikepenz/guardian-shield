@@ -8,7 +8,7 @@ maintainer sets up once.
 
 | Workflow | When | What it does |
 | --- | --- | --- |
-| `ci.yml` | every pull request, every Monday, and as the first gate of a release | formatting, clippy and tests of the crates and the app; the whole app bundle built the way the release builds it (not signed); `cargo-deny` and `npm audit` for the dependencies; a check that every action is pinned to a commit; an audit of the workflows (`zizmor`); a secret scan of the whole history (`gitleaks`) |
+| `ci.yml` | every pull request, every Monday, and as the first gate of a release | formatting, clippy and tests of the crates and the app; test coverage of the crates; fuzz tests of the code that reads untrusted input; the whole app bundle built the way the release builds it (not signed); `cargo-deny` and `npm audit` for the dependencies; a check that every action is pinned to a commit; an audit of the workflows (`zizmor`); a secret scan of the whole history (`gitleaks`) |
 | `scorecard.yml` | every push to `main`, every Monday | [OpenSSF Scorecard](https://scorecard.dev/) grades how the repository is run and publishes the result |
 | `pages.yml` | a push to `main` that changes `site/` | publishes the documentation site |
 | `release.yml` | a `v*` tag | builds, signs, notarizes, attests and publishes (below) |

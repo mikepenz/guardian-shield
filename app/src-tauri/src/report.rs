@@ -27,7 +27,7 @@ pub async fn text(setup: &Value, log: &Path) -> String {
     }
     let settings = service::ask(json!({ "command": "settings" })).await.unwrap_or_default();
     out += "\nSettings\n";
-    for key in ["version", "min_age", "block_critical", "off", "interval", "keep_deleted", "advisories_checked"] {
+    for key in ["version", "min_age", "block_critical", "old_signatures", "off", "interval", "keep_deleted", "advisories_checked"] {
         let _ = writeln!(out, "  {key}: {}", settings[key].to_string().trim_matches('"'));
     }
     let service = service::logs(2000).await.unwrap_or_default();

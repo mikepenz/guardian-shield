@@ -12,6 +12,8 @@ pub struct Policy {
     pub off: bool,
     /// Packages may not travel without encryption, where anyone on the way could change them.
     pub require_https: bool,
+    /// Signatures of publishers count when they use SHA-1 or a key below 2048 bits.
+    pub old_signatures: bool,
     /// The ecosystems whose packages have to be signed.
     pub signed: Vec<String>,
     /// The ecosystems whose new versions do not wait.
@@ -31,6 +33,7 @@ impl Default for Policy {
             block_critical: false,
             off: false,
             require_https: true,
+            old_signatures: false,
             signed: Vec::new(),
             hasty: Vec::new(),
             trusted: Vec::new(),
@@ -320,7 +323,7 @@ impl Reason {
             Self::BadSignature => format!("{what} does not match the signature or checksum of its registry. Do not install it."),
             Self::Unrecognized => "This download address does not name a package version that can be checked.".into(),
             Self::Unsigned => format!(
-                "{what} has no signature that could be checked, and your settings allow only signed {name} packages. Approve it in Guardian Shield or use another version."
+                "{what} has no signature that counts, and your settings allow only signed {name} packages. Approve it in Guardian Shield or use another version."
             ),
             Self::OtherSigner { key } => format!(
                 "{what} is signed with another key than before ({key}). That can be a new person in the team, or someone who took over. Look into it, then approve it in Guardian Shield or use another version."

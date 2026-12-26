@@ -83,6 +83,8 @@ export interface Settings {
   registries: { ecosystem: string; name: string; host: string }[]; version: string;
   /** Whether repositories without encryption are refused. Absent from an older service. */
   require_https?: boolean;
+  /** Missing or null where no signatures of publishers are insisted on, and from an older service. */
+  old_signatures?: boolean | null;
   /** Which kinds have to be signed. Only those that can be. Absent from an older service, as is `waits`. */
   signed?: Choice[];
   waits?: Choice[];

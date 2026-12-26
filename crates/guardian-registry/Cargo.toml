@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 guardian-format.workspace = true
+md-5.workspace = true
 memchr.workspace = true
 pep440_rs.workspace = true
 semver.workspace = true

@@ -930,7 +930,7 @@ fn publish(r: &Registry) {
     r.put(
         &format!("{}/pks/lookup", KEYS[1]),
         &[],
-        ["ed25519", "rsa2048", "nistp256", "revoked"].map(|k| signed(&format!("{k}.key.asc"))).concat(),
+        ["ed25519", "rsa2048", "nistp256", "revoked", "sha1new", "rsa1024", "dsa1024"].map(|k| signed(&format!("{k}.key.asc"))).concat(),
     );
 }
 
@@ -1042,6 +1042,38 @@ async fn one_server_knows_what_the_other_does_not() {
         }
         let (status, _, body) = get(&s.client, &format!("{CENTRAL}/1.0/lib-1.0.jar"), &[]).await;
         assert_eq!(status == StatusCode::OK && body.is_some(), fine, "told: {told}");
+    }
+}
+
+/// SHA-1 and short keys: refused where a signature is needed, unless the person says that they count.
+#[tokio::test(flavor = "multi_thread")]
+async fn old_signatures_count_only_when_asked_for() {
+    for key in ["sha1new", "rsa1024", "dsa1024"] {
+        let s = setup().await;
+        let good = signed("data.bin");
+        publish(&s.registry);
+        maven(&s.registry, "1.0", Some(key), &good);
+        maven(&s.registry, "2.0", Some(key), b"something else");
+        s.store.set("signed:maven", 1).unwrap();
+        let jar = |v: &str| format!("{CENTRAL}/{v}/lib-{v}.jar");
+        let signers = || s.store.signers("maven", "org.x:lib").unwrap().len();
+
+        assert_eq!(get(&s.client, &jar("1.0"), &[]).await.0, StatusCode::FORBIDDEN, "{key}");
+        s.store.flush();
+        assert_eq!(s.store.waiting(now()).unwrap()[0].why, "unsigned", "{key}");
+
+        // Where no signature is needed the file comes. A wrong one is still noticed, and the key is not learned.
+        s.store.rule("unsigned", "maven", "org.x:lib", true).unwrap();
+        assert_eq!(get(&s.client, &jar("1.0"), &[]).await.2.as_deref(), Some(&good[..]), "{key}");
+        assert_eq!(get(&s.client, &jar("2.0"), &[]).await.2, None, "{key}");
+        s.store.flush();
+        assert_eq!(signers(), 0, "{key}");
+
+        s.store.rule("unsigned", "maven", "org.x:lib", false).unwrap();
+        s.store.set("old_signatures", 1).unwrap();
+        assert_eq!(get(&s.client, &jar("1.0"), &[]).await.2.as_deref(), Some(&good[..]), "{key}");
+        s.store.flush();
+        assert_eq!(signers(), 1, "{key}");
     }
 }
 

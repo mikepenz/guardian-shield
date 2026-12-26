@@ -86,6 +86,11 @@ impl Lab {
             .env("HOME", self.path("home"))
             .env("GIT_CONFIG_GLOBAL", self.path("home/.gitconfig"));
         command.env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_EDITOR", "true").env("GUARDIAN_FOLDER", self.path("folder"));
+        // A run that measures coverage says here where programs write what they ran. Without it they write into the
+        // test's own repository.
+        if let Some(to) = std::env::var_os("LLVM_PROFILE_FILE") {
+            command.env("LLVM_PROFILE_FILE", to);
+        }
         let out = command.output().unwrap();
         Done { ok: out.status.success(), said: String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr) }
     }
