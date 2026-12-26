@@ -1477,7 +1477,10 @@ mod tests {
         assert_eq!(kind("maven")["on"], false);
         run(json!({ "command": "set", "key": "direct:npm", "value": 0 }));
         assert_eq!(kind("npm")["on"], false);
-        assert!(direct().as_array().unwrap().iter().all(|d| d["ecosystem"] != "swift"), "what never passes through us has no connection to close");
+        assert!(
+            direct().as_array().unwrap().iter().all(|d| d["ecosystem"] != "swift"),
+            "what never passes through us has no connection to close"
+        );
     }
 
     #[test]

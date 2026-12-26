@@ -88,10 +88,21 @@ impl Mode {
         }
     }
 
-    /// What the switch will do and what has to be said first, for the sheet that asks.
-    pub fn plan(self) -> Value {
-        let steps: Vec<_> = self.steps().iter().chain(self.app_steps()).collect();
+    /// What the switch from `from` will do and what has to be said first, for the sheet that asks.
+    pub fn plan(self, from: Self) -> Value {
+        let steps: Vec<_> = self.steps_from(from).iter().chain(self.app_steps()).collect();
         json!({ "mode": self.id(), "steps": steps, "warning": self.warning() })
+    }
+
+    /// Between the two ways of serving, the server stays where it is and only changes how it answers.
+    fn steps_from(self, from: Self) -> &'static [&'static str] {
+        match (from, self) {
+            (Self::Local, Self::LocalPlain) => &["serve without encryption, on the same port"],
+            (Self::LocalPlain, Self::Local) => {
+                &["serve with https again, on the same port, with a certificate that only your tools are told about"]
+            }
+            _ => self.steps(),
+        }
     }
 }
 
@@ -129,7 +140,8 @@ impl Drop for Switching {
 /// What the person has to read before they agree. Changes nothing.
 #[tauri::command]
 pub fn mode_plan(to: String) -> Result<Value> {
-    Mode::parse(&to).map(Mode::plan).ok_or_else(|| "unknown mode".into())
+    let from = Mode::of(service::served());
+    Mode::parse(&to).map(|to| to.plan(from)).ok_or_else(|| "unknown mode".into())
 }
 
 /// Switches how downloads are checked. macOS asks for an administrator first. `understood` is for what has to be said first,
@@ -201,13 +213,28 @@ mod tests {
 
     #[test]
     fn only_the_mode_without_encryption_has_to_be_warned_about() {
-        let plan = |m: Mode| m.plan();
-        assert_eq!(plan(Mode::LocalPlain)["warning"], WITHOUT_HTTPS);
-        assert_eq!((plan(Mode::Local)["warning"].is_null(), plan(Mode::Certificate)["warning"].is_null()), (true, true));
-        for m in Mode::ALL {
-            let steps = plan(m)["steps"].as_array().unwrap().len();
-            assert_eq!(steps, m.steps().len() + m.app_steps().len(), "{m:?} says what it does, the program's and ours");
+        assert_eq!(Mode::LocalPlain.plan(Mode::Certificate)["warning"], WITHOUT_HTTPS);
+        assert_eq!(Mode::LocalPlain.plan(Mode::Local)["warning"], WITHOUT_HTTPS);
+        assert!(Mode::Local.plan(Mode::Certificate)["warning"].is_null() && Mode::Certificate.plan(Mode::Local)["warning"].is_null());
+        for to in Mode::ALL {
+            for from in Mode::ALL.into_iter().filter(|f| *f != to) {
+                let steps = to.plan(from)["steps"].as_array().unwrap().len();
+                assert_eq!(
+                    steps,
+                    to.steps_from(from).len() + to.app_steps().len(),
+                    "{from:?} to {to:?} says what it does, the program's and ours"
+                );
+                assert!(steps >= 2);
+            }
         }
+    }
+
+    #[test]
+    fn a_change_between_the_two_ways_of_serving_does_not_say_that_the_server_starts() {
+        for (from, to) in [(Mode::Local, Mode::LocalPlain), (Mode::LocalPlain, Mode::Local)] {
+            assert!(to.plan(from)["steps"][0].as_str().unwrap().contains("same port"));
+        }
+        assert!(Mode::Local.plan(Mode::Certificate)["steps"][0].as_str().unwrap().contains("start a server"));
     }
 
     fn person() -> tempfile::TempDir {
