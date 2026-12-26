@@ -70,7 +70,8 @@ impl Ecosystem for Npm {
         }
         if rest.is_empty() && !path.ends_with('/') && (!package.starts_with('@') || package.contains('/')) {
             Request::Listing { package: package.into(), checksum: None }
-        } else if path.ends_with(".tgz") {
+        // The registry answers `name/` with the listing as well, which would pass with every version.
+        } else if path.ends_with(".tgz") || (rest.is_empty() && path.ends_with('/')) {
             Request::Unrecognized
         } else {
             Request::Other
@@ -307,6 +308,9 @@ mod tests {
         assert_eq!(c("/is-odd/latest"), Request::Other);
         assert_eq!(c("/a/-/b-1.0.0.tgz"), Request::Unrecognized);
         assert_eq!(c("/a/b/c-1.0.0.tgz"), Request::Unrecognized);
+        for listing_in_disguise in ["/is-odd/", "/@babel/core/", "/@babel%2fcore/", "/@babel/"] {
+            assert_eq!(c(listing_in_disguise), Request::Unrecognized, "{listing_in_disguise}");
+        }
     }
 
     #[test]
