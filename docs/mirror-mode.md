@@ -38,7 +38,7 @@ The root of the mirror has no name constraints: macOS does not trust it and its 
 ## The server
 
 - **launchd holds the port.** The plist declares two sockets, `127.0.0.1:PORT` and `[::1]:PORT`, and the service takes them with `launch_activate_socket`. They stay taken while the service is down or restarting (tested: a kill, and `kickstart -k`).
-- **A port that was taken** shows in a way that is easy to miss (tested): `launchd` still hands over two sockets, but the one it could not bind has port 0 and never listens, and only loading the job anew binds it. The service uses the sockets that have a port, and records an alarm if one is missing.
+- **A port that was taken** shows in a way that is easy to miss (tested): `launchd` still hands over two sockets, but the one it could not bind has port 0 and never listens, and only loading the job anew binds it. The service uses the sockets that have a port. If one is missing, `guardian status` warns and the history says so. A notification is still to do.
 - **Never `0.0.0.0`.** Tested: beside a listener on `0.0.0.0:P`, a second program could bind `127.0.0.1:P` and got every connection. Beside one on `127.0.0.1:P` it could not, but `[::1]:P` stayed free. Tested with one user; other users have to be tried in a VM.
 - **Never `localhost` in settings.** Always `127.0.0.1`.
 - **A port that is random once, then fixed.** Setup picks a free one from 20000 to 48999 (above that macOS hands out ports for outgoing connections) and writes it into the plist and the tool settings. Restarts, reboots and updates reuse it, so no setting changes; `install`, which writes the plist anew each time, has to read the port back first. If another program holds the port one day, the service does not move on its own: it raises an alarm naming that program, and you can choose a new port, which rewrites the settings. The port is not a secret: `lsof` shows it. Safety does not rest on it.
@@ -53,7 +53,7 @@ The root of the mirror has no name constraints: macOS does not trust it and its 
 ### Two things that would have broken this
 
 1. **Every update would free the port**, since `bootout` also drops launchd's sockets. In mirror mode an update swaps the programs, ends the service and starts it again, and reloads the job only when the plist changed or the port was not held.
-2. **Removal would leave settings behind** for everyone but the person who removes, pointing at a port that anyone can then take. Removal and leaving the mode now restore the settings of every user with a home folder, and say where they could not. Root does not rewrite those files itself: our command line tool runs as that user. Settings in project files are not ours and are not looked at.
+2. **Removal would leave settings behind** for everyone but the person who removes, pointing at a port that anyone can then take. Removal and leaving the mode now restore the settings of every user with a home folder, and say where they could not. Root does not rewrite those files itself: our command line tool runs as that user, and is ended if it takes longer than a minute. Switching back restores the settings while the port is still ours. Settings in project files are not ours and are not looked at.
 
 ### Also needed from the start
 

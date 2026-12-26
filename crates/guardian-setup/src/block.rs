@@ -38,6 +38,21 @@ impl Block {
         }
     }
 
+    /// [`Self::remove`] for [`Self::add_under`]: a header that came with our lines stays if the person has lines of their
+    /// own under it by now, since those would be left without one.
+    pub fn remove_under(&self, text: &str, header: &str) -> Option<String> {
+        let own = self.remove(text)?;
+        let Some(start) = text.find(self.start) else { return Some(own) };
+        let block = &text[start..];
+        let brought = block.lines().nth(1) == Some(header);
+        let after = &block[block.find(self.end)? + self.end.len()..];
+        let next = after.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with(['#', ';']));
+        if brought && next.is_some_and(|l| !l.starts_with('[')) {
+            return Some(format!("{}{header}{after}", &text[..start]));
+        }
+        Some(own)
+    }
+
     /// Whether the block with exactly these lines stands in the text, wherever that is.
     pub fn holds(&self, text: &str, lines: &[String]) -> bool {
         text.contains(&self.with(lines))

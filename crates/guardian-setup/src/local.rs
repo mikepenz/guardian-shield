@@ -58,6 +58,8 @@ pub(crate) fn rules(shell: &str) -> Vec<Rule> {
         Rule {
             name: "pip",
             signs: &["Library/Application Support/pip", "Library/Caches/pip", ".config/pip", ".pip"],
+            // `pip config set` writes the file anew and drops comments.
+            unmarked: &["index-url", "cert"],
             file: "Library/Application Support/pip/pip.conf",
             elsewhere: Some(".config/pip/pip.conf"),
             section: Some("[global]"),
@@ -75,7 +77,8 @@ pub(crate) fn rules(shell: &str) -> Vec<Rule> {
             signs: &[".cargo"],
             file: ".cargo/config.toml",
             instead: Some(".cargo/config"),
-            conflicts: &["^[source.crates-io]", "^[source.guardian-shield]", "replace-with", "^source."],
+            // Also written as `source = {…}`, or with spaces in the brackets, which we could not add to.
+            conflicts: &["^[source.crates-io]", "^[source.guardian-shield]", "replace-with", "^source", "^[ "],
             lines: |_, address| {
                 vec![
                     "[source.crates-io]".into(),
@@ -93,7 +96,7 @@ pub(crate) fn rules(shell: &str) -> Vec<Rule> {
             file: ".cargo/config.toml",
             instead: Some(".cargo/config"),
             section: Some("[http]"),
-            conflicts: &["^cainfo", "^http."],
+            conflicts: &["^cainfo", "^http", "^[ "],
             lines: |folder, address| certificates(folder, address).map(|file| format!("cainfo = \"{file}\"")).into_iter().collect(),
             ..rule
         },
@@ -237,6 +240,55 @@ mod tests {
         fs::write(dir.path().join(".npmrc"), "fund=false\nregistry=http://127.0.0.1:31999/\n").unwrap();
         leave(dir.path(), PLAIN).unwrap();
         assert_eq!(read(dir.path(), ".npmrc"), "fund=false\n");
+    }
+
+    #[test]
+    fn what_pip_wrote_anew_is_still_ours() {
+        let dir = home(&[(
+            PIP,
+            "[global]\nindex-url = https://127.0.0.1:31999/_pypi/simple/\ncert = /Library/GuardianShield/local/bundle.pem\ntimeout = 9\n",
+        )]);
+        leave(dir.path(), TLS).unwrap();
+        assert_eq!(read(dir.path(), PIP), "[global]\ntimeout = 9\n");
+    }
+
+    #[test]
+    fn a_header_that_we_brought_stays_while_the_person_has_lines_under_it() {
+        let dir = home(&[]);
+        set_up(dir.path(), TLS);
+        fs::write(dir.path().join(PIP), format!("{}timeout = 60\n", read(dir.path(), PIP))).unwrap();
+        leave(dir.path(), TLS).unwrap();
+        assert_eq!(read(dir.path(), PIP), "[global]\ntimeout = 60\n");
+    }
+
+    #[test]
+    fn without_https_the_certificate_of_cargo_goes() {
+        let dir = home(&[(".cargo/config.toml", "[net]\nretry = 3\n")]);
+        set_up(dir.path(), TLS);
+        set_up(dir.path(), PLAIN);
+        let config = read(dir.path(), ".cargo/config.toml");
+        assert!(!config.contains("cainfo") && !config.contains("[http]"), "{config}");
+        assert!(config.contains("sparse+http://127.0.0.1:31999/_cargo/"), "{config}");
+    }
+
+    #[test]
+    fn cargo_is_not_broken_by_a_table_written_in_another_way() {
+        for own in ["http = { multiplexing = false }\n", "[ http ]\nmultiplexing = false\n", "source = { x = { directory = \"v\" } }\n"] {
+            let dir = home(&[(".cargo/config.toml", own)]);
+            let tools = check(dir.path(), "/bin/zsh", Path::new(crate::FOLDER), TLS).unwrap();
+            let conflict = tools.iter().any(|t| t.name.starts_with("Cargo") && matches!(t.state, State::Conflict(_)));
+            assert!(conflict, "{own}: {tools:?}");
+        }
+    }
+
+    #[test]
+    fn a_pipe_in_place_of_a_file_does_not_hang() {
+        let dir = home(&[]);
+        let pipe = std::process::Command::new("/usr/bin/mkfifo").arg(dir.path().join(".npmrc")).status().unwrap();
+        assert!(pipe.success());
+        leave(dir.path(), TLS).unwrap();
+        let tools = check(dir.path(), "/bin/zsh", Path::new(crate::FOLDER), TLS).unwrap();
+        assert!(matches!(tools.iter().find(|t| t.name == "npm").unwrap().state, State::Conflict(_)));
     }
 
     #[test]

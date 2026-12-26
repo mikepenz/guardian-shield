@@ -2,9 +2,11 @@
 //! their own connections to registries are closed.
 
 use crate::{Process, Projects, process};
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use guardian_core::{Policy, Store};
 use guardian_proxy::{Engine, Error, Origin, local, server};
 use guardian_registry::Ecosystem;
+use security_framework::trust_settings::{Domain, TrustSettings, TrustSettingsForCertificate};
 use std::{
     ffi::{c_char, c_int},
     fs, io,
@@ -20,6 +22,8 @@ pub const FOLDER: &str = "local";
 const SOCKETS: &std::ffi::CStr = c"Local";
 /// In the state of the store: the address that tools ask, empty while there is no such server.
 pub const ADDRESS: &str = "local_server";
+/// In the state of the store: set while another program holds the port on one of the addresses.
+pub const TAKEN: &str = "local_server_taken";
 
 unsafe extern "C" {
     fn launch_activate_socket(name: *const c_char, fds: *mut *mut c_int, count: *mut usize) -> c_int;
@@ -54,24 +58,38 @@ fn usable(sockets: Vec<TcpListener>) -> Vec<(TcpListener, SocketAddr)> {
     sockets.into_iter().filter_map(|s| s.local_addr().ok().filter(|a| a.port() != 0).map(|a| (s, a))).collect()
 }
 
+/// Forgets what an earlier run said about its server.
+pub fn stopped(data: &Path, store: &Store) -> Result<(), Error> {
+    let _ = fs::remove_file(data.join(guardian_setup::HELD));
+    store.set_state(ADDRESS, "")?;
+    Ok(store.set_state(TAKEN, "")?)
+}
+
 /// Serves tools on this Mac, over HTTPS with a certificate that only they are told about, or without encryption.
+/// `port` is the one that the tools were told, if known.
 pub fn start(
     tls: bool,
     sockets: Vec<TcpListener>,
+    port: Option<u16>,
     engine: Arc<Engine>,
     data: &Path,
     server: server::Server,
     store: &Store,
 ) -> Result<(), Error> {
+    stopped(data, store)?;
     let sockets = usable(sockets);
+    // Tools are told the first address.
+    let port = port.or_else(|| sockets.first().map(|(_, a)| a.port()));
     if sockets.len() < local::ADDRESSES.len() {
         // Whoever holds the other one could answer tools that ask there.
         guardian_log::error!("another program holds the port of the local server, so tools can reach that one");
+        store.set_state(TAKEN, "yes")?;
         store.audit("local-server", "another program holds its port")?;
+    } else if let Some(port) = port {
+        // The installer keeps the sockets over an update only if both are ours.
+        fs::write(data.join(guardian_setup::HELD), port.to_string())?;
     }
     let authority = tls.then(|| certificate(data)).transpose()?;
-    // Tools are told the first address.
-    let port = sockets.iter().find(|(_, a)| a.is_ipv4()).map(|(_, a)| a.port());
     let scheme = if tls { "https" } else { "http" };
     store.set_state(ADDRESS, &port.map_or_else(String::new, |p| format!("{scheme}://127.0.0.1:{p}")))?;
     let front = local::Local::new(engine, authority.as_ref());
@@ -100,6 +118,8 @@ fn certificate(data: &Path) -> Result<guardian_proxy::Authority, Error> {
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
     let authority = local::certificate(&folder)?;
     let mut bundle = fs::read("/etc/ssl/cert.pem")?;
+    // Tools that take this list trust nothing else, also not the root of a company that was added to this Mac.
+    bundle.extend(added_roots().bytes());
     bundle.extend(format!("\n{}", authority.root_pem).bytes());
     let file = folder.join(guardian_setup::BUNDLE);
     if fs::read(&file).is_ok_and(|old| old == bundle) {
@@ -111,6 +131,25 @@ fn certificate(data: &Path) -> Result<guardian_proxy::Authority, Error> {
     fs::set_permissions(&temp, fs::Permissions::from_mode(0o644))?;
     fs::rename(temp, file)?;
     Ok(authority)
+}
+
+/// The certificates that an administrator or a company made this Mac trust, without ours.
+fn added_roots() -> String {
+    let admin = TrustSettings::new(Domain::Admin);
+    let Ok(all) = admin.iter() else { return String::new() };
+    all.filter(|certificate| {
+        let trusted = matches!(
+            admin.tls_trust_settings_for_certificate(certificate),
+            Ok(None | Some(TrustSettingsForCertificate::TrustRoot | TrustSettingsForCertificate::TrustAsRoot))
+        );
+        trusted && !certificate.subject_summary().starts_with("Guardian Shield")
+    })
+    .map(|certificate| {
+        let der = BASE64_STANDARD.encode(certificate.to_der());
+        let lines: Vec<_> = der.as_bytes().chunks(64).map(String::from_utf8_lossy).collect();
+        format!("\n-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"))
+    })
+    .collect()
 }
 
 /// A program at the other end of a connection to the server. Who it is gets looked up once, when first asked.
@@ -177,6 +216,13 @@ mod tests {
         let all = both.into_iter().chain([unbound]).collect();
         let used: Vec<_> = usable(all).into_iter().map(|(_, a)| a.port()).collect();
         assert_eq!(used, [port, port]);
+    }
+
+    #[test]
+    fn roots_that_were_added_to_this_mac_can_be_read() {
+        let roots = added_roots();
+        assert_eq!(roots.matches("BEGIN CERTIFICATE").count(), roots.matches("END CERTIFICATE").count());
+        assert!(!roots.contains("Guardian Shield"));
     }
 
     #[test]

@@ -113,13 +113,13 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     };
     match served {
         Some(tls) => {
-            let sockets = match options.get("port") {
-                Some(port) => local::bound(port.parse()?)?,
-                None => local::held(),
+            let (sockets, port) = match options.get("port") {
+                Some(port) => (local::bound(port.parse()?)?, port.parse().ok()),
+                None => (local::held(), guardian_setup::service::served().map(|s| s.port)),
             };
-            local::start(tls, sockets, engine, &dir, server.clone(), &store)?;
+            local::start(tls, sockets, port, engine, &dir, server.clone(), &store)?;
         }
-        None => store.set_state(local::ADDRESS, "")?,
+        None => local::stopped(&dir, &store)?,
     }
     let repositories = Arc::new(repositories::Repositories::open(store.clone(), server.clone(), &dir, &authority.root_pem)?);
 

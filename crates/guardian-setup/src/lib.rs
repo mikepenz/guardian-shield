@@ -37,6 +37,8 @@ pub(crate) const TRUST_STORE: &str = "javax.net.ssl.trustStore";
 /// The folder that containers get, with these two and a list for tools that read only one.
 pub const TRUST: &str = "trust";
 pub const BUNDLE: &str = "bundle.pem";
+/// In the folder of the service, while it has the port of the server on this Mac on both addresses: that port.
+pub const HELD: &str = "port-held";
 
 const BLOCK: block::Block =
     block::Block { start: "# Guardian Shield: start (added so this tool trusts the local certificate)", end: "# Guardian Shield: end" };
@@ -61,6 +63,8 @@ pub enum State {
 #[derive(Debug)]
 pub struct Tool {
     pub name: &'static str,
+    /// Sends tools to the server on this Mac.
+    pub server: bool,
     pub file: PathBuf,
     /// What the block sets.
     pub lines: Vec<String>,
@@ -244,20 +248,27 @@ pub fn container_arguments(folder: &Path, args: &[String]) -> Vec<String> {
 
 /// Looks at every tool in use. Changes nothing. With the server on this Mac, its settings are looked at as well.
 pub fn check(home: &Path, shell: &str, folder: &Path, served: Option<Served>) -> io::Result<Vec<Tool>> {
-    let mut all = rules(shell);
+    let mut all: Vec<_> = rules(shell).into_iter().map(|r| (r, false)).collect();
     if served.is_some() {
-        all.extend(local::rules(shell));
+        all.extend(local::rules(shell).into_iter().map(|r| (r, true)));
     }
     let address = served.map(Served::address).unwrap_or_default();
     let port = served.map(|s| s.port);
     let mut tools = Vec::new();
-    for r in all.into_iter().filter(|r| r.signs.iter().any(|s| home.join(s).exists())) {
+    for (r, server) in all.into_iter().filter(|(r, _)| r.signs.iter().any(|s| home.join(s).exists())) {
         let mut name = r.instead.filter(|other| !home.join(r.file).exists() && home.join(other).exists()).unwrap_or(r.file);
         if let Some(other) = r.elsewhere.filter(|_| !home.join(r.file).parent().is_some_and(Path::is_dir)) {
             name = other;
         }
         let (file, lines) = (home.join(name), (r.lines)(folder, &address));
+        // Nothing to set, such as a certificate without HTTPS: what we set before goes.
         if lines.is_empty() {
+            if let Ok(Some(before)) = read(&file)
+                && let Some(after) = without_block(&r, &before).filter(|after| *after != before)
+            {
+                let state = State::Change { before: Some(before), after };
+                tools.push(Tool { name: r.name, server, file, lines, state });
+            }
             continue;
         }
         let state = match read(&file) {
@@ -273,14 +284,14 @@ pub fn check(home: &Path, shell: &str, folder: &Path, served: Option<Served>) ->
             Err(e) if e.kind() == io::ErrorKind::InvalidData => State::Conflict("This file is not plain text.".into()),
             Err(e) => return Err(e),
         };
-        tools.push(Tool { name: r.name, file, lines, state });
+        tools.push(Tool { name: r.name, server, file, lines, state });
     }
     Ok(tools)
 }
 
 fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path, port: Option<u16>) -> State {
     let text = before.clone().unwrap_or_default();
-    let Some(own) = r.block.remove(&text) else { return State::Conflict("Our block in this file is damaged. Remove it by hand.".into()) };
+    let Some(own) = without_block(r, &text) else { return State::Conflict("Our block in this file is damaged. Remove it by hand.".into()) };
     let own = without_unmarked(r, own, folder, port);
     // A setting that is already right needs nothing from us.
     if lines.iter().all(|l| own.lines().any(|o| o.trim() == l)) {
@@ -301,6 +312,10 @@ fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path, port
     if after == text { State::Ready } else { State::Change { before, after } }
 }
 
+fn without_block(r: &Rule, text: &str) -> Option<String> {
+    r.section.map_or_else(|| r.block.remove(text), |header| r.block.remove_under(text, header))
+}
+
 /// A line of the user that sets the same thing.
 fn conflict(r: &Rule, text: &str) -> Option<String> {
     let sets =
@@ -311,7 +326,12 @@ fn conflict(r: &Rule, text: &str) -> Option<String> {
 /// Makes the change that was shown. Fails if the file is different by now.
 pub fn apply(tool: &Tool) -> io::Result<()> {
     let State::Change { before, after } = &tool.state else { return Ok(()) };
-    replace(&tool.file, before.as_deref(), after)
+    replace(&tool.file, before.as_deref(), after)?;
+    // Nothing but what we had set was in it.
+    if after.is_empty() {
+        fs::remove_file(&tool.file)?;
+    }
+    Ok(())
 }
 
 /// Makes the change of one tool, or of every one. Each is looked at again right before, as two can share a file.
@@ -354,7 +374,7 @@ fn remove(home: &Path, rules: impl Iterator<Item = Rule>, served: Option<Served>
     for r in rules {
         for file in [Some(r.file), r.instead, r.elsewhere].into_iter().flatten().map(|f| home.join(f)) {
             let Ok(Some(text)) = read(&file) else { continue };
-            let own = r.block.remove(&text).ok_or_else(|| io::Error::other(format!("the block in {} is damaged", file.display())))?;
+            let own = without_block(&r, &text).ok_or_else(|| io::Error::other(format!("the block in {} is damaged", file.display())))?;
             let own = without_unmarked(&r, own, Path::new(FOLDER), served.map(|s| s.port));
             if own == text {
                 continue;
@@ -379,8 +399,9 @@ fn without_unmarked(r: &Rule, text: String, folder: &Path, port: Option<u16>) ->
     }
     let ours = |line: &str| {
         r.unmarked.iter().filter_map(|start| line.strip_prefix(start)).any(|value| {
-            let value = value.trim().trim_matches(['"', '\'']);
-            let server = |p| ["http", "https"].iter().any(|s| value == format!("{s}://127.0.0.1:{p}/"));
+            // pip writes `index-url = …`, npm `registry=…`.
+            let value = value.trim_start_matches([' ', '=']).trim().trim_matches(['"', '\'']);
+            let server = |p| ["http", "https"].iter().any(|s| value.starts_with(&format!("{s}://127.0.0.1:{p}/")));
             Path::new(value).starts_with(folder) || port.is_some_and(server)
         })
     };
@@ -388,6 +409,10 @@ fn without_unmarked(r: &Rule, text: String, folder: &Path, port: Option<u16>) ->
 }
 
 fn read(file: &Path) -> io::Result<Option<String>> {
+    // Reading a pipe would never end.
+    if fs::metadata(file).is_ok_and(|m| !m.is_file()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "not a plain file"));
+    }
     match fs::read_to_string(file) {
         Ok(t) => Ok(Some(t)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),

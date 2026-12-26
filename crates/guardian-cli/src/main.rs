@@ -351,7 +351,9 @@ fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
             println!("Restored {}", file.display());
         }
     }
-    for tool in check(&home, &shell, &folder, served)? {
+    // After a switch of the mode, only what that is about changes.
+    let server_only = flags.iter().any(|f| f == "--server");
+    for tool in check(&home, &shell, &folder, served)?.into_iter().filter(|t| t.server || !server_only) {
         match &tool.state {
             State::Ready => println!("{}: ready", tool.name),
             State::Conflict(why) => println!("{}: not changed. {why}\n    {}", tool.name, tool.file.display()),
@@ -397,6 +399,9 @@ fn print(question: &Value, a: &Value) {
                     _ => "Could not check whether protection is on. Is this Mac online?",
                 }
             );
+            if a["port_taken"] == true {
+                println!("DOWNLOADS ARE AT RISK: another program holds the port of the server that your tools ask.");
+            }
             if let Some(address) = a["tools_ask"].as_str() {
                 println!("Without a certificate that macOS trusts: tools ask {address}, their other ways to registries are closed.");
             } else if guardian_setup::service::is_running() && !guardian_setup::service::is_trusted() {

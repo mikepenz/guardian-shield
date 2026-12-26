@@ -1,6 +1,6 @@
 //! Installs, updates and removes the background service. Needs root.
 
-use crate::{ADDED, CERTIFICATE, FOLDER, ROOT, stand_in};
+use crate::{ADDED, CERTIFICATE, FOLDER, HELD, ROOT, stand_in};
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use std::{
     ffi::{CStr, OsStr},
@@ -380,57 +380,82 @@ pub fn switch(to: Option<bool>) -> Result<Option<Served>> {
         Some(tls) => Some(Served { tls, port: before.map_or_else(choose_port, |s| Ok(s.port))? }),
         None => None,
     };
+    // While the port is still ours: a setting that stays would send a tool to whoever takes it next. Whatever fails
+    // after this leaves tools without it, which the next try does not have to know about.
+    if served.is_none() {
+        leave_everyone(before)?;
+    }
     set_up(served.is_none(), served)?;
-    if served.is_some() {
-        // Nothing of ours is trusted by macOS in this mode.
-        let hashes: Vec<_> = certificates().iter().filter_map(|c| fingerprint(c)).collect();
-        untrust();
-        forget(&hashes);
-    }
+    let Some(now) = served else { return Ok(None) };
+    // Nothing of ours is trusted by macOS in this mode.
+    let hashes: Vec<_> = certificates().iter().filter_map(|c| fingerprint(c)).collect();
+    untrust();
+    forget(&hashes);
+    // The settings of whoever switches follow at once.
+    let Some(person) = caller() else {
+        println!("Run `guardian setup --apply` to change the settings of your tools.");
+        return Ok(Some(now));
+    };
     let was = before.map(|s| s.port.to_string());
-    match (caller(), &served) {
-        // The settings of whoever switches follow at once.
-        (Some(person), _) => {
-            let mut args = vec!["setup", "--apply"];
-            args.extend(was.iter().flat_map(|port| ["--was", port.as_str()]));
-            if !run_as(&person, &args)? {
-                return Err("switched, but the settings of your tools could not be changed: run `guardian setup --apply`".into());
-            }
-        }
-        (None, _) => println!("Run `guardian setup --apply` to change the settings of your tools."),
+    let mut args = vec!["setup", "--apply", "--server"];
+    args.extend(was.iter().flat_map(|port| ["--was", port.as_str()]));
+    if !run_as(&person, &args)? {
+        return Err("switched, but the settings of your tools could not be changed: run `guardian setup --apply`".into());
     }
-    if served.is_none() && before.is_some() {
-        leave_for_others(before)?;
-    }
-    Ok(served)
+    Ok(Some(now))
 }
+
+/// Longer than changing a few small files takes. A person can stop their own program, or give it a file that never ends.
+const PERSON_PATIENCE: Duration = Duration::from_secs(60);
 
 /// Runs our command line tool as a person: these are their files, which root must not write.
 fn run_as((uid, gid, home): &(u32, u32, PathBuf), args: &[&str]) -> Result<bool> {
     let program = Path::new(FOLDER).join("bin/guardian");
-    let status = Command::new(program).args(args).uid(*uid).gid(*gid).env_clear().env("HOME", home).stdin(Stdio::null()).status()?;
-    Ok(status.success())
+    let mut command = Command::new(program);
+    command.args(args).uid(*uid).gid(*gid).env_clear().env("HOME", home).env("SHELL", shell_of(*uid)).stdin(Stdio::null());
+    let mut running = command.spawn()?;
+    let end = std::time::Instant::now() + PERSON_PATIENCE;
+    while std::time::Instant::now() < end {
+        if let Some(status) = running.try_wait()? {
+            return Ok(status.success());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = running.kill();
+    let _ = running.wait();
+    Ok(false)
 }
 
-/// Everyone with a home folder on this Mac.
+/// The shell of a person, which decides what profile their settings go into.
+fn shell_of(uid: u32) -> String {
+    // SAFETY: the result is read before any other call could change it, and this program has one thread.
+    unsafe {
+        let person = libc::getpwuid(uid);
+        if person.is_null() || (*person).pw_shell.is_null() {
+            return "/bin/zsh".into();
+        }
+        CStr::from_ptr((*person).pw_shell).to_string_lossy().into_owned()
+    }
+}
+
+/// Everyone with a home folder on this Mac, and whoever runs this.
 fn people() -> Vec<(u32, u32, PathBuf)> {
-    let Ok(homes) = fs::read_dir("/Users") else { return Vec::new() };
-    homes
-        .filter_map(|home| {
-            let home = home.ok()?.path();
-            let owner = fs::symlink_metadata(&home).ok()?;
-            // People's accounts start here.
-            (owner.is_dir() && owner.uid() >= 501).then(|| (owner.uid(), owner.gid(), home))
-        })
-        .collect()
+    let homes = fs::read_dir("/Users").into_iter().flatten().filter_map(|home| {
+        let home = home.ok()?.path();
+        let owner = fs::symlink_metadata(&home).ok()?;
+        // People's accounts start here.
+        (owner.is_dir() && owner.uid() >= 501).then(|| (owner.uid(), owner.gid(), home))
+    });
+    let mut all: Vec<_> = homes.collect();
+    all.extend(caller().filter(|c| !all.iter().any(|p| p.0 == c.0)));
+    all
 }
 
-/// Takes back what sends tools of other people to the server, whose port anyone could take once it is gone.
-fn leave_for_others(before: Option<Served>) -> Result<()> {
+/// Takes back what sends tools to the server, whose port anyone could take once it is gone.
+fn leave_everyone(before: Option<Served>) -> Result<()> {
     let Some(before) = before else { return Ok(()) };
-    let caller = caller().map(|c| c.0);
     let port = before.port.to_string();
-    for person in people().into_iter().filter(|p| Some(p.0) != caller) {
+    for person in people() {
         if !run_as(&person, &["setup", "--leave", "--was", &port]).unwrap_or(false) {
             println!("The settings in {} could not be restored: `guardian setup --leave --was {port}` there.", person.2.display());
         }
@@ -481,9 +506,10 @@ fn set_up(trust: bool, served: Option<Served>) -> Result<()> {
     let old = fs::read(&before).ok().zip(fingerprint(&before));
     let description = plist(served);
     // With the server on this Mac, giving up the job would free its port for a moment. It stays when nothing about it
-    // changes and macOS holds the port. One that it could not take at the start needs the job anew.
-    let keep =
-        served.is_some_and(|s| !is_free(s.port)) && is_loaded() && fs::read_to_string(plist_path()).is_ok_and(|old| old == description);
+    // changes and the service said that it got the port on both addresses. Otherwise only the job anew binds it.
+    let keep = served.is_some_and(|s| fs::read_to_string(Path::new(FOLDER).join(HELD)).is_ok_and(|p| p.trim() == s.port.to_string()))
+        && is_loaded()
+        && fs::read_to_string(plist_path()).is_ok_and(|old| old == description);
     if !keep {
         stop()?;
     }
@@ -562,7 +588,7 @@ pub fn remove() -> Result<()> {
 /// The part that needs root. The caller has stopped the extension and restored the tools before.
 pub fn remove_system() -> Result<()> {
     // While our programs are still there.
-    leave_for_others(served())?;
+    leave_everyone(served())?;
     stop()?;
     link(false)?;
     // One for each mirror with a login. Without one left, this fails.

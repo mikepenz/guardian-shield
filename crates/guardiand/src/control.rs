@@ -138,6 +138,7 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
             json!({
                 "protection": protection(store)?,
                 "tools_ask": store.state(crate::local::ADDRESS)?.filter(|a| !a.is_empty()),
+                "port_taken": store.state(crate::local::TAKEN)?.is_some_and(|t| !t.is_empty()),
                 "wait_days": store.policy().min_age / DAY,
                 "advisories": count("SELECT COUNT(*) FROM advisory WHERE ?1 IS NOT NULL", 0)?,
                 "advisories_checked": store.state("osv_checked")?.and_then(|t| t.parse::<i64>().ok()),
