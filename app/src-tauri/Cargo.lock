@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-app"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "guardian-consent",
  "guardian-import",
@@ -1165,18 +1165,18 @@ dependencies = [
 
 [[package]]
 name = "guardian-consent"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "guardian-format"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "guardian-import"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "guardian-registry",
  "serde",
@@ -1184,7 +1184,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-log"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "tracing",
  "tracing-subscriber",
@@ -1192,7 +1192,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-posture"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "guardian-format",
  "serde",
@@ -1201,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-registry"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "guardian-format",
@@ -1215,7 +1215,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-secrets"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aho-corasick",
  "base64 0.23.1",
@@ -1225,7 +1225,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-setup"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "libc",
