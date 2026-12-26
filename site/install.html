@@ -26,14 +26,32 @@
       <main>
         <article>
 <h1>Install</h1>
-<p class="lead">Installing will be a download or one line, as soon as the first release is out.</p>
+<p class="lead">One line with Homebrew, or a signed and notarized disk image to download. You do not need Xcode, Rust or an Apple Developer account.</p>
 
-<h2 id="release">With the first release</h2>
-<p>The first release will ship <b>signed and notarized packages</b>, so you can install Guardian Shield without Xcode, Rust or an Apple Developer account. Then you can install it with Homebrew, or download it from the releases page:</p>
+<h2 id="homebrew">With Homebrew</h2>
+<p>This is the easiest way. It needs a Mac with Apple silicon, running macOS 15 or later.</p>
 <pre><code>brew install --cask mikepenz/tap/guardian-shield</code></pre>
-<p>The cask is only updated after the build attestation, the SHA-256 and Apple's notarization of the new release have been checked, and you can check the download that Homebrew fetched yourself: <code>gh attestation verify "$(brew --cache --cask mikepenz/tap/guardian-shield)" --repo mikepenz/guardian-shield</code>. Until the first release there is no download, and the app runs only when you build and sign it yourself, as described below.</p>
+<p>The app goes to <code>/Applications</code>; open it and follow the <a href="#first-run">first run</a>. Homebrew 6 and later ask you to trust a tap that is not Homebrew's own. Naming the whole cask, as above, trusts only that cask.</p>
+<p>The cask is updated by a workflow of the release. It puts a new version into the cask only after it has checked the build attestation, the SHA-256 and Apple's notarization of that release, and a pull request with the result is merged by hand. Homebrew itself compares the download with the SHA-256 in the cask, and macOS checks the signature and the notarization when you open the app. To also check the file that Homebrew fetched yourself, see <a href="#verify">Check the download</a>.</p>
+
+<h2 id="download">Download the disk image</h2>
+<ol>
+<li>Download <code>GuardianShield-&lt;version&gt;-macos-arm64.dmg</code> from the <a href="https://github.com/mikepenz/guardian-shield/releases/latest">latest release</a>.</li>
+<li>Open it and drag <b>Guardian Shield</b> to <b>Applications</b>. The app has to stay there: macOS only lets an app from <code>/Applications</code> install a system extension.</li>
+<li>Open the app and follow the <a href="#first-run">first run</a>.</li>
+</ol>
+<p>The image is signed with a Developer ID certificate and notarized by Apple, so macOS opens it without a warning.</p>
+
+<h2 id="verify">Check the download</h2>
+<p>Every release is built, signed and notarized by one public workflow of this repository, and has a signed build attestation. You need the <a href="https://cli.github.com/">GitHub CLI</a> for the second check. Run them in the folder with the files of the release:</p>
+<pre><code>shasum -a 256 -c CHECKSUMS-SHA256.txt
+gh attestation verify GuardianShield-&lt;version&gt;-macos-arm64.dmg --repo mikepenz/guardian-shield \
+  --signer-workflow mikepenz/guardian-shield/.github/workflows/release.yml
+xcrun stapler validate GuardianShield-&lt;version&gt;-macos-arm64.dmg</code></pre>
+<p>The attestation names the repository, the workflow, the commit and the tag. For the file that Homebrew fetched, use <code>gh attestation verify "$(brew --cache --cask mikepenz/tap/guardian-shield)" --repo mikepenz/guardian-shield</code>. <code>gh attestation verify</code> prints nothing when it succeeds in a script, so look at its exit code. What this proves and what it does not is written in <a href="https://github.com/mikepenz/guardian-shield/blob/main/docs/releasing.md#verify-a-release">how to verify a release</a>.</p>
 
 <h2 id="requirements">Build from source: requirements</h2>
+<p>Only needed if you want to change the code or to run your own build. The releases above are built the same way, by <code>scripts/bundle.sh --unsigned</code>, and signed in a separate step.</p>
 <ul>
 <li>A Mac with Apple silicon, running macOS 15 or later.</li>
 <li>Xcode with its command line tools, and <a href="https://rustup.rs">rustup</a>. The Rust version is pinned in <code>rust-toolchain.toml</code>.</li>
@@ -60,17 +78,23 @@ scripts/bundle.sh</code></pre>
 <p>To use the command line tool in every terminal, open Settings and make <code>guardian</code> available, or run <code>guardian command install</code>.</p>
 
 <h2 id="update">Updating</h2>
-<p>There is no automatic updater and the code makes no update check. For now, build the new version, replace the app, and press <b>Update now</b> when the app asks. The service refuses an app that is older than the version it knows to be safe.</p>
+<p>There is no automatic updater and the code makes no update check. With Homebrew, run <code>brew upgrade --cask guardian-shield</code>. Otherwise download the new disk image and replace the app in <code>/Applications</code>. Then press <b>Update now</b> when the app asks. The service refuses an app that is older than the version it knows to be safe.</p>
 
 <h2 id="remove">Removing</h2>
-<p>In Settings, under Danger, or with <code>guardian service remove</code>. Removal takes back the trust in the certificate, restores the tool settings that were changed, and deletes <code>/Library/GuardianShield</code> with the history. The last page names anything that macOS did not let go of and how to remove it by hand.</p>
+<p>Remove it from the inside first, because the app put more on your Mac than the app itself: a service that runs as root, a certificate that your Mac trusts, and changes to the settings of your tools. Do one of these:</p>
+<ul>
+<li>In the app, Settings, under Danger.</li>
+<li><code>guardian service remove</code> in a terminal.</li>
+<li><code>brew uninstall --cask guardian-shield</code>, which runs <code>guardian service remove</code> for you before it removes the app. It asks for your password.</li>
+</ul>
+<p>Removal takes back the trust in the certificate, restores the tool settings that were changed, and deletes <code>/Library/GuardianShield</code> with the history. The last page names anything that macOS did not let go of and how to remove it by hand. After that, the app itself can go to the Trash.</p>
 <div class="pager"><a href="./">← Get started</a><a href="how-it-works.html">How it works →</a></div>
           <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
         </article>
       </main>
       <aside class="toc">
         <h3>On this page</h3>
-        <ul><li><a href="#release">With the first release</a></li><li><a href="#requirements">Build from source: requirements</a></li><li><a href="#build">Build from source: steps</a></li><li><a href="#first-run">First run</a></li><li><a href="#update">Updating</a></li><li><a href="#remove">Removing</a></li></ul>
+        <ul><li><a href="#homebrew">With Homebrew</a></li><li><a href="#download">Download the disk image</a></li><li><a href="#verify">Check the download</a></li><li><a href="#requirements">Build from source: requirements</a></li><li><a href="#build">Build from source: steps</a></li><li><a href="#first-run">First run</a></li><li><a href="#update">Updating</a></li><li><a href="#remove">Removing</a></li></ul>
         <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
       </aside>
     </div>

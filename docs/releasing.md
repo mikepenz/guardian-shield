@@ -42,6 +42,14 @@ verify-version → ci → build → sign-macos → release
 
 Without every secret the signing job stops. There is no way to publish an unsigned release.
 
+## Homebrew
+
+Stable releases (no `-rc` in the tag) are installed with `brew install --cask mikepenz/tap/guardian-shield`. The
+cask is in [`mikepenz/homebrew-tap`](https://github.com/mikepenz/homebrew-tap). The last job of the release sends the
+version to that repository, and its workflow checks the build attestation, the SHA-256 against
+`CHECKSUMS-SHA256.txt`, and Apple's notarization before it opens a pull request with the new cask. A person merges it.
+If the event does not arrive, run the workflow "Update guardian-shield cask" in the tap by hand with the version.
+
 ## Verify a release
 
 You need the [GitHub CLI](https://cli.github.com/). Download the `.dmg` and `CHECKSUMS-SHA256.txt` from the release.
@@ -80,13 +88,16 @@ These are settings in GitHub, not files, so they are not in a pull request. Do t
 
 1. **Environment `release`**: Settings → Environments → New. Deployment branches and tags: *Selected branches and
    tags* → add a tag rule `v*`. Add the secrets below to this environment, not to the repository.
-2. **Tag protection**: a ruleset on tags matching `v*` that blocks deletion and updates, and requires signed commits.
+2. **Tag protection**: two rulesets on tags matching `v*`. One blocks deleting and moving them, with no bypass. The
+   other allows creating them only for the repository admin role. A published release tag can then not be changed;
+   to fix a failed release, switch the first ruleset off, correct the tag, and switch it on again.
 3. **Branch protection on `main`**: require a pull request and the checks of `ci.yml`.
 4. **Allowed actions**: Settings → Actions → General. The workflows use the actions of GitHub itself and
    `taiki-e/install-action`, `mikepenz/release-changelog-builder-action` and `ossf/scorecard-action`. Allow them by
    SHA, or by name if you accept that they can then be updated on their own.
 5. **Immutable releases** (Settings → General): switch this on once a prerelease has gone through the whole workflow.
-   Tag `v0.0.1-rc.1`, check the release as above, delete the test release and tag, then enable.
+   Tag `v0.0.1-rc.1`, check the release as above, delete the test release and tag (before the tag rulesets exist,
+   or with the first one switched off), then enable.
 
 | Secret | What |
 | --- | --- |
