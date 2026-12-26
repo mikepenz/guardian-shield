@@ -90,14 +90,14 @@ pub fn says(name: &str) -> Option<bool> {
         return None;
     }
     let words = words(name);
-    let last = words.last()?.as_str();
-    if ABOUT.contains(&last) || ABOUT_ONE.contains(&last) || words.iter().any(|w| NOT_ONE.contains(&w.as_str())) {
+    let last = words.last()?;
+    if ABOUT.contains(&last) || ABOUT_ONE.contains(&last) || words.iter().any(|w| NOT_ONE.contains(&w)) {
         return None;
     }
     let ends = |ends: &[&str]| words.iter().any(|w| ends.iter().any(|e| w.ends_with(e)));
     if ends(&["password", "passwd", "passphrase", "pwd"]) || words.iter().any(|w| w == "pass") {
         return Some(true);
     }
-    let key = words.windows(2).any(|two| two[1] == "key" && ["api", "access", "secret", "private", "auth"].contains(&two[0].as_str()));
+    let key = words.pairs().any(|(a, b)| b == "key" && ["api", "access", "secret", "private", "auth"].contains(&a));
     (key || ends(&["token", "secret", "credential", "credentials", "apikey", "secretkey", "accesskey", "privatekey"])).then_some(false)
 }

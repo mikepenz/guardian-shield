@@ -19,6 +19,7 @@ use bytes::Bytes;
 use flate2::read::GzDecoder;
 use guardian_core::{
     Date, Policy, Reason, Store, Verdict,
+    policy::Rules,
     store::{Checked, Event, HELD, Listing as Stored},
 };
 use guardian_registry::{Algorithm, Dates, Listing, Request as Kind, Signature};
@@ -553,7 +554,7 @@ impl Engine {
             Ok((body, listing))
         })?;
         if let Some(dates) = own_dates(&listing, cutoff)
-            && (q.mirror.is_none() || !(0..dates.len()).any(|i| self.waits(q, &listing, i, dates[i])))
+            && (q.mirror.is_none() || !self.any_waits(q, &listing, &dates))
         {
             return tokio::task::block_in_place(|| self.apply(q, stored.fresh_until, body, listing, dates));
         }
@@ -575,13 +576,15 @@ impl Engine {
     fn apply(&self, q: &Query<'_>, fresh_until: i64, body: Bytes, listing: Listing, dates: Vec<Date>) -> Result<Served, Error> {
         let (now, epoch, policy) = (now(), self.store.epoch(), self.policy(q.site));
         let advisories = self.store.advisories(q.site.eco, q.package)?;
+        // What decides for this package is found once, not once for each of its versions.
+        let rules = policy.rules(q.site.eco, q.package, &advisories);
         let (mut blocked, mut valid_until) = (HashMap::new(), policy.next_expiry(now).unwrap_or(i64::MAX));
         let hidden: Vec<bool> = listing
             .releases
             .iter()
             .zip(&dates)
             .map(|(r, date)| {
-                let Verdict::Block(reason) = policy.evaluate(q.site.eco, q.package, &r.version, *date, &advisories, now) else {
+                let Verdict::Block(reason) = rules.evaluate(&r.version, *date, now) else {
                     return false;
                 };
                 if let Reason::TooNew { allowed_at, .. } = reason {
@@ -620,18 +623,29 @@ impl Engine {
     }
 
     /// Whether a version is held back only because of its date.
-    fn waits(&self, q: &Query<'_>, listing: &Listing, i: usize, date: Date) -> bool {
-        q.site.waits()
-            && matches!(
-                self.store.policy().evaluate(q.site.eco, q.package, &listing.releases[i].version, date, &[], now()),
-                Verdict::Block(_)
-            )
+    fn waits(&self, q: &Query<'_>, version: &str, date: Date) -> bool {
+        let policy = self.store.policy();
+        Self::held_by_date(q, &policy.rules(q.site.eco, q.package, &[]), version, date)
+    }
+
+    fn held_by_date(q: &Query<'_>, rules: &Rules<'_>, version: &str, date: Date) -> bool {
+        q.site.waits() && matches!(rules.evaluate(version, date, now()), Verdict::Block(_))
+    }
+
+    /// Whether any of the releases is held back only because of its date.
+    fn any_waits(&self, q: &Query<'_>, listing: &Listing, dates: &[Date]) -> bool {
+        let policy = self.store.policy();
+        let rules = policy.rules(q.site.eco, q.package, &[]);
+        listing.releases.iter().zip(dates).any(|(r, d)| Self::held_by_date(q, &rules, &r.version, *d))
     }
 
     /// Mirrors can report when they copied a package, which is later than its release. So the public registry is asked,
     /// but only if that decides something: names of trusted internal packages stay inside the company.
     async fn correct(&self, q: &Query<'_>, listing: &Listing, dates: &mut [Date]) {
-        let waiting: Vec<usize> = (0..dates.len()).filter(|i| self.waits(q, listing, *i, dates[*i])).collect();
+        let policy = self.store.policy();
+        let rules = policy.rules(q.site.eco, q.package, &[]);
+        let waiting: Vec<usize> =
+            (0..dates.len()).filter(|i| Self::held_by_date(q, &rules, &listing.releases[*i].version, dates[*i])).collect();
         if waiting.is_empty() {
             return;
         }
@@ -715,7 +729,7 @@ impl Engine {
         while let Some(done) = tasks.join_next().await {
             let (i, mut at, public) = done?;
             if let Some((host, path)) = public
-                && self.waits(q, listing, i, at.map_or(Date::Unknown, Date::At))
+                && self.waits(q, &listing.releases[i].version, at.map_or(Date::Unknown, Date::At))
             {
                 at = last_modified(&self.upstream, &host, &path, None).await.or(at);
             }

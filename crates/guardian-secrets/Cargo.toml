@@ -12,4 +12,9 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+guardian-bench.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "secrets"
+harness = false

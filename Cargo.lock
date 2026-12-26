@@ -367,6 +367,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "guardian-bench"
+version = "0.0.1"
+
+[[package]]
 name = "guardian-cli"
 version = "0.0.1"
 dependencies = [
@@ -382,6 +386,7 @@ name = "guardian-commit"
 version = "0.0.1"
 dependencies = [
  "aws-lc-rs",
+ "guardian-bench",
  "guardian-secrets",
  "serde",
  "serde_json",
@@ -402,6 +407,7 @@ dependencies = [
  "aws-lc-rs",
  "cvss",
  "flate2",
+ "guardian-bench",
  "guardian-log",
  "guardian-registry",
  "rusqlite",
@@ -460,6 +466,7 @@ dependencies = [
  "base64",
  "bytes",
  "flate2",
+ "guardian-bench",
  "guardian-core",
  "guardian-log",
  "guardian-pgp",
@@ -487,6 +494,7 @@ name = "guardian-registry"
 version = "0.0.1"
 dependencies = [
  "base64",
+ "guardian-bench",
  "guardian-format",
  "memchr",
  "pep440_rs",
@@ -501,6 +509,7 @@ version = "0.0.1"
 dependencies = [
  "aho-corasick",
  "base64",
+ "guardian-bench",
  "serde",
  "serde_json",
  "tempfile",

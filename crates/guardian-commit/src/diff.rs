@@ -67,17 +67,42 @@ fn binaries(git: &Git, change: &mut Change) -> io::Result<()> {
     let ids: String = wanted.iter().map(|&i| format!("{}\n", change.files[i].blob)).collect();
     let (sizes, _) = git.read(&["cat-file", "--batch-check"], ids.into_bytes(), 1 << 20)?;
     let mut large = 0;
+    // The files to read, with their sizes, so that all are fetched with a single run of Git.
+    let mut fetch: Vec<(usize, u64)> = Vec::new();
     for (&i, line) in wanted.iter().zip(String::from_utf8_lossy(&sizes).lines()) {
-        let file = &mut change.files[i];
         match line.rsplit(' ').next().and_then(|s| s.parse::<u64>().ok()) {
             Some(size) if size > BIG => large += 1,
-            Some(_) if file.new => {
-                let (content, _) = git.read(&["cat-file", "blob", &file.blob], Vec::new(), BIG)?;
-                if !content.contains(&0) {
-                    file.added.push((1, String::from_utf8_lossy(&content).into_owned()));
-                }
-            }
+            Some(size) if change.files[i].new => fetch.push((i, size)),
             _ => {}
+        }
+    }
+    // As many at once as fit in what one change may read, so that memory stays bounded.
+    let mut rest = fetch.as_slice();
+    while !rest.is_empty() {
+        let (mut count, mut total) = (0, 0);
+        while let Some(&(_, size)) = rest.get(count) {
+            if count > 0 && total + size + 128 > MOST {
+                break;
+            }
+            (count, total) = (count + 1, total + size + 128);
+        }
+        let (now, later) = rest.split_at(count);
+        rest = later;
+        let ids: String = now.iter().map(|&(i, _)| format!("{}\n", change.files[i].blob)).collect();
+        let (out, _) = git.read(&["cat-file", "--batch"], ids.into_bytes(), total + 1024)?;
+        let mut at = 0;
+        for &(i, size) in now {
+            // `<id> blob <size>` and a line break, the content, and a line break.
+            let Some(header) = out[at..].iter().position(|&b| b == b'\n') else { break };
+            let said = std::str::from_utf8(&out[at..at + header]).ok().and_then(|h| h.rsplit(' ').next()?.parse::<u64>().ok());
+            let (start, end) = (at + header + 1, at + header + 1 + size as usize);
+            if said != Some(size) || end > out.len() {
+                break;
+            }
+            at = end + 1;
+            if !out[start..end].contains(&0) {
+                change.files[i].added.push((1, String::from_utf8_lossy(&out[start..end]).into_owned()));
+            }
         }
     }
     if large > 0 {

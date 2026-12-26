@@ -20,7 +20,18 @@ pub fn context(a: Algorithm) -> Option<Context> {
 pub fn hex(a: Algorithm, data: &[u8]) -> Option<String> {
     let mut c = context(a)?;
     c.update(data);
-    Some(c.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect())
+    Some(to_hex(c.finish().as_ref()))
+}
+
+/// Two lowercase digits for each byte, in one allocation.
+fn to_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(DIGITS[usize::from(b >> 4)] as char);
+        out.push(DIGITS[usize::from(b & 15)] as char);
+    }
+    out
 }
 
 /// Whether the registry signed this. `published` is `None` when only an upper limit is known.
@@ -37,6 +48,12 @@ pub fn signed(eco: &dyn Ecosystem, s: &Signature, published: Option<i64>) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_has_two_digits_for_each_byte() {
+        assert_eq!(to_hex(&[0, 1, 0x0f, 0x10, 0xab, 0xff]), "00010f10abff");
+        assert_eq!(hex(Algorithm::Sha1, b"abc").unwrap(), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    }
 
     #[test]
     fn real_npm_signature() {

@@ -359,7 +359,8 @@ impl Ecosystem for PyPi {
     }
 
     fn proof(&self, listing: &[u8], _package: &str, _version: &str, file: &str) -> Option<Proof> {
-        let sha256 = files(&Entries::parse(listing)?)?.into_iter().find_map(|raw| {
+        let mention = text::Mention::of(file);
+        let sha256 = files(&Entries::parse(listing)?)?.into_iter().filter(|raw| mention.in_(raw.as_bytes())).find_map(|raw| {
             let f: File = serde_json::from_str(raw).ok()?;
             (f.filename == file).then_some(f.hashes.sha256?.into_owned())
         })?;

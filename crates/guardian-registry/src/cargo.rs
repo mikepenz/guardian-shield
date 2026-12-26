@@ -151,7 +151,9 @@ impl Ecosystem for Cargo {
     }
 
     fn proof(&self, listing: &[u8], _package: &str, version: &str, _file: &str) -> Option<Proof> {
-        let line = lines(listing).filter_map(|l| serde_json::from_slice::<Line>(l).ok()).find(|l| l.vers == version)?;
+        let mention = text::Mention::of(version);
+        let line =
+            lines(listing).filter(|l| mention.in_(l)).filter_map(|l| serde_json::from_slice::<Line>(l).ok()).find(|l| l.vers == version)?;
         Some(Proof { algorithm: Algorithm::Sha256, digest: text::hex(&line.cksum)?, signature: None })
     }
 
@@ -228,6 +230,21 @@ mod tests {
         assert_eq!(c("static.crates.io", "/other"), Request::Unrecognized);
         assert_eq!(Cargo.listing_url("serde").unwrap().1, "/se/rd/serde");
         assert_eq!(Cargo.listing_url("syn").unwrap().1, "/3/s/syn");
+    }
+
+    #[test]
+    fn the_proof_is_found_however_the_version_is_written() {
+        let sum = |c: char| c.to_string().repeat(64);
+        let doc = format!(
+            "{{\"vers\":\"1.0.0\",\"cksum\":\"{}\"}}\n{{\"vers\":\"1.1\\u002e0\",\"cksum\":\"{}\"}}\n{{\"vers\":\"2.0.0\",\"cksum\":\"{}\",\"deps\":[\"1.2.0\"]}}\n",
+            sum('a'),
+            sum('b'),
+            sum('c')
+        );
+        let digest = |v: &str| Cargo.proof(doc.as_bytes(), "x", v, "").map(|p| p.digest[0]);
+        assert_eq!((digest("1.0.0"), digest("1.1.0"), digest("2.0.0")), (Some(0xaa), Some(0xbb), Some(0xcc)));
+        // Named in another line, but not the version of it.
+        assert_eq!(digest("1.2.0"), None);
     }
 
     #[test]
