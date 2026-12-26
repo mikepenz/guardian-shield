@@ -69,8 +69,6 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test --locked
       - name: Bundle, not signed
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
         run: scripts/bundle.sh --unsigned --skip-frontend
       - name: The bundle has everything the release needs
         run: |
