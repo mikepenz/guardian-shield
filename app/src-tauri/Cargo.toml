@@ -18,7 +18,7 @@ guardian-secrets = { path = "../../crates/guardian-secrets" }
 guardian-setup = { path = "../../crates/guardian-setup" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "=2.13.0", features = ["custom-protocol", "image-png", "macos-private-api", "tray-icon"] }
+tauri = { version = "=2.13.1", features = ["custom-protocol", "image-png", "macos-private-api", "tray-icon"] }
 tokio = { version = "1", features = ["sync", "time"] }
 
 [build-dependencies]
