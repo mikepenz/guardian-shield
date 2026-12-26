@@ -1,6 +1,6 @@
 # Plan: a mode without a system certificate
 
-A plan from 2026-12-26. The first version is built, for npm, pip and Cargo, and is turned on from the command line; [what is still missing](#order-of-work) includes the app's screens. It was run installed in a VM with npm and pip ([what that showed](#installed-in-a-vm)). "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
+A plan from 2026-12-26. The first version is built, for npm, pip and Cargo. It is turned on from the command line or in the app (Settings, How downloads are checked); [what is still missing](#order-of-work) includes uv and the tamper checks. It was run installed in a VM with npm and pip ([what that showed](#installed-in-a-vm)). "Tested" means tried on macOS 27.2 or in a container; everything else comes from reading code or documentation, and [the last section](#not-verified) lists what has to be tried first.
 
 ```sh
 sudo guardian service mode local         # HTTPS; local-plain for no certificate at all
@@ -76,9 +76,9 @@ The protection check asks `registry.npmjs.org`, which this mode closes. The serv
 | Yarn 1, Bun | registry | Our address can end up in the lockfile | 3, with a warning |
 | Poetry | none for all projects | | Not supported |
 
-A tool that is not configured cannot reach the registries. The service has a setting for each ecosystem that lets its tools go there directly, unchecked, which needs the usual confirmation. The app has no switch for it yet.
+A tool that is not configured cannot reach the registries. The service has a setting for each ecosystem that lets its tools go there directly, unchecked, which needs the usual confirmation. The app has a switch for each kind, under the choice in Settings.
 
-**What stops working, and has to be said in the app:**
+**What stops working, and is said in the app** (Settings lists the first four; containers are said to be checked as before, which is from reading the code and not tried):
 
 - Publishing to npm, rubygems.org or the Gradle plugin portal: the mirror takes no writes, and going there directly is closed. It needs a short, confirmed pass.
 - Private packages on npmjs.com: npm does not send the registry's token to another address. With HTTPS the person can add it for our address.
@@ -128,7 +128,7 @@ The keys for the ten years are in `leaves.pem`, readable by root only. Someone w
 
 1. **The upstream fix and the backup exclusion.** Done.
 2. **First version:** server with its limits, launchd sockets, links that lead back, npm, pip, Cargo, closing direct connections, the protection check, mode switch, update and removal. Built.
-3. **Before it is offered:** Cargo downloading through the installed service in a VM, then the app: the switch with its consent, the tools and their switches, and uv.
+3. **Before it is offered:** Cargo downloading through the installed service in a VM, and uv. **The app is built** (the switch behind the password window of macOS, `local-plain` behind typed words and the warning of the command line, the state of the port, a switch for each kind that may go to the registry directly, and the words in the Overview and Manage that no longer claim a trusted certificate). It is only offered as a secondary choice, "Another way, without a certificate", in the first run, and in Settings; the certificate stays the default until this step is done. What the app cannot show yet: a button for a new port (switching to the certificate and back gives one), and a notification when the port is taken.
 4. **Tamper checks:** listeners, self-connection, settings watch, lockfile hashes.
 5. **More tools:** stage 2, then 3.
 6. **Optional:** containers, then other machines.
@@ -167,6 +167,7 @@ On 2026-12-26, in a macOS 27.3 VM with one user, npm and pip:
 ## Not verified
 
 - Cargo downloading through the installed service (only its settings were tried), pip without HTTPS, and a restart of the Mac in this mode.
+- The switch from the app: it was tried with sample data and unit tests only (the settings that follow a switch, in a temporary home folder). The window of macOS, the run as administrator and the settings of a real Mac were not.
 - Restoring the settings of another user than the one who switches.
 - Binding beside our sockets as another user (from XNU source of macOS 26, not of 27).
 - Homebrew, Bundler, Maven and Gradle accept a certificate for `127.0.0.1` from a file, without the keychain.
