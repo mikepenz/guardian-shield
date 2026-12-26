@@ -23,6 +23,19 @@ export const ago = (at: number, now: number) => (now - at < MINUTE ? 'just now' 
 export const date = (at: number) => new Date(at * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' });
 export const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 export const moment = (at: number, now: number) => (now - at < 20 * HOUR ? clock(at) : new Date(at * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
+/** The id of a Gradle plugin, from the name of its marker (group:group.gradle.plugin). Anything else: null. */
+export const pluginId = (name: string): string | null => {
+  const i = name.indexOf(':');
+  return i > 0 && name.slice(i + 1) === `${name.slice(0, i)}.gradle.plugin` ? name.slice(0, i) : null;
+};
+/** A long name cut at its front, at a separator: …jvm.gradle.plugin. The whole name goes into a title attribute. */
+export function tail(name: string, max = 28): string {
+  if (name.length <= max) return name;
+  const end = name.slice(-max), at = end.search(/[:./-]/);
+  return `…${at >= 0 && at < max - 8 ? end.slice(at + 1) : end}`;
+}
+/** Version and project of a row, on one quiet line. */
+export const quiet = (...parts: (string | undefined | false)[]) => parts.filter(Boolean).join(' · ');
 export const known = (path: string) => app.data?.folders?.find((f) => f.path === path);
 /** The name a person gave a project, or that of its folder, which is what people call it. */
 export const own = (path: string) => known(path)?.name || (path.split('/').filter(Boolean).pop() ?? '');

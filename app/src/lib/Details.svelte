@@ -8,7 +8,7 @@
   import Verdict from './details/Verdict.svelte';
   import Icon from './Icon.svelte';
   import { app, copy, deny, fail, link } from './state.svelte';
-  import { folder } from './text';
+  import { folder, pluginId } from './text';
 
   let d = $state<Details | null>(null);
   let box: HTMLElement | undefined = $state();
@@ -21,7 +21,8 @@
   /** The reports that count in the project the panel was opened from. */
   const open = $derived(d ? counting(d, project) : []);
   // The group of a Maven name, or the scope of an npm one, is set smaller than the name itself.
-  const [, group, name] = asked.match(/^(.*[:/])([^:/]+)$/) ?? ['', '', asked];
+  const plugin = pluginId(asked);
+  const [, group, name] = (plugin ? `${plugin}` : asked).match(/^(.*[:/])([^:/]+)$/) ?? ['', '', plugin ?? asked];
   const close = () => (app.details = null);
   $effect(() => {
     void app.version;
@@ -67,8 +68,8 @@
   <div class="drawer glass frost" role="dialog" aria-modal="true" aria-labelledby="details" tabindex="-1" bind:this={box}>
     <header class:over={scrolled}>
       <div>
-        <p class="eco">{d?.name ?? ''}</p>
-        <h2 id="details">{#if group}<span class="ns">{group}</span><wbr />{/if}{name}</h2>
+        <p class="eco">{d?.name ?? ''}{#if plugin}<span class="pill">plugin</span>{/if}</p>
+        <h2 id="details">{#if group}<span class="ns">{group}</span><wbr />{/if}{name}</h2>{#if plugin}<p class="coord"><code class="chipcode" title="The whole name">{asked}</code><button class="btn sm" onclick={() => copy(asked, 'Name')}><Icon name="copy" size={14} />Copy</button></p>{/if}
       </div>
       <button class="icon" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
     </header>
