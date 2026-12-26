@@ -54,10 +54,18 @@ shasum -a 256 -c CHECKSUMS-SHA256.txt
 gh attestation verify GuardianShield-<version>-macos-arm64.dmg --repo mikepenz/guardian-shield \
   --signer-workflow mikepenz/guardian-shield/.github/workflows/release.yml
 
+#    Or from the file: the same statement is attached to the release, so GitHub's attestation store is not asked
+gh attestation verify GuardianShield-<version>-macos-arm64.dmg --repo mikepenz/guardian-shield \
+  --bundle GuardianShield-<version>.intoto.jsonl
+
 # 3. Apple's side: the ticket is attached, and Gatekeeper accepts it
 xcrun stapler validate GuardianShield-<version>-macos-arm64.dmg
 spctl --assess --type open --context context:primary-signature --verbose=4 GuardianShield-<version>-macos-arm64.dmg
 ```
+
+`gh attestation verify` prints nothing when it succeeds in a script or pipe; its exit code 0 is the answer
+(`--format json` shows the statement). The `.intoto.jsonl` file is also what OpenSSF Scorecard looks for to see
+that a release is signed.
 
 The attestation names the repository, the workflow file, the commit and the tag. The release page links the workflow
 run, whose log shows every step. Run `gh attestation verify ... --format json` to read the whole statement.
