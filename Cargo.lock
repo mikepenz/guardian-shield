@@ -491,11 +491,11 @@ dependencies = [
 
 [[package]]
 name = "guardian-bench"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "guardian-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "guardian-commit",
  "guardian-posture",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-commit"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "guardian-bench",
@@ -518,14 +518,14 @@ dependencies = [
 
 [[package]]
 name = "guardian-consent"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "guardian-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "cvss",
@@ -542,11 +542,11 @@ dependencies = [
 
 [[package]]
 name = "guardian-format"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "guardian-import"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "guardian-registry",
  "serde",
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-log"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "tempfile",
  "tracing",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-pgp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-posture"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "guardian-bench",
  "guardian-format",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-proxy"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-registry"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "guardian-bench",
@@ -631,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-secrets"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aho-corasick",
  "base64",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-setup"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "libc",
@@ -652,7 +652,7 @@ dependencies = [
 
 [[package]]
 name = "guardiand"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "aws-lc-rs",
  "base64",
