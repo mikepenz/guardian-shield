@@ -21,7 +21,7 @@
     'bad-signature': 'This file does not match what its registry signed or listed. It was stopped, and it can’t be approved.',
     insecure: 'It was asked for over http, without encryption. Anyone between you and the server could have changed it. Use the https address of the repository, or see Repositories in Settings.',
     denied: 'You never want this package, so it was stopped. It is on your list in Settings, under Never allow.',
-    vulnerable: 'This version has a critical known problem, and your settings block those.',
+    vulnerable: 'This version has a critical known problem, and your settings block those. You can still allow it, if you know that the problem doesn’t affect you.',
   };
   const how = (b: Blocked) => (b.reason === 'insecure' ? 'Change the address of the repository to https, or use another repository.' : 'Find out what requires it, remove or replace it, and update the lockfile.');
   const prompt = (b: Blocked) => `Guardian Shield blocked ${b.package} ${b.version} (${b.ecosystem}), reason: ${b.reason}${b.advisory ? ` (${b.advisory})` : ''}. ${b.project ? `The project is ${b.project}. ` : ''}${how(b)} Do not try to get around the block.`;
@@ -76,7 +76,12 @@
         </dl>
         <h3 style="margin-bottom:6px">What to do</h3>
         <p style="color:var(--text-2);max-width:60ch">Find out which of your dependencies asks for it, remove that, then run the install again.</p>
-        <div class="acts" style="margin-top:16px">{#if b.reason === 'denied'}<button class="btn" onclick={() => go('settings')}>Open Settings</button>{/if}<button class="btn primary" onclick={() => copy(prompt(b), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button></div>
+        <div class="acts" style="margin-top:16px">
+          {#if b.reason === 'denied'}<button class="btn" onclick={() => go('settings')}>Open Settings</button>{/if}
+          <button class="btn primary" onclick={() => copy(prompt(b), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
+          {#if b.reason === 'vulnerable'}<button class="btn" onclick={() => allow(b, false, true)}>Allow once</button><button class="btn" onclick={() => allow(b)}>Allow this version</button>{/if}
+        </div>
+        {#if b.reason === 'vulnerable'}<p class="key">Allow once lets one install through and leaves no rule behind. You confirm either one first.</p>{/if}
       {:else}
         {@const w = current as Held}
         {@render title(w.ecosystem, w.package, w.version)}
@@ -96,6 +101,7 @@
         </dl>
         <div class="acts">
           <button class="btn primary" onclick={() => allow(w)}>Allow this version</button>
+          <button class="btn" title="Lets one install through and leaves no rule behind" onclick={() => allow(w, false, true)}>Allow once</button>
           {#if w.asked && !w.quiet}<button class="btn" onclick={() => wait(w)}>Keep waiting</button>{/if}
         </div>
         <p class="key">You confirm it first. Known malware stays blocked in every case.</p>

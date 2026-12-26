@@ -29,12 +29,20 @@ pub const COMMITS: &str = "commits.json";
 /// All public certificates and ours, for Java, which reads only one list.
 pub const JAVA: &str = "java-trust.jks";
 
+/// The setting of Java that names the list.
+pub(crate) const TRUST_STORE: &str = "javax.net.ssl.trustStore";
+
 /// The folder that containers get, with these two and a list for tools that read only one.
 pub const TRUST: &str = "trust";
 pub const BUNDLE: &str = "bundle.pem";
 
 const BLOCK: block::Block =
     block::Block { start: "# Guardian Shield: start (added so this tool trusts the local certificate)", end: "# Guardian Shield: end" };
+/// Its own marks, as it stands in the same shell profile as the block for Node.
+pub(crate) const JAVA_BLOCK: block::Block = block::Block {
+    start: "# Guardian Shield Java: start (added so every Java program trusts the local certificate)",
+    end: "# Guardian Shield Java: end",
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
@@ -59,6 +67,8 @@ pub struct Tool {
 
 struct Rule {
     name: &'static str,
+    /// The marks around its lines.
+    block: &'static block::Block,
     /// Exists when the tool is in use, relative to the home folder.
     signs: &'static [&'static str],
     file: &'static str,
@@ -80,6 +90,7 @@ fn rules(shell: &str) -> Vec<Rule> {
     vec![
         Rule {
             name: "Gradle",
+            block: &BLOCK,
             signs: &[".gradle"],
             file: ".gradle/gradle.properties",
             instead: None,
@@ -92,6 +103,7 @@ fn rules(shell: &str) -> Vec<Rule> {
         },
         Rule {
             name: "Maven",
+            block: &BLOCK,
             signs: &[".m2"],
             file: ".mavenrc",
             instead: None,
@@ -103,6 +115,7 @@ fn rules(shell: &str) -> Vec<Rule> {
         },
         Rule {
             name: "Node and containers",
+            block: &BLOCK,
             signs: &[".npm", ".bun", ".nvm", ".yarn", "Library/pnpm", "Library/Application Support/com.apple.container"],
             file: profile,
             instead: None,
@@ -118,8 +131,40 @@ fn rules(shell: &str) -> Vec<Rule> {
                 ]
             },
         },
+        // Gradle and Maven read the files above, but not with a home folder of their own, as tests and other tools often
+        // give them. Every Java program reads this variable, and says on its error output that it did.
+        Rule {
+            name: "Java",
+            block: &JAVA_BLOCK,
+            signs: &[
+                ".gradle",
+                ".m2",
+                ".android",
+                ".sdkman",
+                ".jenv",
+                ".asdf/installs/java",
+                ".local/share/mise/installs/java",
+                "Library/Android",
+                "Library/Java/JavaVirtualMachines",
+            ],
+            file: profile,
+            instead: None,
+            unmarked: None,
+            top: false,
+            conflicts: &["javax.net.ssl.trustStore"],
+            others: &[".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"],
+            lines: |dir| {
+                let list = dir.join(JAVA);
+                let list = list.display();
+                // Once, however many shells are inside each other, and never a list that is not there.
+                vec![format!(
+                    "if [ -f \"{list}\" ]; then case \"${{JAVA_TOOL_OPTIONS-}}\" in *{TRUST_STORE}=*) ;; *) export JAVA_TOOL_OPTIONS=\"${{JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }}-D{TRUST_STORE}={list}\" ;; esac; fi"
+                )]
+            },
+        },
         Rule {
             name: "uv",
+            block: &BLOCK,
             signs: &[".cache/uv", ".local/share/uv", ".config/uv"],
             file: ".config/uv/uv.toml",
             instead: None,
@@ -133,6 +178,7 @@ fn rules(shell: &str) -> Vec<Rule> {
         // certificates, Bundler reads nothing else, so it is the list with the public ones.
         Rule {
             name: "RubyGems and Bundler",
+            block: &BLOCK,
             signs: &[
                 ".gemrc",
                 ".gem",
@@ -188,7 +234,7 @@ pub fn check(home: &Path, shell: &str, folder: &Path) -> io::Result<Vec<Tool>> {
                 .others
                 .iter()
                 .filter(|o| **o != name)
-                .find_map(|o| Some((o, conflict(&r, &BLOCK.remove(&read(&home.join(o)).ok()??)?)?)))
+                .find_map(|o| Some((o, conflict(&r, &r.block.remove(&read(&home.join(o)).ok()??)?)?)))
             {
                 Some((other, line)) => State::Conflict(format!("Already set in ~/{other}: {line}")),
                 None => state(&r, before, &lines, folder),
@@ -203,7 +249,7 @@ pub fn check(home: &Path, shell: &str, folder: &Path) -> io::Result<Vec<Tool>> {
 
 fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path) -> State {
     let text = before.clone().unwrap_or_default();
-    let Some(own) = BLOCK.remove(&text) else { return State::Conflict("Our block in this file is damaged. Remove it by hand.".into()) };
+    let Some(own) = r.block.remove(&text) else { return State::Conflict("Our block in this file is damaged. Remove it by hand.".into()) };
     let own = without_unmarked(r, own, folder);
     // A setting that is already right needs nothing from us.
     if lines.iter().all(|l| own.lines().any(|o| o.trim() == l)) {
@@ -213,14 +259,14 @@ fn state(r: &Rule, before: Option<String>, lines: &[String], folder: &Path) -> S
         return State::Conflict(format!("Already set to something else: {line}"));
     }
     // Another part of ours can stand after this one, such as the `container` command. Only at the top does the place count.
-    if !r.top && BLOCK.holds(&text, lines) {
+    if !r.top && r.block.holds(&text, lines) {
         return State::Ready;
     }
     // Such a line swallows the one after it, which would be ours.
     if !r.top && own.trim_end().ends_with('\\') {
         return State::Conflict("The last line ends with \\ and is not complete.".into());
     }
-    let after = BLOCK.add(&own, lines, r.top);
+    let after = r.block.add(&own, lines, r.top);
     if after == text { State::Ready } else { State::Change { before, after } }
 }
 
@@ -233,6 +279,17 @@ fn conflict(r: &Rule, text: &str) -> Option<String> {
 pub fn apply(tool: &Tool) -> io::Result<()> {
     let State::Change { before, after } = &tool.state else { return Ok(()) };
     replace(&tool.file, before.as_deref(), after)
+}
+
+/// Makes the change of one tool, or of every one. Each is looked at again right before, as two can share a file.
+pub fn connect(home: &Path, shell: &str, folder: &Path, only: Option<&str>) -> io::Result<()> {
+    let names: Vec<_> = check(home, shell, folder)?.iter().map(|t| t.name).filter(|name| only.is_none_or(|o| o == *name)).collect();
+    for name in names {
+        if let Some(tool) = check(home, shell, folder)?.into_iter().find(|t| t.name == name) {
+            apply(&tool)?;
+        }
+    }
+    Ok(())
 }
 
 /// Writes a file that was looked at before. Fails if it is different by now.
@@ -249,7 +306,7 @@ pub fn undo(home: &Path) -> io::Result<Vec<PathBuf>> {
     for r in rules("zsh").into_iter().chain(rules("bash")) {
         for file in [Some(r.file), r.instead].into_iter().flatten().map(|f| home.join(f)) {
             let Ok(Some(text)) = read(&file) else { continue };
-            let own = BLOCK.remove(&text).ok_or_else(|| io::Error::other(format!("the block in {} is damaged", file.display())))?;
+            let own = r.block.remove(&text).ok_or_else(|| io::Error::other(format!("the block in {} is damaged", file.display())))?;
             let own = without_unmarked(&r, own, Path::new(FOLDER));
             if own == text {
                 continue;
@@ -333,6 +390,31 @@ mod tests {
     }
 
     #[test]
+    fn java_gets_the_list_from_the_shell_once() {
+        let dir = home(&[(".zshenv", "export JAVA_TOOL_OPTIONS=-Xss2m\n")]);
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join(JAVA), "").unwrap();
+        connect(dir.path(), "/bin/zsh", folder.path(), Some("Java")).unwrap();
+        let text = fs::read_to_string(dir.path().join(".zshenv")).unwrap();
+        // As a shell inside a shell would read it.
+        let script = format!("{text}{text}printf %s \"$JAVA_TOOL_OPTIONS\"");
+        let run = |shell: &str| {
+            let out = std::process::Command::new(shell).args(["-c", &script]).env_remove("JAVA_TOOL_OPTIONS").output().unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let list = folder.path().join(JAVA);
+        let wanted = format!("-Xss2m -Djavax.net.ssl.trustStore={}", list.display());
+        assert_eq!((run("/bin/zsh"), run("/bin/bash")), (wanted.clone(), wanted));
+        // Without the list, Java could not reach anything.
+        fs::remove_file(list).unwrap();
+        assert_eq!(run("/bin/zsh"), "-Xss2m");
+        // A list of the person's own stays.
+        let mine = home(&[(".zshrc", "export JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/mine\n")]);
+        let java = setup(mine.path()).into_iter().find(|t| t.name == "Java").unwrap();
+        assert!(matches!(java.state, State::Conflict(_)), "{:?}", java.state);
+    }
+
+    #[test]
     fn a_tool_stays_connected_when_the_container_command_comes_after_it() {
         let dir = home(&[(".zshenv", "export A=1\n")]);
         let service = tempfile::tempdir().unwrap();
@@ -349,11 +431,8 @@ mod tests {
     fn undo_restores_every_file_exactly() {
         let files = [(".gradle/gradle.properties", "a=b\n"), (".zshenv", "export A=1"), (".config/uv/uv.toml", "[pip]\nstrict = true\n")];
         let dir = home(&files);
-        let tools = setup(dir.path());
-        assert_eq!(tools.len(), 4);
-        for t in &tools {
-            apply(t).unwrap();
-        }
+        assert_eq!(setup(dir.path()).len(), 5);
+        connect(dir.path(), "/bin/zsh", Path::new("/t"), None).unwrap();
         assert!(setup(dir.path()).iter().all(|t| t.state == State::Ready), "nothing is added twice");
         let uv = fs::read_to_string(dir.path().join(".config/uv/uv.toml")).unwrap();
         assert!(uv.find("system-certs").unwrap() < uv.find("[pip]").unwrap());

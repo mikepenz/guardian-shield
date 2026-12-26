@@ -14,7 +14,7 @@ use guardian_core::{
     DAY, Reason, Store,
     advisory::{Advisory, update_to},
     policy::{Approval, Date, Trust},
-    store::RULES_FOR,
+    store::{ARCHIVED, RULES_FOR},
     store::{Download, Finding, Moved, Stamped, Waiting, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
@@ -50,6 +50,9 @@ enum Command {
         ecosystem: Option<String>,
         project: Option<String>,
         state: String,
+        /// Also what only archived projects use. A chosen project is always shown.
+        #[serde(default)]
+        archived: bool,
     },
     /// Everything about one version, or about a package if the version is empty.
     Details {
@@ -95,6 +98,11 @@ enum Command {
         name: String,
         part_of: Option<String>,
     },
+    /// Says that a person is done with a project, or not any more.
+    ArchiveProject {
+        path: String,
+        on: bool,
+    },
     /// Marks an advisory as not relevant for a project, or without a reason as relevant again.
     NotRelevant {
         project: String,
@@ -126,6 +134,9 @@ enum Command {
         ecosystem: String,
         package: String,
         version: String,
+        /// For one download only, without an approval that stays.
+        #[serde(default)]
+        once: bool,
     },
     AllowAll {
         minutes: i64,
@@ -247,13 +258,16 @@ pub async fn serve(
 ) {
     loop {
         let stream = crate::accept(&listener).await;
-        let Some(app) = App::new(&stream) else {
-            let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| process::chain(p).join(" > ")).unwrap_or_default();
-            guardian_log::warn!(who, "refused a program that pretends to be the app");
-            continue;
-        };
         let (health, mirrors, repositories, changes) = (health.clone(), mirrors.clone(), repositories.clone(), changes.clone());
-        tokio::spawn(async move { talk(stream, app, health, mirrors, repositories, changes).await });
+        // Looking at who it is takes a moment, which the next one in line must not wait for.
+        tokio::spawn(async move {
+            let Some(app) = tokio::task::block_in_place(|| App::new(&stream)) else {
+                let who = stream.peer_cred().ok().and_then(|p| p.pid()).map(|p| process::chain(p).join(" > ")).unwrap_or_default();
+                guardian_log::warn!(who, "refused a program that pretends to be the app");
+                return Ok(());
+            };
+            talk(stream, app, health, mirrors, repositories, changes).await
+        });
     }
 }
 
@@ -386,8 +400,16 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         Command::Overview => overview(store, now),
         Command::Live => Ok(serde_json::to_value(store.live(now))?),
         Command::Notices { since } => notices(store, since, now),
-        Command::Packages { search, ecosystem, project, state } => {
-            packages(store, &search, ecosystem.as_deref(), project.as_deref(), &state, now)
+        Command::Packages { search, ecosystem, project, state, archived } => {
+            let ask = Ask { search: &search, eco: ecosystem.as_deref(), project: project.as_deref(), state: &state, archived };
+            packages(store, &ask, now)
+        }
+        Command::ArchiveProject { path, on } => {
+            if path.is_empty() {
+                return Err("A project is needed".into());
+            }
+            store.archive(&path, on)?;
+            done
         }
         Command::Details { ecosystem, package, version } => details(store, &ecosystem, &package, &version),
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
@@ -465,8 +487,18 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.forget_untrusted(program.as_deref())?;
             done
         }
-        Command::Allow { ecosystem, package, version } => {
-            store.approve_version(&eco(&ecosystem)?, &package, &version, now)?;
+        Command::Allow { ecosystem, package, version, once } => {
+            let known = by_id(&ecosystem).ok_or("unknown ecosystem")?;
+            // Typed by hand, it may be written another way than the registry does.
+            let (package, version) = (known.normalize(package.trim()), version.trim());
+            if package.is_empty() || version.is_empty() {
+                return Err("A package and a version are needed".into());
+            }
+            if once {
+                store.approve_once(known.id(), &package, version, now)?;
+            } else {
+                store.approve_version(known.id(), &package, version, now)?;
+            }
             done
         }
         Command::AllowAll { minutes } => {
@@ -482,20 +514,16 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             done
         }
         Command::Trust { ecosystem, pattern } => {
-            if pattern.trim_matches(['*', '.', '/', ':', '@']).is_empty() {
-                return Err("this would trust everyone".into());
-            }
-            store.trust(&eco(&ecosystem)?, &pattern)?;
+            let known = by_id(&ecosystem).ok_or("unknown ecosystem")?;
+            store.trust(known.id(), &tidied(known, &pattern)?)?;
             done
         }
         Command::Rule { kind, ecosystem, pattern, on } => {
-            let pattern = pattern.trim();
-            if !RULES_FOR.contains(&kind.as_str()) || !Trust::is_pattern(pattern) {
+            if !RULES_FOR.contains(&kind.as_str()) {
                 return Err("not-a-pattern".into());
             }
             let known = by_id(&ecosystem).ok_or("unknown ecosystem")?;
-            let pattern = if pattern.ends_with('*') { pattern.to_owned() } else { known.normalize(pattern) };
-            store.rule(&kind, &ecosystem, &pattern, on)?;
+            store.rule(&kind, &ecosystem, &tidied(known, &pattern)?, on)?;
             done
         }
         Command::Untrust { ecosystem, pattern } => {
@@ -553,6 +581,16 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             done
         }
     }
+}
+
+/// A pattern of packages that a person typed, written as the registry writes names. An error if it can not stand for
+/// anything, or would stand for everything.
+fn tidied(eco: &dyn guardian_registry::Ecosystem, pattern: &str) -> Result<String, Error> {
+    let pattern = pattern.trim();
+    if !Trust::is_pattern(pattern) {
+        return Err("not-a-pattern".into());
+    }
+    Ok(if pattern.ends_with('*') { pattern.to_owned() } else { eco.normalize(pattern) })
 }
 
 fn name(id: &str) -> &str {
@@ -614,9 +652,12 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
             json!({ "id": e.id(), "name": e.name(), "bars": bars, "marks": marks, "projects": projects.get(e.id()).unwrap_or(&0) })
         })
         .collect();
-    let blocked = store.query(
-        "SELECT eco, package, version, project, tool, result, detail, MAX(at) FROM event
-         WHERE at > ?1 AND result IN ('malware','bad-signature','vulnerable','insecure','denied') GROUP BY 1,2,3,4 ORDER BY 8 DESC LIMIT 50",
+    // Without what came through after it was refused. That is never so for malware.
+    let mut blocked = store.query(
+        "SELECT * FROM (SELECT eco, package, version, project, tool, result, detail, MAX(at) AS last FROM event
+           WHERE at > ?1 AND result IN ('malware','bad-signature','vulnerable','insecure','denied') GROUP BY 1,2,3,4) b
+         WHERE result = 'malware' OR NOT EXISTS(SELECT 1 FROM used u WHERE u.eco=b.eco AND u.package=b.package AND u.version=b.version AND u.last >= b.last)
+         ORDER BY last DESC LIMIT 50",
         [now - 30 * DAY],
         |r| {
             let eco: String = r.get(0)?;
@@ -625,9 +666,17 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
                 "url": by_id(&eco).map(|e| e.advisory_page(&r.get::<_, String>(6).unwrap_or_default())) }))
         },
     )?;
+    // What a person has allowed since then does not need them any more.
+    let policy = store.policy();
+    blocked.retain(|b| {
+        let text = |k: &str| b[k].as_str().unwrap_or_default();
+        text("reason") != "vulnerable" || !policy.is_approved(text("ecosystem"), text("package"), text("version"), now)
+    });
     find_owners(store)?;
     tidy(store, now)?;
-    let findings = findings(store, None)?;
+    let mut findings = findings(store, None)?;
+    let aside = store.archived()?;
+    findings.retain(|f| f.malware || concerns(&f.projects, &aside));
     let mut status = control::status(store)?;
     status["off"] = store.policy().off.into();
     status["paused_until"] = paused_until(store, now)?.into();
@@ -829,14 +878,24 @@ fn moved(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
 fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     let waiting: Vec<_> = pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
+    // Malware and changed files every time. The other refusals once a day each, as a build may ask again and again.
     let bad = store.query(
-        "SELECT eco, package, version, project, result, MAX(at) FROM event WHERE at > ?1 AND result IN ('malware','bad-signature') GROUP BY 1,2,3",
+        "SELECT eco, package, version, project, result, MAX(at) FROM event e WHERE at > ?1 AND (result IN ('malware','bad-signature')
+         OR result IN ('vulnerable','insecure','denied') AND NOT EXISTS(SELECT 1 FROM event o WHERE o.at > e.at - 86400 AND o.at <= ?1
+           AND o.eco=e.eco AND o.package=e.package AND o.version=e.version AND o.result=e.result)) GROUP BY 1,2,3",
         [since],
         |r| Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "project": r.get::<_, String>(3)?, "reason": r.get::<_, String>(4)? })),
     )?;
-    let alerts = store.query("SELECT eco, package, version, advisory, malware FROM alert WHERE at > ?1 AND done = 0", [since], |r| {
-        Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? }))
-    })?;
+    // Nothing about what only archived projects use, unless it is malware, which may have run already.
+    let alerts = store.query(
+        &format!(
+            "SELECT eco, package, version, advisory, malware FROM alert a WHERE at > ?1 AND done = 0 AND (malware
+             OR EXISTS(SELECT 1 FROM used u WHERE u.eco=a.eco AND u.package=a.package AND u.version=a.version AND u.project NOT IN {ARCHIVED} AND u.project != '')
+             OR NOT EXISTS(SELECT 1 FROM used u WHERE u.eco=a.eco AND u.package=a.package AND u.version=a.version AND u.project != ''))"
+        ),
+        [since],
+        |r| Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? })),
+    )?;
     Ok(
         json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
@@ -848,14 +907,40 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     )
 }
 
+/// The same as [`concerns`], for a group of rows of `used`.
+const CONCERNS: &str = concat!(
+    "(SUM(project != '' AND project NOT IN (SELECT path FROM folder WHERE archived != 0 OR part_of IN (SELECT path FROM folder WHERE archived != 0))) > 0",
+    " OR SUM(project != '') = 0)"
+);
+
 /// At most this many rows are shown. The search finds the rest.
 const ROWS: usize = 200;
 
-fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str>, state: &str, now: i64) -> Result<Value, Error> {
+/// Whether something that these projects use is still of interest: it is not only used by archived ones. What no project
+/// is known to use stays.
+fn concerns(projects: &[String], aside: &std::collections::HashSet<String>) -> bool {
+    aside.is_empty() || projects.iter().all(String::is_empty) || projects.iter().any(|p| !p.is_empty() && !aside.contains(p))
+}
+
+/// What the list of packages is asked for.
+struct Ask<'a> {
+    search: &'a str,
+    eco: Option<&'a str>,
+    project: Option<&'a str>,
+    state: &'a str,
+    archived: bool,
+}
+
+fn packages(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
+    let &Ask { search, eco, project, state, archived } = ask;
+    // A chosen project is shown, archived or not.
+    let everything = archived || project.is_some();
+    let aside = if everything { Default::default() } else { store.archived()? };
     let fits = |id: &str, package: &str, projects: &[String]| {
         let s = search.to_lowercase();
         eco.is_none_or(|e| e == id)
             && project.is_none_or(|p| projects.iter().any(|q| q == p))
+            && concerns(projects, &aside)
             && (package.to_lowercase().contains(&s) || projects.iter().any(|p| p.to_lowercase().contains(&s)))
     };
     let mut rows = Vec::new();
@@ -863,7 +948,11 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
         // One row per version, with its worst problem, which comes first.
         let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
         let findings = findings(store, None)?;
-        for f in findings.iter().filter(|f| fits(f.ecosystem, &f.package, &f.projects)) {
+        // Malware may have run already, wherever that was.
+        for f in findings
+            .iter()
+            .filter(|f| if f.malware { fits(f.ecosystem, &f.package, &[]) } else { fits(f.ecosystem, &f.package, &f.projects) })
+        {
             if let Some(row) = seen.get(&(f.ecosystem, f.package.as_str(), f.version.as_str())) {
                 let row: &mut Value = &mut rows[*row];
                 row["problems"] = (row["problems"].as_i64().unwrap_or(1) + 1).into();
@@ -909,9 +998,12 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
         let known: std::collections::HashSet<String> =
             rows.iter().map(|r| format!("{} {} {}", r["ecosystem"], r["package"], r["version"])).collect();
         let used = store.query(
-            "SELECT eco, package, version, json_group_array(project), MAX(last), COUNT(*) OVER () FROM used
-             WHERE gone = 0 AND (?1 IS NULL OR eco = ?1) AND (?4 IS NULL OR project = ?4) AND (package LIKE ?2 ESCAPE '\\' OR project LIKE ?2 ESCAPE '\\') GROUP BY 1,2,3 ORDER BY 5 DESC LIMIT ?3",
-            (eco, format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")), (ROWS + known.len()) as i64, project),
+            &format!(
+                "SELECT eco, package, version, json_group_array(project), MAX(last), COUNT(*) OVER () FROM used
+                 WHERE gone = 0 AND (?1 IS NULL OR eco = ?1) AND (?4 IS NULL OR project = ?4) AND (package LIKE ?2 ESCAPE '\\' OR project LIKE ?2 ESCAPE '\\') GROUP BY 1,2,3
+                 HAVING ?5 OR {CONCERNS} ORDER BY 5 DESC LIMIT ?3"
+            ),
+            (eco, format!("%{}%", search.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")), (ROWS + known.len()) as i64, project, everything),
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(5)?)),
         )?;
         total = used.first().map_or(0, |u| u.4 as usize).max(total);
@@ -923,6 +1015,12 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
         }
     }
     rows.truncate(ROWS);
+    // Who uses something is told without the projects that are set aside.
+    for row in &mut rows {
+        if let Some(projects) = row["projects"].as_array_mut() {
+            projects.retain(|p| p.as_str().is_none_or(|p| !aside.contains(p)));
+        }
+    }
     for row in &mut rows {
         let text = |k: &str| row[k].as_str().unwrap_or_default().to_owned();
         let (eco, package, version) = (text("ecosystem"), text("package"), text("version"));
@@ -938,15 +1036,20 @@ fn packages(store: &Store, search: &str, eco: Option<&str>, project: Option<&str
         }
     }
     let count = |sql: &str| store.query(sql, [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)));
-    let used: HashMap<String, i64> =
-        count("SELECT eco, COUNT(*) FROM (SELECT DISTINCT eco, package, version FROM used WHERE gone = 0) GROUP BY 1")?
-            .into_iter()
-            .collect();
+    let used: HashMap<String, i64> = store
+        .query(
+            &format!("SELECT eco, COUNT(*) FROM (SELECT eco FROM used WHERE gone = 0 GROUP BY eco, package, version HAVING ?1 OR {CONCERNS}) GROUP BY 1"),
+            [everything],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+        )?
+        .into_iter()
+        .collect();
+    let archived = store.archived()?;
     let projects =
         count("SELECT project, COUNT(*) FROM used WHERE project != '' AND gone = 0 GROUP BY 1 ORDER BY MAX(last) DESC LIMIT 500")?;
     Ok(json!({ "total": total, "packages": rows,
         "ecosystems": shown(store)?.iter().map(|e| json!({ "id": e.id(), "name": e.name(), "n": used.get(e.id()).unwrap_or(&0) })).collect::<Vec<_>>(),
-        "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n })).collect::<Vec<_>>() }))
+        "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n, "archived": archived.contains(&path) })).collect::<Vec<_>>() }))
 }
 
 fn report(eco: &dyn guardian_registry::Ecosystem, a: &Advisory, fixed_in: Option<&str>) -> Value {
@@ -1021,6 +1124,7 @@ fn projects(store: &Store) -> Result<Value, Error> {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))
     })?;
     let moved: Vec<_> = store.moved(None)?.into_iter().filter(Moved::open).collect();
+    let archived = store.archived()?;
     let mut projects = Vec::new();
     for (path, ecos, packages, last) in rows {
         let ecos: Vec<String> = serde_json::from_str(&ecos)?;
@@ -1031,7 +1135,7 @@ fn projects(store: &Store) -> Result<Value, Error> {
             .filter(|m| m.sights.iter().any(|s| s.projects.contains(&path)))
             .map(|m| json!({ "ecosystem": m.ecosystem, "name": name(&m.ecosystem), "package": m.package, "version": m.version }))
             .collect();
-        projects.push(json!({ "path": path, "moved": moved, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
+        projects.push(json!({ "path": path, "archived": archived.contains(&path), "moved": moved, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
     }
     Ok(json!({ "projects": projects }))
 }
@@ -1176,10 +1280,11 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
     let pattern = |t: &Trust| json!({ "ecosystem": t.eco, "name": name(&t.eco), "pattern": t.pattern });
     let policy = store.policy();
     let kinds = shown(store)?;
+    let once = store.once()?;
     let approvals: Vec<Value> = store
         .approvals(now)?
         .into_iter()
-        .map(|(id, a)| json!({ "id": id, "ecosystem": a.eco, "name": a.eco.as_deref().map(name), "package": a.package, "version": a.version, "expires": a.expires, "old_enough_at": a.old_enough_at(policy.min_age).filter(|at| *at > now) }))
+        .map(|(id, a)| json!({ "id": id, "ecosystem": a.eco, "name": a.eco.as_deref().map(name), "package": a.package, "version": a.version, "expires": a.expires, "once": once.contains(&id), "old_enough_at": a.old_enough_at(policy.min_age).filter(|at| *at > now) }))
         .collect();
     Ok(json!({
         "min_age": policy.min_age / DAY,
@@ -1418,6 +1523,113 @@ mod tests {
     }
 
     #[test]
+    fn every_refusal_is_told_and_a_vulnerable_one_can_be_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let refused = |package: &str, result: &'static str, at: i64| Event { at, ..event(package, "1.0.0", result, None) };
+        let told = |since: i64| {
+            let n = run(json!({ "command": "notices", "since": since }));
+            let mut all: Vec<_> = n["blocked"].as_array().unwrap().iter().map(|b| b["package"].as_str().unwrap().to_owned()).collect();
+            all.sort();
+            all
+        };
+        let start = now() - 2 * 3600;
+        for (package, result) in [("bad", "malware"), ("old", "vulnerable"), ("plain", "insecure"), ("never", "denied")] {
+            store.record(refused(package, result, start));
+        }
+        store.flush();
+        assert_eq!(told(start - 1), ["bad", "never", "old", "plain"]);
+        // A build that tries again does not ring again, malware does.
+        store.record(refused("old", "vulnerable", start + 600));
+        store.record(refused("bad", "malware", start + 600));
+        store.flush();
+        assert_eq!(told(start + 1), ["bad"]);
+
+        let listed = || {
+            let o = run(json!({ "command": "overview" }));
+            let mut all: Vec<_> = o["blocked"].as_array().unwrap().iter().map(|b| b["package"].as_str().unwrap().to_owned()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(listed(), ["bad", "never", "old", "plain"]);
+        for package in ["old", "bad"] {
+            run(json!({ "command": "allow", "ecosystem": "npm", "package": package, "version": "1.0.0", "once": true }));
+        }
+        assert_eq!(listed(), ["bad", "never", "plain"], "no approval ever hides malware");
+        let approvals = run(json!({ "command": "settings" }))["approvals"].clone();
+        assert!(approvals.as_array().unwrap().iter().all(|a| a["once"] == true && a["expires"].is_i64()), "{approvals}");
+        // Once it came through, the refusal from before is settled, also after the approval is gone.
+        store.record(Event { at: now(), ..event("old", "1.0.0", "ok", None) });
+        for a in approvals.as_array().unwrap() {
+            run(json!({ "command": "revoke", "id": a["id"] }));
+        }
+        store.flush();
+        assert_eq!(listed(), ["bad", "never", "plain"]);
+    }
+
+    #[test]
+    fn what_a_person_types_to_allow_is_written_as_the_registry_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).map_err(|e| e.to_string());
+        run(json!({ "command": "trust", "ecosystem": "pypi", "pattern": " Typing_Extensions " })).unwrap();
+        run(json!({ "command": "allow", "ecosystem": "pypi", "package": "Some_Name", "version": " 1.0 " })).unwrap();
+        for pattern in ["*", "a*", "two words"] {
+            assert_eq!(
+                run(json!({ "command": "trust", "ecosystem": "npm", "pattern": pattern })),
+                Err("not-a-pattern".into()),
+                "{pattern}"
+            );
+        }
+        assert!(run(json!({ "command": "allow", "ecosystem": "npm", "package": "a", "version": " " })).is_err());
+        let s = run(json!({ "command": "settings" })).unwrap();
+        assert_eq!(s["trusted"][0]["pattern"], "typing-extensions");
+        assert_eq!((&s["approvals"][0]["package"], &s["approvals"][0]["version"]), (&json!("some-name"), &json!("1.0")));
+    }
+
+    #[test]
+    fn what_only_archived_projects_use_is_left_out_unless_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let used = |package: &str, project: &str| store.record(Event { project: project.into(), ..event(package, "1.0.0", "ok", None) });
+        used("old-only", "/old");
+        used("old-only", "");
+        used("part-only", "/old/.worktrees/x");
+        used("shared", "/old");
+        used("shared", "/new");
+        used("cached", "");
+        store.flush();
+        store.link_folder("/old/.worktrees/x", "/old", "worktree").unwrap();
+        let listed = |more: Value| {
+            let mut c = json!({ "command": "packages", "search": "", "ecosystem": null, "project": null, "state": "all" });
+            c.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let answer = run(c);
+            let mut all: Vec<_> =
+                answer["packages"].as_array().unwrap().iter().map(|p| p["package"].as_str().unwrap().to_owned()).collect();
+            all.sort();
+            (all, answer)
+        };
+        assert_eq!(listed(json!({})).0.len(), 4);
+        run(json!({ "command": "archive-project", "path": "/old", "on": true }));
+        let (active, answer) = listed(json!({}));
+        assert_eq!(active, ["cached", "shared"]);
+        let shared = answer["packages"].as_array().unwrap().iter().find(|p| p["package"] == "shared").unwrap();
+        assert_eq!(shared["projects"], json!(["/new"]), "the archived one is not named");
+        assert_eq!((&answer["total"], &answer["ecosystems"][0]["n"]), (&json!(2), &json!(2)));
+        assert_eq!(listed(json!({ "archived": true })).0.len(), 4);
+        assert_eq!(listed(json!({ "project": "/old" })).0, ["old-only", "shared"], "a chosen one is shown");
+        store.forget_folder("/old").unwrap();
+        assert!(store.archived().unwrap().contains("/old"), "a person chose it");
+        let projects = run(json!({ "command": "projects" }))["projects"].clone();
+        let archived = |path: &str| projects.as_array().unwrap().iter().find(|p| p["path"] == path).unwrap()["archived"].clone();
+        assert_eq!((archived("/old"), archived("/old/.worktrees/x"), archived("/new")), (json!(true), json!(true), json!(false)));
+        run(json!({ "command": "archive-project", "path": "/old", "on": false }));
+        assert_eq!(listed(json!({})).0.len(), 4);
+    }
+
+    #[test]
     fn a_person_can_follow_and_decide_everything_that_waits() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("t.db")).unwrap();
@@ -1475,7 +1687,7 @@ mod tests {
         store.link_folder(&SHOP, "/p/main", "worktree").unwrap();
         assert_eq!(
             run(json!({ "command": "overview" }))["folders"],
-            json!([{ "path": *SHOP, "name": "Web shop", "part_of": "", "kind": "chosen" }]),
+            json!([{ "path": *SHOP, "name": "Web shop", "part_of": "", "kind": "chosen", "archived": false }]),
             "a person has the last word"
         );
         let own = json!({ "command": "name-project", "path": *SHOP, "name": "", "part_of": *SHOP });
@@ -1496,7 +1708,7 @@ mod tests {
             (1, &json!(2), &json!("1.2.0")),
             "one row per version"
         );
-        assert_eq!(p["projects"], json!([{ "path": *SHOP, "n": 1 }]));
+        assert_eq!(p["projects"], json!([{ "path": *SHOP, "n": 1, "archived": false }]));
         assert_eq!(run(json!({ "command": "packages", "search": "", "project": "/p", "state": "all" }))["packages"], json!([]));
         let d = run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "1.0.0" }));
         assert_eq!(

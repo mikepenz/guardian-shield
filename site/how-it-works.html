@@ -32,7 +32,7 @@
 <p>A network extension hands connections to the known registry hosts to a service that runs as root. The service answers with a certificate that your Mac trusts for those hosts only, looks at the request, and either passes it on to the real registry or refuses it. Package managers need no setup beyond trusting that certificate.</p>
 <ul>
 <li>A version <b>younger than the waiting time</b> (7 days by default) is refused. A version without a known publish date is refused too.</li>
-<li>A version that a public advisory (<a href="https://osv.dev">OSV</a>) lists as <b>malware</b> is refused. No approval overrides this. A version with a critical vulnerability is refused as well, unless you turn that off.</li>
+<li>A version that a public advisory (<a href="https://osv.dev">OSV</a>) lists as <b>malware</b> is refused. No approval overrides this. A version with a critical vulnerability is refused as well, unless you turn that off. You can allow such a version, for good or for one install.</li>
 <li><b>Checksums</b> of npm, PyPI and crates.io files are compared with the published ones. The end of the file is held back until it matches.</li>
 <li><b>Signatures</b> of npm packages are checked. For npm and Maven there is a setting to allow only signed packages.</li>
 <li>A package asked for over <code>http://</code> is refused, unless you turn that off or allow one server.</li>

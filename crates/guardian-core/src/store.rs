@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS alert(eco TEXT, package TEXT, version TEXT, advisory 
   PRIMARY KEY(eco, package, version, advisory)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS held(eco TEXT, package TEXT, version TEXT, project TEXT, tool TEXT, first INTEGER, last INTEGER, published INTEGER,
   asked INTEGER, quiet INTEGER DEFAULT 0, note TEXT DEFAULT '', PRIMARY KEY(eco, package, version, project)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS folder(path TEXT PRIMARY KEY, name TEXT DEFAULT '', part_of TEXT DEFAULT '', kind TEXT DEFAULT '') WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS folder(path TEXT PRIMARY KEY, name TEXT DEFAULT '', part_of TEXT DEFAULT '', kind TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS irrelevant(project TEXT, eco TEXT, package TEXT, advisory TEXT, reason TEXT, at INTEGER, PRIMARY KEY(project, eco, package, advisory)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS deleted(path TEXT PRIMARY KEY, since INTEGER) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, hash TEXT);
@@ -115,7 +115,12 @@ pub struct Folder {
     pub part_of: String,
     /// How that is known: `worktree`, `scratch`, or `chosen` by a person, which nothing else overrides.
     pub kind: String,
+    /// A person is done with it, so its packages are left out unless asked for.
+    pub archived: bool,
 }
+
+/// The folders that are archived, themselves or with the project they belong to, for use in a query.
+pub const ARCHIVED: &str = "(SELECT path FROM folder WHERE archived != 0 OR part_of IN (SELECT path FROM folder WHERE archived != 0))";
 
 /// One package download, allowed or not.
 #[derive(Debug, Clone, Default)]
@@ -272,6 +277,9 @@ impl Store {
         if write.prepare("SELECT signed FROM checked").is_err() {
             write.execute_batch("ALTER TABLE checked ADD COLUMN signed INTEGER NOT NULL DEFAULT 0")?;
         }
+        if write.prepare("SELECT archived FROM folder").is_err() {
+            write.execute_batch("ALTER TABLE folder ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")?;
+        }
         if write.prepare("SELECT why FROM held").is_err() {
             write.execute_batch("ALTER TABLE held ADD COLUMN why TEXT NOT NULL DEFAULT ''")?;
         }
@@ -400,9 +408,19 @@ impl Store {
     }
 
     pub fn folders(&self) -> Result<Vec<Folder>> {
-        self.query("SELECT path, name, part_of, kind FROM folder ORDER BY path", [], |r| {
-            Ok(Folder { path: r.get(0)?, name: r.get(1)?, part_of: r.get(2)?, kind: r.get(3)? })
+        self.query("SELECT path, name, part_of, kind, archived FROM folder ORDER BY path", [], |r| {
+            Ok(Folder { path: r.get(0)?, name: r.get(1)?, part_of: r.get(2)?, kind: r.get(3)?, archived: r.get(4)? })
         })
+    }
+    /// The folders that a person is done with, and those that belong to them.
+    pub fn archived(&self) -> Result<std::collections::HashSet<String>> {
+        Ok(self.query(&format!("SELECT path FROM {ARCHIVED}"), [], |r| r.get(0))?.into_iter().collect())
+    }
+    pub fn archive(&self, path: &str, on: bool) -> Result<()> {
+        lock(&self.write)
+            .execute("INSERT INTO folder(path, archived) VALUES(?1,?2) ON CONFLICT DO UPDATE SET archived=?2", params![path, on])?;
+        self.tell();
+        Ok(())
     }
     /// Remembers what a folder belongs to, unless that is known already.
     pub fn link_folder(&self, path: &str, part_of: &str, kind: &str) -> Result<()> {
@@ -467,12 +485,19 @@ impl Store {
         })
     }
     pub fn approve(&self, a: &Approval) -> Result<()> {
+        self.add_approval(a, false)
+    }
+    fn add_approval(&self, a: &Approval, once: bool) -> Result<()> {
         let part = |p: &Option<String>| p.clone().unwrap_or_else(|| "any".into());
-        let until = a.expires.map_or(String::new(), |e| format!(" until {e}"));
+        let until = match a.expires {
+            _ if once => " for one download".into(),
+            Some(e) => format!(" until {e}"),
+            None => String::new(),
+        };
         self.change("allow", &format!("{} {} {}{until}", part(&a.eco), part(&a.package), part(&a.version)), |c| {
             c.execute(
-                "INSERT INTO approval(eco,package,version,expires,published) VALUES(?,?,?,?,?)",
-                params![a.eco, a.package, a.version, a.expires, a.published],
+                "INSERT INTO approval(eco,package,version,expires,published,once) VALUES(?,?,?,?,?,?)",
+                params![a.eco, a.package, a.version, a.expires, a.published, once],
             )
             .map(drop)
         })
@@ -669,6 +694,11 @@ impl Store {
     }
 
     pub fn record(&self, event: Event) {
+        if matches!(event.result, "ok" | "warn")
+            && let Err(e) = self.spend_once(event.eco, &event.package, &event.version, event.at)
+        {
+            guardian_log::error!("the approval for one download was not ended: {e}");
+        }
         self.live.note(&event);
         self.send(Job::Event(event));
         self.tell();
@@ -947,7 +977,7 @@ impl Store {
 
     /// Forgets what was found out about a folder, but nothing that a person chose.
     pub fn forget_folder(&self, path: &str) -> Result<()> {
-        lock(&self.write).execute("DELETE FROM folder WHERE path=? AND name='' AND kind!='chosen'", [path])?;
+        lock(&self.write).execute("DELETE FROM folder WHERE path=? AND name='' AND kind!='chosen' AND archived=0", [path])?;
         Ok(())
     }
 

@@ -16,7 +16,7 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicI64, Ordering},
     },
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{
     ActivationPolicy, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, Theme, WebviewUrl, WebviewWindowBuilder,
@@ -36,6 +36,10 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static PAUSED_UNTIL: AtomicI64 = AtomicI64::new(0);
 /// Where the menu bar icon is, so the small window can hang below it.
 static ICON: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+/// When the small window was last hidden because something else was clicked.
+static BLURRED: Mutex<Option<Instant>> = Mutex::new(None);
+/// Whether the small window was open when the button went down on the menu bar icon.
+static WAS_OPEN: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     service::drop_foreign_connections();
@@ -58,6 +62,7 @@ fn main() {
             open_screen,
             open_settings,
             menu_size,
+            menu_close,
             setup_state,
             setup_apply,
             install_service,
@@ -89,7 +94,10 @@ fn main() {
                 api.prevent_close();
                 menus::close(window.app_handle());
             }
-            WindowEvent::Focused(false) if window.label() == "menu" => drop(window.hide()),
+            WindowEvent::Focused(false) if window.label() == "menu" && window.is_visible().unwrap_or(false) => {
+                *BLURRED.lock().unwrap() = Some(Instant::now());
+                let _ = window.hide();
+            }
             _ => {}
         })
         .setup(move |app| {
@@ -132,11 +140,16 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menus::for_icon(app, &menus::Now { state: "ok", running: true, paused: false, waiting: 0, waits: true })?)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
-                let (at, size) = (rect.position.to_physical::<f64>(1.0), rect.size.to_physical::<f64>(1.0));
-                *ICON.lock().unwrap() = Some((at.x + size.width / 2.0, at.y + size.height));
-                toggle_menu(tray.app_handle());
+            let TrayIconEvent::Click { button: MouseButton::Left, button_state, rect, .. } = event else { return };
+            if button_state == MouseButtonState::Down {
+                // The press alone can already take the focus away, which hides the window before the button is up.
+                let visible = tray.app_handle().get_webview_window("menu").is_some_and(|w| w.is_visible().unwrap_or(false));
+                WAS_OPEN.store(was_open(visible, BLURRED.lock().unwrap().map(|at| at.elapsed())), Ordering::Release);
+                return;
             }
+            let (at, size) = (rect.position.to_physical::<f64>(1.0), rect.size.to_physical::<f64>(1.0));
+            *ICON.lock().unwrap() = Some((at.x + size.width / 2.0, at.y + size.height));
+            toggle_menu(tray.app_handle(), WAS_OPEN.swap(false, Ordering::AcqRel));
         })
         .build(app)?;
     let menu = WebviewWindowBuilder::new(app, "menu", WebviewUrl::App("index.html#menu".into()))
@@ -200,13 +213,22 @@ fn show(app: &AppHandle, screen: &str) {
     }
 }
 
-fn toggle_menu(app: &AppHandle) {
+/// Whether a press on the icon is meant to close the small window: it is open, or the press itself just hid it.
+fn was_open(visible: bool, blurred: Option<Duration>) -> bool {
+    visible || blurred.is_some_and(|ago| ago < Duration::from_millis(300))
+}
+
+/// A click on the icon opens the small window, and the next one closes it.
+fn toggle_menu(app: &AppHandle, open: bool) {
     let Some(w) = app.get_webview_window("menu") else { return };
-    if w.is_visible().unwrap_or(false) {
+    if open {
         let _ = w.hide();
+        // Otherwise our main window would come to the front, which nobody asked for.
+        bridge::give_front_back();
         return;
     }
     place_menu(app);
+    bridge::keep_front();
     let _ = (w.show(), w.set_focus());
 }
 
@@ -322,7 +344,13 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
         ));
     }
     for b in list("blocked").iter().take(3) {
-        let why = if b["reason"] == "malware" { "It is known malware." } else { "It was changed after it was published." };
+        let why = match text(b, "reason").as_str() {
+            "malware" => "It is known malware.",
+            "vulnerable" => "It has a critical known problem.",
+            "insecure" => "It was asked for without encryption.",
+            "denied" => "It is on your Never allow list.",
+            _ => "It was changed after it was published.",
+        };
         out.push((
             "bad",
             b.clone(),
@@ -688,6 +716,15 @@ fn theme(app: AppHandle, name: Option<String>) -> Result<String> {
     Ok(saved_theme(&app))
 }
 
+/// The small window is done with.
+#[tauri::command]
+fn menu_close(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("menu") {
+        let _ = w.hide();
+        bridge::give_front_back();
+    }
+}
+
 /// The small window is as high as its content.
 #[tauri::command]
 fn menu_size(app: AppHandle, height: f64) {
@@ -740,11 +777,7 @@ async fn setup_state() -> Result<Value> {
 /// Changes the settings files as shown before: of one tool, or of all.
 #[tauri::command]
 fn setup_apply(only: Option<String>) -> Result<()> {
-    for t in tools()? {
-        if only.as_deref().is_none_or(|name| name == t.name) && matches!(t.state, guardian_setup::State::Change { .. }) {
-            guardian_setup::apply(&t).map_err(|e| e.to_string())?;
-        }
-    }
+    guardian_setup::connect(&home()?, &shell(), &PathBuf::from(guardian_setup::FOLDER), only.as_deref()).map_err(|e| e.to_string())?;
     session();
     Ok(())
 }
@@ -910,6 +943,15 @@ async fn login(on: bool) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_click_on_the_icon_closes_the_small_window() {
+        let ms = |n| Some(Duration::from_millis(n));
+        assert!(was_open(true, None), "open");
+        assert!(was_open(false, ms(5)), "the press itself took the focus away");
+        assert!(!was_open(false, None), "never open");
+        assert!(!was_open(false, ms(2000)), "closed a while ago by a click elsewhere");
+    }
 
     #[test]
     fn every_switch_of_the_commit_check_asks_before_it_checks_less() {

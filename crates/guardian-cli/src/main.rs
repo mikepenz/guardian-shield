@@ -281,7 +281,7 @@ fn skill(what: &[&str]) -> Result<(), Box<dyn Error>> {
 }
 
 fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
-    use guardian_setup::{CERTIFICATE, FOLDER, JAVA, State, apply, check, undo};
+    use guardian_setup::{CERTIFICATE, FOLDER, JAVA, State, check, connect, undo};
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or("no home folder")?);
     if flags.iter().any(|f| f == "--undo") {
         let hook = guardian_setup::git_hook::remove(&guardian_setup::git_hook::Places::of(&home))?;
@@ -296,13 +296,14 @@ fn setup(flags: &[String]) -> Result<(), Box<dyn Error>> {
         return Err("The background service is not installed yet.".into());
     }
     let change = flags.iter().any(|f| f == "--apply");
-    for tool in check(&home, &std::env::var("SHELL").unwrap_or_default(), &folder)? {
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    for tool in check(&home, &shell, &folder)? {
         match &tool.state {
             State::Ready => println!("{}: ready", tool.name),
             State::Conflict(why) => println!("{}: not changed. {why}\n    {}", tool.name, tool.file.display()),
             State::Change { before, .. } => {
                 if change {
-                    apply(&tool)?;
+                    connect(&home, &shell, &folder, Some(tool.name))?;
                 }
                 println!(
                     "{}: {} {}",

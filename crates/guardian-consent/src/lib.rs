@@ -43,7 +43,7 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "settings" | "history" | "details" | "advisories"
         | "mirrors" | "posture" | "repositories" | "commits" => None,
         // Names and lists allow nothing.
-        "name-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
+        "name-project" | "archive-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
         // Stops more commits, or takes something off a list of the person.
         "disallow-secret" | "dismiss-stopped" => None,
         "commit-check" if c["on"] == true => None,
@@ -68,6 +68,7 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         "keep-waiting" | "clear-waiting" | "forget-failed" | "resume" | "revoke" | "untrust" => None,
         "protection" if c["on"] == true => None,
         "protection" => Some("turn off all protection, so packages download unchecked".into()),
+        "allow" if c["once"] == true => Some(format!("allow one download of {} {}", text("package"), text("version"))),
         "allow" => Some(format!("allow {} {}", text("package"), text("version"))),
         "allow-all" => Some(format!("allow new versions without waiting for {} minutes", c["minutes"])),
         "rule" if (c["kind"] == "deny" && c["on"] == true) || (c["kind"] == "unsigned" && c["on"] == false) => None,
@@ -95,6 +96,7 @@ mod tests {
         let now = json!({ "min_age": 7, "block_critical": true, "interval": 3600 });
         for c in [
             json!({ "command": "allow", "package": "a", "version": "1" }),
+            json!({ "command": "allow", "package": "a", "version": "1", "once": true }),
             json!({ "command": "allow-all", "minutes": 15 }),
             json!({ "command": "trust", "pattern": "@a/*" }),
             json!({ "command": "rule", "kind": "deny", "pattern": "a", "on": false }),
@@ -134,6 +136,7 @@ mod tests {
             json!({ "command": "revoke", "id": 1 }),
             json!({ "command": "protection", "on": true }),
             json!({ "command": "name-project", "path": "/p", "name": "x" }),
+            json!({ "command": "archive-project", "path": "/p", "on": true }),
             json!({ "command": "set", "key": "min_age", "value": 14 * 86400 }),
             json!({ "command": "set", "key": "block_critical", "value": 1 }),
             json!({ "command": "set", "key": "old_signatures", "value": 0 }),

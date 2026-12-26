@@ -55,7 +55,7 @@ scripts/bundle.sh</code></pre>
 <li><b>Service.</b> Installs the background service. This asks for an administrator.</li>
 <li><b>Certificate.</b> macOS is told to trust a local certificate that is valid for the package registry hosts only, so your tools accept the checked connection. <a href="security.html#certificate">How it is made</a>.</li>
 <li><b>Network extension.</b> macOS asks you to allow it in System Settings. It sends connections to the registries through the service.</li>
-<li><b>Tools.</b> Some tools keep their own list of certificates (Java, Node, Python and others). The app shows which ones do not accept the certificate yet and changes their settings once you press Apply, with a preview of each change first.</li>
+<li><b>Tools.</b> Some tools keep their own list of certificates (Java, Node, Python and others). The app shows which ones do not accept the certificate yet and changes their settings once you press Apply, with a preview of each change first. For Java this includes the variable <code>JAVA_TOOL_OPTIONS</code>, so that also tests and tools with a Gradle home of their own accept the certificate. Every Java program then starts with a line "Picked up JAVA_TOOL_OPTIONS" on its error output.</li>
 </ol>
 <p>To use the command line tool in every terminal, open Settings and make <code>guardian</code> available, or run <code>guardian command install</code>.</p>
 
