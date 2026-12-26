@@ -1,0 +1,10 @@
+[package]
+name = "guardian-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Benchmark harness: wall time, allocations and peak memory, without dependencies"
+
+# No dependencies on purpose: a benchmark tool is not worth another supply chain, and it must not change what it measures.
+[dependencies]

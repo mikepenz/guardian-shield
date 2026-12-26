@@ -117,24 +117,60 @@ impl Policy {
             return Verdict::Allow;
         }
         let known = |malware: bool| advisories.iter().filter(move |a| a.malware == malware && a.affects(eco, version));
-        if let Some(a) = known(true).next() {
+        let malware = known(true).next();
+        let worst = if malware.is_some() { None } else { known(false).max_by_key(|a| a.severity) };
+        self.decide(
+            eco,
+            version,
+            date,
+            now,
+            (malware, worst),
+            || self.denied.iter().any(|d| d.covers(eco.id(), package)),
+            || self.trusted.iter().any(|t| t.covers(eco.id(), package)),
+            |all, version| self.approvals.iter().any(|a| a.is_pause() == all && a.covers(eco.id(), package, version, now)),
+        )
+    }
+
+    /// Everything that decides about the versions of one package, found once. For a listing with a thousand versions this
+    /// costs a thousandth of asking for each of them. Gives the same answers as [`Self::evaluate`].
+    pub fn rules<'a>(&'a self, eco: &'a dyn Ecosystem, package: &str, advisories: &'a [Advisory]) -> Rules<'a> {
+        let approvals = self.approvals.iter().filter(|a| a.is_for(eco.id(), package)).collect();
+        Rules {
+            policy: self,
+            eco,
+            denied: self.denied.iter().any(|d| d.covers(eco.id(), package)),
+            trusted: self.trusted.iter().any(|t| t.covers(eco.id(), package)),
+            approvals,
+            malware: advisories.iter().filter(|a| a.malware).collect(),
+            other: advisories.iter().filter(|a| !a.malware).collect(),
+        }
+    }
+
+    /// The order of the rules. What each of them finds out is given, since it is found in the cheapest way by each caller.
+    #[allow(clippy::too_many_arguments)]
+    fn decide<'a>(
+        &self,
+        eco: &dyn Ecosystem,
+        version: &str,
+        date: Date,
+        now: i64,
+        (malware, worst): (Option<&'a Advisory>, Option<&'a Advisory>),
+        denied: impl FnOnce() -> bool,
+        trusted: impl FnOnce() -> bool,
+        approved: impl Fn(bool, &str) -> bool,
+    ) -> Verdict {
+        if let Some(a) = malware {
             return Verdict::Block(Reason::Malware { advisory: a.id.clone() });
         }
-        if self.denied.iter().any(|d| d.covers(eco.id(), package)) {
+        if denied() {
             return Verdict::Block(Reason::Denied);
         }
-        let worst = known(false).max_by_key(|a| a.severity);
         let allowed = worst.map_or(Verdict::Allow, |a| Verdict::Warn { advisory: a.id.clone() });
-        let approved = |all: bool| self.approvals.iter().any(|a| a.is_pause() == all && a.covers(eco.id(), package, version, now));
-        if approved(false) {
+        if approved(false, version) {
             return allowed;
         }
         // Without a wait there is nothing to compare a date with.
-        if self.min_age > 0
-            && !self.hasty.iter().any(|e| e == eco.id())
-            && !approved(true)
-            && !self.trusted.iter().any(|t| t.covers(eco.id(), package))
-        {
+        if self.min_age > 0 && !self.hasty.iter().any(|e| e == eco.id()) && !approved(true, version) && !trusted() {
             match date {
                 Date::At(t) | Date::Before(t) if t <= now - self.min_age => {}
                 Date::At(t) => return Verdict::Block(Reason::TooNew { published: t, allowed_at: t + self.min_age }),
@@ -173,6 +209,51 @@ impl Policy {
     }
 }
 
+/// What [`Policy::rules`] found out about one package.
+pub struct Rules<'a> {
+    policy: &'a Policy,
+    eco: &'a dyn Ecosystem,
+    denied: bool,
+    trusted: bool,
+    /// Only those that can cover a version of this package, pauses included.
+    approvals: Vec<&'a Approval>,
+    malware: Vec<&'a Advisory>,
+    other: Vec<&'a Advisory>,
+}
+
+impl Rules<'_> {
+    pub fn evaluate(&self, version: &str, date: Date, now: i64) -> Verdict {
+        if self.policy.off {
+            return Verdict::Allow;
+        }
+        let eco = self.eco;
+        // The same for every advisory, so it is asked once.
+        let valid = eco.is_version(version);
+        let (mut malware, mut worst) = (None, None::<&Advisory>);
+        if valid {
+            malware = self.malware.iter().copied().find(|a| a.covers(eco, version));
+            if malware.is_none() {
+                for a in self.other.iter().copied().filter(|a| a.covers(eco, version)) {
+                    // The last of the equally severe ones, as `max_by_key` gives.
+                    if worst.is_none_or(|w| a.severity >= w.severity) {
+                        worst = Some(a);
+                    }
+                }
+            }
+        }
+        self.policy.decide(
+            eco,
+            version,
+            date,
+            now,
+            (malware, worst),
+            || self.denied,
+            || self.trusted,
+            |all, version| self.approvals.iter().any(|a| a.is_pause() == all && a.allows(version, now)),
+        )
+    }
+}
+
 impl Trust {
     fn covers(&self, eco: &str, package: &str) -> bool {
         self.eco == eco
@@ -207,9 +288,17 @@ impl Approval {
     fn is_pause(&self) -> bool {
         self.eco.is_none() && self.package.is_none() && self.version.is_none()
     }
-    fn covers(&self, eco: &str, package: &str, version: &str, now: i64) -> bool {
+    /// Whether it can be about this package, whatever the version.
+    fn is_for(&self, eco: &str, package: &str) -> bool {
         let is = |want: &Option<String>, have: &str| want.as_deref().is_none_or(|w| w == have);
-        self.expires.is_none_or(|e| e > now) && is(&self.eco, eco) && is(&self.package, package) && is(&self.version, version)
+        is(&self.eco, eco) && is(&self.package, package)
+    }
+    /// Whether it is in force for this version, if it is about the package.
+    fn allows(&self, version: &str, now: i64) -> bool {
+        self.expires.is_none_or(|e| e > now) && self.version.as_deref().is_none_or(|w| w == version)
+    }
+    fn covers(&self, eco: &str, package: &str, version: &str, now: i64) -> bool {
+        self.is_for(eco, package) && self.allows(version, now)
     }
 }
 
@@ -315,6 +404,81 @@ mod tests {
         p.approvals.pop();
         p.approvals[0].expires = Some(NOW);
         assert!(run(&p, new, &[advisory(false, Severity::Critical)]).is_block());
+    }
+
+    /// The per-package way must never decide differently than asking for each version.
+    #[test]
+    fn rules_for_a_package_give_the_same_answers() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |n: usize| {
+            seed ^= seed >> 12;
+            seed ^= seed << 25;
+            seed ^= seed >> 27;
+            (seed.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) as usize % n
+        };
+        let ecos = ["npm", "maven", "swift"].map(|id| guardian_registry::by_id(id).unwrap());
+        let packages = ["@a/b", "@b/c", "x", "androidx.core:core", "github.com/a/b"];
+        let versions = ["1.0.0", "1.2.0", "2.0.0-rc.1", "3.1.4", "not a version", "0.0.1"];
+        let sevs = [Severity::Unknown, Severity::Low, Severity::High, Severity::Critical];
+        for round in 0..3000 {
+            let eco = ecos[next(3)];
+            let pick = |next: &mut dyn FnMut(usize) -> usize, of: &[&str]| of[next(of.len())].to_owned();
+            let some = |next: &mut dyn FnMut(usize) -> usize, of: &[&str]| (next(2) == 0).then(|| of[next(of.len())].to_owned());
+            let mut p =
+                Policy { min_age: [0, DAY, 7 * DAY][next(3)], block_critical: next(2) == 0, off: next(20) == 0, ..Policy::default() };
+            if next(3) == 0 {
+                p.hasty.push(eco.id().into());
+            }
+            for _ in 0..next(3) {
+                p.trusted.push(Trust {
+                    eco: pick(&mut next, &["npm", "maven", "swift"]),
+                    pattern: pick(&mut next, &["@a/*", "x", "androidx.*", "github.com/a/*"]),
+                });
+            }
+            for _ in 0..next(2) {
+                p.denied.push(Trust {
+                    eco: pick(&mut next, &["npm", "maven", "swift"]),
+                    pattern: pick(&mut next, &["@b/c", "x", "androidx.*"]),
+                });
+            }
+            for _ in 0..next(5) {
+                p.approvals.push(Approval {
+                    eco: some(&mut next, &["npm", "maven", "swift"]),
+                    package: some(&mut next, &packages),
+                    version: some(&mut next, &versions),
+                    expires: [None, Some(NOW - 1), Some(NOW + 1)][next(3)],
+                    published: None,
+                });
+            }
+            let advisories: Vec<Advisory> = (0..next(5))
+                .map(|i| Advisory {
+                    id: format!("A{i}"),
+                    malware: next(4) == 0,
+                    severity: sevs[next(4)],
+                    ranges: match next(3) {
+                        0 => vec![(String::new(), End::Open)],
+                        1 => vec![("1.0.0".into(), End::Fixed("2.0.0".into()))],
+                        _ => vec![],
+                    },
+                    versions: if next(2) == 0 { vec![pick(&mut next, &versions)] } else { vec![] },
+                    summary: String::new(),
+                    cves: vec![],
+                })
+                .collect();
+            let package = packages[next(packages.len())];
+            let rules = p.rules(eco, package, &advisories);
+            for version in versions {
+                for date in [Date::At(NOW - 30 * DAY), Date::At(NOW - DAY), Date::Before(NOW - 30 * DAY), Date::Before(NOW), Date::Unknown]
+                {
+                    assert_eq!(
+                        rules.evaluate(version, date, NOW),
+                        p.evaluate(eco, package, version, date, &advisories, NOW),
+                        "round {round}: {} {package} {version} {date:?} {p:?} {advisories:?}",
+                        eco.id()
+                    );
+                }
+            }
+        }
     }
 
     #[test]

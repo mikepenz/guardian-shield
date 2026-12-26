@@ -5,7 +5,7 @@ mod name;
 mod path;
 mod value;
 
-use aho_corasick::AhoCorasick;
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use std::{ops::Range, sync::LazyLock};
 
 /// Parts of names, of which one is in every name that counts. In any case of letters.
@@ -16,7 +16,7 @@ static MARKS: LazyLock<AhoCorasick> = LazyLock::new(|| {
     for (a, b) in [("api", "key"), ("access", "key"), ("private", "key")] {
         marks.extend(["", "_", "-", ".", " "].map(|between| format!("{a}{between}{b}")));
     }
-    AhoCorasick::builder().ascii_case_insensitive(true).build(marks).expect("the marks are few and short")
+    AhoCorasick::builder().kind(Some(AhoCorasickKind::DFA)).ascii_case_insensitive(true).build(marks).expect("the marks are few and short")
 });
 
 /// Lines longer than this are of minified or generated files.

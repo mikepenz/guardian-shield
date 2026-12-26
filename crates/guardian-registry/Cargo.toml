@@ -13,3 +13,10 @@ pep440_rs.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+guardian-bench.workspace = true
+
+[[bench]]
+name = "registry"
+harness = false

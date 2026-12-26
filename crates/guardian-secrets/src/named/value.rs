@@ -80,6 +80,6 @@ fn has_the_makeup(value: &str, password: bool) -> bool {
     let parts: Vec<&str> = value.split(['_', '-', '.', ':', '/']).filter(|p| !p.is_empty()).collect();
     // `my-secret-2`, though `Summer_2024` may well be a password. For tokens and keys also `accessToken2`.
     let joined = parts.len() > 1 && parts.iter().all(|p| is_wordish(p)) && !(password && value.bytes().any(|b| b.is_ascii_uppercase()));
-    let name = plain && (joined || (!password && words(value).iter().all(|w| is_wordish(w))));
+    let name = plain && (joined || (!password && words(value).iter().all(is_wordish)));
     !name
 }

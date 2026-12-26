@@ -2,6 +2,20 @@
 
 use std::cmp::Ordering;
 
+/// A prefilter for a search of one JSON value among many: whether `raw` can hold `wanted` as a string. Reading
+/// everything else is a waste. One that has an escape in it is always passed, since it can spell the text another way,
+/// so this never leaves out what a full read would have found.
+pub struct Mention<'a>(memchr::memmem::Finder<'a>);
+
+impl<'a> Mention<'a> {
+    pub fn of(wanted: &'a str) -> Self {
+        Self(memchr::memmem::Finder::new(wanted))
+    }
+    pub fn in_(&self, raw: &[u8]) -> bool {
+        memchr::memchr(b'\\', raw).is_some() || self.0.find(raw).is_some()
+    }
+}
+
 /// Unix seconds of `2024-11-06T22:37:10[.868Z]`. Registries always answer in UTC.
 pub fn rfc3339(s: &str) -> Option<i64> {
     let b = s.as_bytes();
@@ -69,6 +83,15 @@ pub fn semver(a: &str, b: &str) -> Ordering {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mention_is_never_missed() {
+        let m = super::Mention::of("1.0.0");
+        assert!(m.in_(b"{\"vers\":\"1.0.0\"}"));
+        assert!(!m.in_(b"{\"vers\":\"2.0.0\"}"));
+        // Written with an escape, which a full read would take for the same text.
+        assert!(m.in_(b"{\"vers\":\"1\\u002e0.0\"}"));
+    }
+
     use super::*;
 
     #[test]

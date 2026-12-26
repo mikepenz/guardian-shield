@@ -63,9 +63,11 @@ pub enum Severity {
 
 impl Advisory {
     pub fn affects(&self, eco: &dyn Ecosystem, version: &str) -> bool {
-        if !eco.is_version(version) {
-            return false;
-        }
+        eco.is_version(version) && self.covers(eco, version)
+    }
+
+    /// As [`Self::affects`], for a version that is known to be one.
+    pub fn covers(&self, eco: &dyn Ecosystem, version: &str) -> bool {
         self.versions.iter().any(|v| v == version || eco.compare(v, version).is_eq())
             || self.ranges.iter().any(|(from, end)| {
                 (from.is_empty() || eco.compare(version, from).is_ge())
