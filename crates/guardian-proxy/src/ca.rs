@@ -2,16 +2,17 @@
 //! signs one certificate for each year ahead, for exactly these servers, and its key is gone before anything is written.
 //! So nothing on this Mac, not even root with all of our files, can make a certificate for another site.
 
-use crate::Error;
+use crate::{Error, backup};
+use aws_lc_rs::digest::{SHA256, digest};
 use rcgen::{
     BasicConstraints, CertificateParams, CidrSubnet, DnType, ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair,
     KeyUsagePurpose, NameConstraints,
 };
 use rustls::{
     ServerConfig,
-    crypto::aws_lc_rs,
+    crypto::aws_lc_rs as provider,
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
-    server::{ClientHello, ResolvesServerCert},
+    server::{ClientHello, ParsedCertificate, ResolvesServerCert},
     sign::CertifiedKey,
 };
 use std::{
@@ -39,15 +40,31 @@ pub struct Authority {
     /// The certificate that tools have to trust.
     pub root_pem: String,
     pub server: Arc<ServerConfig>,
+    /// The keys of the certificates for the servers. See [`key_of`].
+    pub keys: Vec<String>,
+}
+
+/// Names the public key in a certificate. The same key counts, however the certificate around it is written.
+pub(crate) fn key_of(certificate: &CertificateDer<'_>) -> Option<String> {
+    let key = ParsedCertificate::try_from(certificate).ok()?.subject_public_key_info();
+    Some(digest(&SHA256, key.as_ref()).as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 impl Authority {
     /// Loads the certificates from `dir`, or creates them when there are none for exactly these hosts. `name` tells
     /// several of them apart, for people and for programs.
     pub fn open(dir: &Path, name: &str, hosts: &[&str]) -> Result<Self, Error> {
-        if Self::is_for(dir, name, hosts) {
-            return Self::load(fs::read_to_string(dir.join(ROOT))?, &fs::read_to_string(dir.join(LEAVES))?);
+        if !Self::is_for(dir, name, hosts) {
+            Self::make(dir, name, hosts)?;
         }
+        // Also for keys from before this was done.
+        if let Err(e) = backup::exclude(&dir.join(LEAVES)) {
+            guardian_log::warn!("the keys of the certificates could not be kept out of backups: {e}");
+        }
+        Self::load(fs::read_to_string(dir.join(ROOT))?, &fs::read_to_string(dir.join(LEAVES))?)
+    }
+
+    fn make(dir: &Path, name: &str, hosts: &[&str]) -> Result<(), Error> {
         let (root_pem, leaves) = create(name, hosts, SystemTime::now())?;
         fs::create_dir_all(dir)?;
         for file in EARLIER {
@@ -67,7 +84,7 @@ impl Authority {
         write(LEAVES, &leaves, 0o600)?;
         write(ROOT, &root_pem, 0o644)?;
         write("hosts", &wanted(name, hosts), 0o644)?;
-        Self::load(root_pem, &leaves)
+        Ok(())
     }
 
     /// Whether `dir` already has the certificates for exactly these hosts.
@@ -76,13 +93,16 @@ impl Authority {
     }
 
     fn load(root_pem: String, leaves: &str) -> Result<Self, Error> {
-        let mut server = ServerConfig::builder_with_provider(aws_lc_rs::default_provider().into())
+        let leaves = Leaves::read(&root_pem, leaves)?;
+        let keys = leaves.names.iter().chain(&leaves.addresses).map(|l| l.cert.first().and_then(key_of));
+        let keys = keys.collect::<Option<_>>().ok_or("a certificate cannot be read")?;
+        let mut server = ServerConfig::builder_with_provider(provider::default_provider().into())
             .with_safe_default_protocol_versions()?
             .with_no_client_auth()
-            .with_cert_resolver(Arc::new(Leaves::read(&root_pem, leaves)?));
+            .with_cert_resolver(Arc::new(leaves));
         server.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        server.ticketer = aws_lc_rs::Ticketer::new()?;
-        Ok(Self { root_pem, server: server.into() })
+        server.ticketer = provider::Ticketer::new()?;
+        Ok(Self { root_pem, server: server.into(), keys })
     }
 }
 
@@ -105,7 +125,7 @@ impl Leaves {
         let mut kinds = lines.next().unwrap_or_default().split(ADDRESSES).map(|part| -> Result<Vec<_>, Error> {
             let keys = PrivateKeyDer::pem_slice_iter(part.as_bytes());
             let each = CertificateDer::pem_slice_iter(part.as_bytes()).zip(keys);
-            each.map(|(leaf, key)| Ok(Arc::new(CertifiedKey::from_der(vec![leaf?, root.clone()], key?, &aws_lc_rs::default_provider())?)))
+            each.map(|(leaf, key)| Ok(Arc::new(CertifiedKey::from_der(vec![leaf?, root.clone()], key?, &provider::default_provider())?)))
                 .collect()
         });
         let (names, addresses) = (kinds.next().transpose()?.unwrap_or_default(), kinds.next().transpose()?.unwrap_or_default());
@@ -206,7 +226,7 @@ mod tests {
     fn accepts(root_pem: &str, chain: &[CertificateDer<'_>], name: &str, at: SystemTime) -> bool {
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from_pem_slice(root_pem.as_bytes()).unwrap()).unwrap();
-        let check = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), aws_lc_rs::default_provider().into()).build().unwrap();
+        let check = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider::default_provider().into()).build().unwrap();
         let at = rustls::pki_types::UnixTime::since_unix_epoch(at.duration_since(UNIX_EPOCH).unwrap());
         check.verify_server_cert(&chain[0], &chain[1..], &name.to_owned().try_into().unwrap(), &[], at).is_ok()
     }

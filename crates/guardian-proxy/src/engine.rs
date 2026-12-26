@@ -7,7 +7,7 @@
 //! before needs no request but its own.
 
 use crate::{
-    Error, Upstream,
+    Authority, Error, Upstream,
     body::{Body, Checked as CheckedBody, Failure, Seal, Sum},
     digest,
     mirror::{Mirror, Target},
@@ -50,6 +50,8 @@ const UNPACKED: u32 = 24;
 /// Answered here and never sent on, to check that connections arrive.
 pub const HEALTH: &str = "/-/guardian-shield";
 pub const HEALTHY: &str = "Guardian Shield";
+/// State: the keys of every certificate this Mac made for a server, separated by spaces.
+const OWN_KEYS: &str = "own_keys";
 /// Seconds without a request until memory is given back.
 const IDLE: i64 = 20;
 /// Publish dates to look up at once, and in total, for a repository without dates in its listing.
@@ -171,6 +173,11 @@ fn guard<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Engine {
     pub fn new(store: Arc<Store>, upstream: Upstream) -> Arc<Self> {
+        // Also those of certificates that were replaced since. macOS may still trust them.
+        match store.state(OWN_KEYS) {
+            Ok(kept) => drop(upstream.refuse(kept.iter().flat_map(|k| k.split_whitespace()).map(str::to_owned))),
+            Err(e) => guardian_log::warn!("the keys of earlier certificates could not be read: {e}"),
+        }
         Arc::new(Self {
             store,
             upstream,
@@ -181,6 +188,15 @@ impl Engine {
             active: AtomicI64::new(0),
             mirrors: RwLock::default(),
         })
+    }
+
+    /// Accepts no server from outside that uses a key of these certificates, also after a restart.
+    pub(crate) fn refuse(&self, own: &Authority) {
+        if let Some(all) = self.upstream.refuse(own.keys.iter().cloned())
+            && let Err(e) = self.store.set_state(OWN_KEYS, &all.join(" "))
+        {
+            guardian_log::warn!("the keys of the certificates could not be kept: {e}");
+        }
     }
 
     /// Lets a mirror stand in for a public registry, named by its first host. `None` goes back to the public one.

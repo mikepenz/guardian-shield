@@ -52,13 +52,19 @@ pub fn hosts() -> Vec<&'static str> {
 
 impl Server {
     pub fn new(engine: Arc<Engine>, authority: &Authority) -> Self {
+        engine.refuse(authority);
         Self { engine, tls: authority.server.clone().into(), own: Arc::default() }
     }
 
     /// Replaces the repositories that are checked besides the public ones.
     pub fn add(&self, all: Vec<Own>, authority: Option<&Authority>) {
+        authority.into_iter().for_each(|a| self.refuse(a));
         let added = Added { sites: Sites::new(all), tls: authority.map(|a| a.server.clone().into()) };
         *self.own.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(added);
+    }
+    /// For certificates that are not served yet, but may be trusted already.
+    pub fn refuse(&self, authority: &Authority) {
+        self.engine.refuse(authority);
     }
     fn own(&self) -> Arc<Added> {
         self.own.read().unwrap_or_else(|e| e.into_inner()).clone()

@@ -463,7 +463,7 @@ async fn stolen_files_cannot_imitate_other_sites() {
                 .unwrap()
                 .with_no_client_auth();
             let tls = tls.with_single_cert(chain, PrivateKeyDer::try_from(own.serialize_der()).unwrap()).unwrap();
-            let forged = Authority { root_pem: authority.root_pem.clone(), server: tls.into() };
+            let forged = Authority { root_pem: authority.root_pem.clone(), server: tls.into(), keys: Vec::new() };
             assert!(!accepts(&forged, host).await, "{host}");
         }
     }
@@ -1268,4 +1268,50 @@ async fn a_server_that_this_mac_does_not_trust_is_noticed() {
             .await,
         "only not there"
     );
+}
+
+/// macOS trusts our certificates, so a copy of their keys would do to stand in for a registry towards us.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_with_one_of_our_own_keys_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::open(dir.path(), "Guardian Shield", &server::hosts()).unwrap();
+    // Whoever has our keys and is in the network.
+    let registry = Registry::default();
+    registry.put(&format!("{NPM}/a"), &[], "theirs");
+    let address = listen(authority.server.clone(), registry.clone()).await;
+    let upstream = || Upstream::fixed(trust(&authority.root_pem), everywhere(address)).unwrap();
+    let ask = |client: Upstream| async move { get(&client, &format!("{NPM}/a"), &[]).await.0 };
+    assert_eq!(ask(upstream()).await, StatusCode::OK, "the certificate itself is in order");
+    registry.asked();
+
+    let store = Arc::new(Store::open(&dir.path().join("t.db")).unwrap());
+    let ours = upstream();
+    server::Server::new(Engine::new(store.clone(), ours.clone()), &authority);
+    let refused = ours.send(Request::get(format!("https://{NPM}/a")).body(Body::Empty).unwrap()).await.unwrap_err();
+    assert!(format!("{refused:?}").contains("made on this Mac"), "{refused:?}");
+
+    // After a restart with other certificates, the old ones are still known.
+    let later = upstream();
+    let other = Authority::open(&dir.path().join("new"), "Guardian Shield", &server::hosts()).unwrap();
+    server::Server::new(Engine::new(store, later.clone()), &other);
+    assert_eq!(ask(later).await, StatusCode::BAD_GATEWAY);
+    assert_eq!(registry.asked(), [""; 0], "nothing was sent to it");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_keys_stay_out_of_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let marked = |file: &str| {
+        let out = std::process::Command::new("/usr/bin/xattr").arg(dir.path().join(file)).output().unwrap();
+        String::from_utf8(out.stdout).unwrap().contains("com_apple_backup_excludeItem")
+    };
+    Authority::open(dir.path(), "Own", &["a.test"]).unwrap();
+    assert!(marked("leaves.pem"));
+    assert!(!marked("root.pem"), "only the keys");
+    // Keys from before are marked when they are loaded.
+    let status = std::process::Command::new("/usr/bin/xattr").arg("-c").arg(dir.path().join("leaves.pem")).status().unwrap();
+    assert!(status.success() && !marked("leaves.pem"));
+    Authority::open(dir.path(), "Own", &["a.test"]).unwrap();
+    assert!(marked("leaves.pem"));
 }
