@@ -110,6 +110,12 @@ pub fn start(
     Ok(())
 }
 
+/// The root of the server for tools while it uses HTTPS. Java reads one list of certificates and needs it in there.
+pub fn root(data: &Path, store: &Store) -> Option<String> {
+    store.state(ADDRESS).ok().flatten().filter(|a| a.starts_with("https:"))?;
+    fs::read_to_string(data.join(FOLDER).join(guardian_setup::ROOT)).ok()
+}
+
 /// The certificate of the server and, for tools that read only one list, the public certificates with it.
 fn certificate(data: &Path) -> Result<guardian_proxy::Authority, Error> {
     let folder = data.join(FOLDER);
@@ -225,6 +231,18 @@ mod tests {
         let all = both.into_iter().chain([unbound]).collect();
         let used: Vec<_> = usable(all).into_iter().map(|(_, a)| a.port()).collect();
         assert_eq!(used, [port, port]);
+    }
+
+    #[test]
+    fn the_root_of_the_server_is_for_java_while_it_uses_https() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        assert_eq!(root(dir.path(), &store), None, "no server");
+        let ours = certificate(dir.path()).unwrap().root_pem;
+        for (address, root_is_there) in [("", false), ("http://127.0.0.1:31999", false), ("https://127.0.0.1:31999", true)] {
+            store.set_state(ADDRESS, address).unwrap();
+            assert_eq!(root(dir.path(), &store), root_is_there.then(|| ours.clone()), "{address}");
+        }
     }
 
     #[test]
