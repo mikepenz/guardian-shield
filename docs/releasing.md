@@ -34,9 +34,14 @@ verify-version → ci → build → sign-macos → release
    extension, service, command line tool, app) with the hardened runtime, notarizes the app and staples the ticket,
    puts it in a disk image, signs, notarizes and staples that too, and checks the result with `spctl`.
    It runs in the `release` environment, which only `v*` tags can use.
-5. **changelog**: release notes from the pull requests that went into the release, sorted by label
+5. **check-signed**: opens the signed disk image that will be published and runs `scripts/check-bundle.sh` on the app:
+   no build placeholder left in a property list, app and network extension of one version and one build number, the
+   extension's Mach service named after its app group, the provider class in the executable, the hardened runtime
+   everywhere and only entitlements that the provisioning profiles allow. These are what macOS checks when it takes
+   the extension, and none of them shows in a build. CI runs the same script on the unsigned bundle. No secrets.
+6. **changelog**: release notes from the pull requests that went into the release, sorted by label
    (`.github/release-changelog.json`), plus commits that landed without a pull request.
-6. **release**: SHA-256 of every file, a signed build attestation for every file, a check of that attestation, then a
+7. **release**: SHA-256 of every file, a signed build attestation for every file, a check of that attestation, then a
    draft release with all the files, and only then the publication. (With immutable releases a published release
    can no longer get a file, so the files are attached before it is published.)
 

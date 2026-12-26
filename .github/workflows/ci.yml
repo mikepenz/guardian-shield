@@ -93,6 +93,7 @@ jobs:
             test -e "$app/$f" || { echo "::error::the bundle has no $f"; exit 1; }
           done
           lipo -archs "$app/Contents/MacOS/Guardian Shield"
+          scripts/check-bundle.sh "$app"
 
   # Dynamic analysis: the code that reads what others wrote, tried with made-up input, with assertions and
   # AddressSanitizer on. As part of CI it runs before every release too.

@@ -254,6 +254,33 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # What macOS checks when it takes the app and its extension, looked at in the signed disk image that will be
+  # published, before anything is published. No secrets here.
+  check-signed:
+    name: Check the signed app
+    needs: [verify-version, sign-macos]
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-macos
+          path: dist
+      - name: Check the app in the disk image
+        run: |
+          set -euo pipefail
+          DMG=$(ls dist/*.dmg)
+          MOUNT="$RUNNER_TEMP/mount"
+          mkdir -p "$MOUNT"
+          /usr/bin/hdiutil attach "$DMG" -readonly -nobrowse -mountpoint "$MOUNT"
+          trap '/usr/bin/hdiutil detach "$MOUNT" -force >/dev/null 2>&1 || true' EXIT
+          scripts/check-bundle.sh "$MOUNT/Guardian Shield.app"
+
   changelog:
     name: Build the changelog
     needs: [verify-version]
@@ -281,7 +308,7 @@ jobs:
   # Attests the files and publishes. It builds nothing and runs no code of the repository.
   release:
     name: Publish the release
-    needs: [verify-version, sign-macos, changelog]
+    needs: [verify-version, sign-macos, check-signed, changelog]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
