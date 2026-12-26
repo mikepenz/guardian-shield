@@ -3,6 +3,7 @@
   import Code from '../Code.svelte';
   import Icon from '../Icon.svelte';
   import { call } from '../api';
+  import { unfold } from '../motion';
   import { app, copy, fail, toast } from '../state.svelte';
   import { GUIDES } from './guides';
 
@@ -45,6 +46,7 @@
     </header>
     <p class="found">{f.text}</p>
     {#if open}
+      <div class="reveal" transition:unfold>
       <h5>Why it matters</h5>
       <p>{f.why}</p>
       {#if f.fix}
@@ -68,6 +70,7 @@
           <div class="acts">{#if f.changes?.length}<button class="btn sm primary" disabled={busy} aria-busy={busy} onclick={show}>{busy ? 'Applying…' : 'Apply fix…'}</button>{/if}<button class="btn sm" onclick={() => put(f.fix, 'Fix')}><Icon name="copy" size={14} />Copy fix</button></div>
         {/if}
       {/if}
+      </div>
     {/if}
   </div>
 </article>

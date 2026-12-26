@@ -3,6 +3,7 @@
   import type { Marked, Problem, Project } from '../api';
   import Icon from '../Icon.svelte';
   import Level from '../Level.svelte';
+  import { unfold } from '../motion';
   import { act, app, copy } from '../state.svelte';
   import { byLevel, folder, level, split } from '../text';
 
@@ -64,7 +65,7 @@
     <div class="marked">
       <button class="btn sm ghost fold" aria-expanded={unfolded} onclick={() => (unfolded = !unfolded)}><span class:turned={unfolded}><Icon name="chev" size={13} /></span>{marked.length} not relevant</button>
       {#if unfolded}
-        <ul class="card">
+        <ul class="card" transition:unfold>
           {#each marked as v, i (key(v))}
             <li class="gone">
               <button class="row" onclick={() => open(v, 'marked', i)}><span class="m"><b><Name text={v.package} short /></b><small class="reason">{v.version} · {v.reason}</small>{#if v.from !== project.path}<small>Set in {folder(v.from)}</small>{/if}<small>{v.advisory}</small></span><Level level={level(v)} /></button>
