@@ -38,9 +38,10 @@ built=$XC/built
 if (( ! fast )) || [[ ! -e $built ]] || [[ -n $(find macos -path macos/build -prune -o -path '*/xcuserdata' -prune -o -type f -newer $built -print) ]]; then
   if (( unsigned )); then
     xcodebuild -quiet -project macos/GuardianShield.xcodeproj -scheme "Guardian Shield" -configuration Debug -derivedDataPath $XC \
-      CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      CURRENT_PROJECT_VERSION=$build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
   else
-    xcodebuild -quiet -project macos/GuardianShield.xcodeproj -scheme "Guardian Shield" -configuration Debug -derivedDataPath $XC -allowProvisioningUpdates build
+    xcodebuild -quiet -project macos/GuardianShield.xcodeproj -scheme "Guardian Shield" -configuration Debug -derivedDataPath $XC \
+      CURRENT_PROJECT_VERSION=$build -allowProvisioningUpdates build
   fi
   touch $built
 fi
@@ -53,6 +54,11 @@ wait $service; wait $app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Library"
 cp -R "$host/Contents/Library/SystemExtensions" "$APP/Contents/Library/"
+# macOS replaces an installed system extension only when its build number is higher. The extension gets the same
+# number as the app (CURRENT_PROJECT_VERSION above); left at the project's own, every release would carry the same
+# one and the update would fail with "extension category returned error".
+extbuild=$(plutil -extract CFBundleVersion raw -o - "$APP"/Contents/Library/SystemExtensions/*.systemextension/Contents/Info.plist)
+[[ $extbuild == <-> ]] && (( extbuild >= minimum )) || { print -u2 "the network extension has build number $extbuild, below $minimum: macOS would not replace an installed one"; exit 1 }
 (( unsigned )) || cp "$host/Contents/embedded.provisionprofile" "$APP/Contents/"
 cp app/src-tauri/target/release/guardian-app "$APP/Contents/MacOS/Guardian Shield"
 cp target/release/guardian target/release/guardiand "$APP/Contents/MacOS/"
