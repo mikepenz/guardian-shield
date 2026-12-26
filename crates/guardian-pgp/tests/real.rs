@@ -134,7 +134,9 @@ fn real_artifacts() {
             ));
         }
     }
-    println!("| artifact | signed | key | hash | keys.openpgp.org | keyserver.ubuntu.com | both | strength |\n|---|---|---|---|---|---|---|---|");
+    println!(
+        "| artifact | signed | key | hash | keys.openpgp.org | keyserver.ubuntu.com | both | strength |\n|---|---|---|---|---|---|---|---|"
+    );
     rows.iter().for_each(|row| println!("{row}"));
     assert!(broken.is_empty(), "signatures that should have been checked: {broken:?}");
 }
