@@ -5,6 +5,7 @@
 
 mod block;
 pub mod git_hook;
+pub mod homebrew;
 mod local;
 pub mod service;
 pub mod session;
