@@ -32,9 +32,12 @@ httpdate = "1"
 hyper = { version = "1.13", features = ["client", "http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "http2", "server-auto", "tokio"] }
 base64 = "0.23"
+# What aws-lc-rs has no function for: DSA signatures of publishers, and the MD5 that old Ruby clients take for an ETag.
+crypto-bigint = { version = "0.7", default-features = false, features = ["alloc"] }
+dsa = { version = "0.7", default-features = false }
+md-5 = "0.11"
 libc = "0.2"
 memchr = "2.8"
-num-bigint = "0.5"
 guardian-pgp = { path = "crates/guardian-pgp" }
 pep440_rs = "0.7"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }

@@ -22,6 +22,7 @@ fn stricter(c: &Value, now: &Value) -> bool {
         // The service tells the wait in days, and takes it in seconds.
         "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
         "block_critical" | "require_https" | "signed" => new != 0,
+        "old_signatures" => new == 0,
         key if key.starts_with("signed:") || key.starts_with("wait:") => new != 0,
         "advisory_interval" => now["interval"].as_i64().is_some_and(|i| new <= i),
         _ => false,
@@ -104,6 +105,7 @@ mod tests {
             json!({ "command": "set", "key": "min_age", "value": 0 }),
             json!({ "command": "set", "key": "block_critical", "value": 0 }),
             json!({ "command": "set", "key": "require_https", "value": 0 }),
+            json!({ "command": "set", "key": "old_signatures", "value": 1 }),
             json!({ "command": "set", "key": "signed:npm", "value": 0 }),
             json!({ "command": "set", "key": "signed", "value": 0 }),
             json!({ "command": "set", "key": "wait:homebrew", "value": 0 }),
@@ -134,6 +136,7 @@ mod tests {
             json!({ "command": "name-project", "path": "/p", "name": "x" }),
             json!({ "command": "set", "key": "min_age", "value": 14 * 86400 }),
             json!({ "command": "set", "key": "block_critical", "value": 1 }),
+            json!({ "command": "set", "key": "old_signatures", "value": 0 }),
             json!({ "command": "set", "key": "advisory_interval", "value": 3600 }),
             json!({ "command": "set", "key": "detailed_log", "value": 0 }),
             json!({ "command": "set", "key": "signed:npm", "value": 1 }),

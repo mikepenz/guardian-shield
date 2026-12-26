@@ -59,6 +59,8 @@ pub struct Signed {
     stranger: bool,
     /// Whether this key signed the package before.
     known: bool,
+    /// The signature is old-fashioned, and the person did not say that such a one counts.
+    refused: bool,
 }
 
 impl Found {
@@ -66,6 +68,7 @@ impl Found {
     pub fn doubt(&self) -> Option<Reason> {
         match self {
             Self::Nothing => Some(Reason::Unsigned),
+            Self::Signed(s) if s.refused => Some(Reason::Unsigned),
             Self::Signed(s) if s.stranger => Some(Reason::OtherSigner { key: s.fingerprint.clone() }),
             Self::Signed(_) => None,
         }
@@ -108,7 +111,13 @@ impl Signers {
             // Anyone can publish a key that claims the parts of another one, so the one from before comes first.
             let Some(key) = fits().find(known).or_else(|| fits().next()) else { continue };
             let stranger = !before.is_empty() && !known(&key);
-            if best.as_ref().is_none_or(|b: &Signed| b.stranger && !stranger) {
+            let old = key.old(s).filter(|_| !engine.store.policy().old_signatures);
+            if let Some(why) = old {
+                guardian_log::info!(package, path, "the signature does not count: {}", Problem::Weak(why));
+            }
+            let refused = old.is_some();
+            // One that counts before an old one, and then one by a key that we know.
+            if best.as_ref().is_none_or(|b: &Signed| (refused, stranger) < (b.refused, b.stranger)) {
                 let copies = keys.iter().filter(|k| k.fingerprint() == key.fingerprint()).cloned().collect();
                 best = Some(Signed {
                     verifier,
@@ -116,6 +125,7 @@ impl Signers {
                     fingerprint: key.fingerprint().to_string(),
                     stranger,
                     known: before.contains(&key.fingerprint().to_string()),
+                    refused,
                 });
             }
         }
@@ -214,8 +224,11 @@ impl Seal for Reading {
 
     fn finish(self: Box<Self>) -> Result<(), Failure> {
         let store = &self.engine.store;
-        let Signed { verifier, copies, known, .. } = self.signed;
+        let Signed { verifier, copies, known, refused, .. } = self.signed;
         match verifier.finish(&copies) {
+            // It was let through without needing a signature. A wrong one is still noticed, but this one proves too
+            // little to remember the key or to call the file signed.
+            Ok(_) if refused => Ok(()),
             Ok(key) => {
                 if !known && let Some(refused) = learn(&self.engine, self.eco, &self.package, &self.version, &key.to_string()) {
                     return refused;

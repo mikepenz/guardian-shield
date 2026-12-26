@@ -38,6 +38,18 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
+      # How much of the crates the tests run through. Told in the log and in the summary of the run, nothing fails on it.
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-llvm-cov@0.9.2
+          checksum: "true"
+          fallback: none
+      - name: Test coverage of the crates
+        run: |
+          set -euo pipefail
+          rustup component add llvm-tools-preview
+          cargo llvm-cov --locked --summary-only | tee "$RUNNER_TEMP/coverage.txt"
+          { echo '```'; tail -n 1 "$RUNNER_TEMP/coverage.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # The app: windows, Rust side, network extension, and the whole bundle exactly as the release builds it
   # (scripts/bundle.sh --unsigned), so a pull request that breaks the release build fails here and not on release day.
@@ -81,6 +93,34 @@ jobs:
             test -e "$app/$f" || { echo "::error::the bundle has no $f"; exit 1; }
           done
           lipo -archs "$app/Contents/MacOS/Guardian Shield"
+
+  # Dynamic analysis: the code that reads what others wrote, tried with made-up input, with assertions and
+  # AddressSanitizer on. As part of CI it runs before every release too.
+  fuzz:
+    name: Fuzz tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: "" # cargo-fuzz sets its own
+      NIGHTLY: nightly-2026-12-14 # the fuzzer needs it, the app does not
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Nightly compiler and cargo-fuzz
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal
+          cargo "+$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+      # A minute each: enough to notice what breaks easily. A longer run is for the maintainer's machine.
+      - name: Fuzz
+        run: |
+          set -euo pipefail
+          for target in openpgp listings project_files secrets; do
+            seeds="fuzz/seeds/$target"
+            [ "$target" != openpgp ] || seeds=crates/guardian-pgp/tests/fixtures
+            mkdir -p "fuzz/corpus/$target"
+            cargo "+$NIGHTLY" fuzz run "$target" "fuzz/corpus/$target" "$seeds" -- -max_total_time=60 -timeout=20 -max_len=16384
+          done
 
   # What comes in: dependencies, secrets, and the workflows themselves.
   supply-chain:

@@ -6,6 +6,7 @@
   <a href="docs/threat-model.md"><img alt="Threat model" src="https://img.shields.io/badge/threat%20model-published-444"></a>
   <a href="https://github.com/mikepenz/guardian-shield/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/mikepenz/guardian-shield/actions/workflows/ci.yml/badge.svg?event=schedule"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/mikepenz/guardian-shield/badge"></a>
+  <a href="https://www.bestpractices.dev/projects/18735"><img alt="OpenSSF Best Practices" src="https://www.bestpractices.dev/projects/18735/badge"></a>
 </p>
 
 <p align="center">
@@ -140,6 +141,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 ```sh
 scripts/cargo test --workspace      # Rust, with a faster nightly Cargo if present
 scripts/cargo clippy --workspace
+cargo +nightly fuzz run listings     # or openpgp, project_files, secrets; needs cargo-fuzz
 cargo fmt                           # CI fails on code that is not formatted (run it in app/src-tauri too)
 scripts/check-version.sh            # the version is the same in every file that has one
 scripts/screenshots.sh              # preview build in a container, then the screenshots in site/art

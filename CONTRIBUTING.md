@@ -28,6 +28,10 @@ cargo fmt --check
 scripts/check-version.sh                            # one version everywhere
 ```
 
+Code that reads what others wrote (signatures, listings, project files, secrets) has fuzz tests in [`fuzz/`](fuzz).
+CI runs each for a minute. To run one yourself: `cargo +nightly fuzz run listings` (needs
+[`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz)). A new reader of untrusted input gets one too.
+
 Build the app once before you test `app/src-tauri`, because its tests need the built windows.
 
 ## What a pull request needs

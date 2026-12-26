@@ -511,7 +511,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             let value = match key.as_str() {
                 "min_age" if value == 0 => 0,
                 "min_age" => value.clamp(DAY, 90 * DAY),
-                "block_critical" | "require_https" | DETAILED => i64::from(value != 0),
+                "block_critical" | "require_https" | "old_signatures" | DETAILED => i64::from(value != 0),
                 INTERVAL => value.clamp(3600, DAY),
                 KEEP_DELETED => value.clamp(0, 365),
                 key if known(key) => i64::from(value != 0),
@@ -1186,6 +1186,8 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "block_critical": policy.block_critical,
         "off": policy.off,
         "require_https": policy.require_https,
+        // Only where publishers sign with keys of their own, and someone insists on that, does it change anything.
+        "old_signatures": kinds.iter().any(|e| e.signed_by().is_some() && e.signing_keys().is_empty() && policy.looks_at_signatures(e.id())).then_some(policy.old_signatures),
         "signed": kinds.iter().filter_map(|e| Some((e, e.signed_by()?))).map(|(e, by)| json!({ "ecosystem": e.id(), "name": e.name(), "text": by, "on": policy.signed.iter().any(|s| s == e.id()) })).collect::<Vec<_>>(),
         "waits": kinds.iter().filter(|e| e.passes_through()).map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": !policy.hasty.iter().any(|h| h == e.id()), "usual": e.waits() })).collect::<Vec<_>>(),
         "detailed_log": store.setting(DETAILED)?.is_some_and(|v| v != 0),

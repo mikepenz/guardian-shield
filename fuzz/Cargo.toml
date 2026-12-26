@@ -1,0 +1,47 @@
+# Fuzz tests of the code that reads what others wrote. A workspace of their own, since they need a nightly compiler.
+# Run one with: cargo +nightly fuzz run <name>
+[package]
+name = "guardian-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+guardian-pgp = { path = "../crates/guardian-pgp" }
+guardian-registry = { path = "../crates/guardian-registry" }
+guardian-secrets = { path = "../crates/guardian-secrets" }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "openpgp"
+path = "fuzz_targets/openpgp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "listings"
+path = "fuzz_targets/listings.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "project_files"
+path = "fuzz_targets/project_files.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "secrets"
+path = "fuzz_targets/secrets.rs"
+test = false
+doc = false
+bench = false

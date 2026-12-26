@@ -83,7 +83,7 @@
         <p class="lead">
           {#if w.published && w.allowed_at}Came out {ago(w.published, d.now)}. It’s allowed in {span(w.allowed_at - d.now)}.
           {:else if w.why === 'other-signer'}This version is signed with another key than the ones before. That can be a new person in the team, or someone who took over the project. Look for news from the project before you allow it.
-          {:else if w.why}This version has no signature that can be checked, and your settings allow only signed packages of this kind. It can still be fine: look at who publishes it before you allow it.
+          {:else if w.why}This version has no signature that counts: none at all, or only an old-fashioned one. Your settings allow only signed packages of this kind. It can still be fine: look at who publishes it before you allow it.
           {:else}It has no known publish date, so it waits until you decide.{/if}
         </p>
         {#if w.published && !w.why}<div style="margin-top:14px"><Age published={w.published} /></div>{/if}

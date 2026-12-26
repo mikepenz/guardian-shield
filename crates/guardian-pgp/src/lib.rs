@@ -9,11 +9,10 @@
 //! key for an artifact is for the caller to decide.
 //!
 //! What is too weak is decided in `policy.rs`:
-//! - MD5 and RIPEMD-160 prove nothing.
-//! - SHA-1 counts. To pass off another file with an existing signature, someone would have to find a second file for a
-//!   given hash, which nobody can. They can only make two files with the same hash themselves, and would then have to get
-//!   the publisher to sign one of them. Much that is published today is still signed this way.
-//! - 1024-bit keys are accepted: much of Maven Central is signed with them. Smaller ones are not.
+//! - MD5 and RIPEMD-160 prove nothing, and keys below 1024 bits are not used.
+//! - SHA-1 and RSA or DSA keys below 2048 bits can be checked, but are old-fashioned: [`Key::old`] says so, and the
+//!   caller decides whether such a signature counts. Much of Maven Central still has nothing else.
+//! - A key's signatures on its own parts may use SHA-1, as older keys do. Its fingerprint always does (version 4).
 
 mod key;
 mod packet;

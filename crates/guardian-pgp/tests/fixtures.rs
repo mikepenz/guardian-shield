@@ -1,6 +1,6 @@
 //! Files made by GnuPG with throwaway keys.
 
-use guardian_pgp::{Key, Problem, Signature, Unsupported, Verifier};
+use guardian_pgp::{HashAlgorithm, Key, Problem, Signature, Unsupported, Verifier, Weakness};
 
 fn file(name: &str) -> Vec<u8> {
     std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
@@ -91,6 +91,21 @@ fn sha1_only_before_2020() {
     // Only a signature that is otherwise right is called weak.
     assert_eq!(check(&signature("sha1new"), &keys("sha1new"), b"other"), Err(Problem::Wrong));
     assert_eq!(outcome("sha1new", "ed25519"), Err(Problem::NoKey));
+}
+
+/// What is good but no longer strong is named, so that the caller can refuse it.
+#[test]
+fn old_fashioned_signatures() {
+    let old = |signature_name: &str, key_name: &str| keys(key_name)[0].old(&signature(signature_name));
+    for name in ["rsa2048", "dsa2048", "ed25519", "nistp256", "nistp384", "nistp521", "subkey"] {
+        assert_eq!(old(name, name), None, "{name}");
+    }
+    assert_eq!(old("rsa1024", "rsa1024"), Some(Weakness::KeySize(1024)));
+    // GnuPG signs with SHA-1 for such a DSA key, and the hash is what gets named then.
+    for name in ["dsa1024", "sha1new"] {
+        assert_eq!(old(name, name), Some(Weakness::Hash(HashAlgorithm::Sha1)), "{name}");
+    }
+    assert_eq!(old("rsa2048", "ed25519"), None, "not a signature by this key");
 }
 
 #[test]
