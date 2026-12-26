@@ -1,6 +1,6 @@
 {
   "productName": "Guardian Shield",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.mikepenz.guardianshield",
   "build": { "frontendDist": "../dist" },
   "app": {
