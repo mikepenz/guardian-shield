@@ -78,6 +78,8 @@ export interface Settings {
   /** Missing while an older service runs. */
   denied?: { ecosystem: string; name: string; pattern: string }[]; unsigned?: { ecosystem: string; name: string; pattern: string }[];
   approvals: { id: number; ecosystem: string | null; name: string | null; package: string | null; version: string | null; expires: number | null;
+    /** It is for one download only. An older service does not tell. */
+    once?: boolean;
     /** When a version that was allowed early stops needing that. The approval is removed then. An older service does not tell. */
     old_enough_at?: number | null }[];
   registries: { ecosystem: string; name: string; host: string }[]; version: string;

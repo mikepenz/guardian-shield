@@ -467,12 +467,19 @@ impl Store {
         })
     }
     pub fn approve(&self, a: &Approval) -> Result<()> {
+        self.add_approval(a, false)
+    }
+    fn add_approval(&self, a: &Approval, once: bool) -> Result<()> {
         let part = |p: &Option<String>| p.clone().unwrap_or_else(|| "any".into());
-        let until = a.expires.map_or(String::new(), |e| format!(" until {e}"));
+        let until = match a.expires {
+            _ if once => " for one download".into(),
+            Some(e) => format!(" until {e}"),
+            None => String::new(),
+        };
         self.change("allow", &format!("{} {} {}{until}", part(&a.eco), part(&a.package), part(&a.version)), |c| {
             c.execute(
-                "INSERT INTO approval(eco,package,version,expires,published) VALUES(?,?,?,?,?)",
-                params![a.eco, a.package, a.version, a.expires, a.published],
+                "INSERT INTO approval(eco,package,version,expires,published,once) VALUES(?,?,?,?,?,?)",
+                params![a.eco, a.package, a.version, a.expires, a.published, once],
             )
             .map(drop)
         })
@@ -669,6 +676,11 @@ impl Store {
     }
 
     pub fn record(&self, event: Event) {
+        if matches!(event.result, "ok" | "warn")
+            && let Err(e) = self.spend_once(event.eco, &event.package, &event.version, event.at)
+        {
+            guardian_log::error!("the approval for one download was not ended: {e}");
+        }
         self.live.note(&event);
         self.send(Job::Event(event));
         self.tell();

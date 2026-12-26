@@ -126,6 +126,9 @@ enum Command {
         ecosystem: String,
         package: String,
         version: String,
+        /// For one download only, without an approval that stays.
+        #[serde(default)]
+        once: bool,
     },
     AllowAll {
         minutes: i64,
@@ -468,8 +471,18 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.forget_untrusted(program.as_deref())?;
             done
         }
-        Command::Allow { ecosystem, package, version } => {
-            store.approve_version(&eco(&ecosystem)?, &package, &version, now)?;
+        Command::Allow { ecosystem, package, version, once } => {
+            let known = by_id(&ecosystem).ok_or("unknown ecosystem")?;
+            // Typed by hand, it may be written another way than the registry does.
+            let (package, version) = (known.normalize(package.trim()), version.trim());
+            if package.is_empty() || version.is_empty() {
+                return Err("A package and a version are needed".into());
+            }
+            if once {
+                store.approve_once(known.id(), &package, version, now)?;
+            } else {
+                store.approve_version(known.id(), &package, version, now)?;
+            }
             done
         }
         Command::AllowAll { minutes } => {
@@ -617,9 +630,12 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
             json!({ "id": e.id(), "name": e.name(), "bars": bars, "marks": marks, "projects": projects.get(e.id()).unwrap_or(&0) })
         })
         .collect();
-    let blocked = store.query(
-        "SELECT eco, package, version, project, tool, result, detail, MAX(at) FROM event
-         WHERE at > ?1 AND result IN ('malware','bad-signature','vulnerable','insecure','denied') GROUP BY 1,2,3,4 ORDER BY 8 DESC LIMIT 50",
+    // Without what came through after it was refused. That is never so for malware.
+    let mut blocked = store.query(
+        "SELECT * FROM (SELECT eco, package, version, project, tool, result, detail, MAX(at) AS last FROM event
+           WHERE at > ?1 AND result IN ('malware','bad-signature','vulnerable','insecure','denied') GROUP BY 1,2,3,4) b
+         WHERE result = 'malware' OR NOT EXISTS(SELECT 1 FROM used u WHERE u.eco=b.eco AND u.package=b.package AND u.version=b.version AND u.last >= b.last)
+         ORDER BY last DESC LIMIT 50",
         [now - 30 * DAY],
         |r| {
             let eco: String = r.get(0)?;
@@ -628,6 +644,12 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
                 "url": by_id(&eco).map(|e| e.advisory_page(&r.get::<_, String>(6).unwrap_or_default())) }))
         },
     )?;
+    // What a person has allowed since then does not need them any more.
+    let policy = store.policy();
+    blocked.retain(|b| {
+        let text = |k: &str| b[k].as_str().unwrap_or_default();
+        text("reason") != "vulnerable" || !policy.is_approved(text("ecosystem"), text("package"), text("version"), now)
+    });
     find_owners(store)?;
     tidy(store, now)?;
     let findings = findings(store, None)?;
@@ -832,8 +854,11 @@ fn moved(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
 fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
     let waiting: Vec<_> = pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
+    // Malware and changed files every time. The other refusals once a day each, as a build may ask again and again.
     let bad = store.query(
-        "SELECT eco, package, version, project, result, MAX(at) FROM event WHERE at > ?1 AND result IN ('malware','bad-signature') GROUP BY 1,2,3",
+        "SELECT eco, package, version, project, result, MAX(at) FROM event e WHERE at > ?1 AND (result IN ('malware','bad-signature')
+         OR result IN ('vulnerable','insecure','denied') AND NOT EXISTS(SELECT 1 FROM event o WHERE o.at > e.at - 86400 AND o.at <= ?1
+           AND o.eco=e.eco AND o.package=e.package AND o.version=e.version AND o.result=e.result)) GROUP BY 1,2,3",
         [since],
         |r| Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "project": r.get::<_, String>(3)?, "reason": r.get::<_, String>(4)? })),
     )?;
@@ -1179,10 +1204,11 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
     let pattern = |t: &Trust| json!({ "ecosystem": t.eco, "name": name(&t.eco), "pattern": t.pattern });
     let policy = store.policy();
     let kinds = shown(store)?;
+    let once = store.once()?;
     let approvals: Vec<Value> = store
         .approvals(now)?
         .into_iter()
-        .map(|(id, a)| json!({ "id": id, "ecosystem": a.eco, "name": a.eco.as_deref().map(name), "package": a.package, "version": a.version, "expires": a.expires, "old_enough_at": a.old_enough_at(policy.min_age).filter(|at| *at > now) }))
+        .map(|(id, a)| json!({ "id": id, "ecosystem": a.eco, "name": a.eco.as_deref().map(name), "package": a.package, "version": a.version, "expires": a.expires, "once": once.contains(&id), "old_enough_at": a.old_enough_at(policy.min_age).filter(|at| *at > now) }))
         .collect();
     Ok(json!({
         "min_age": policy.min_age / DAY,
@@ -1416,6 +1442,52 @@ mod tests {
         assert_eq!(failed(), 1);
         run(json!({ "command": "forget-failed", "program": null }));
         assert_eq!(failed(), 0);
+    }
+
+    #[test]
+    fn every_refusal_is_told_and_a_vulnerable_one_can_be_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let refused = |package: &str, result: &'static str, at: i64| Event { at, ..event(package, "1.0.0", result, None) };
+        let told = |since: i64| {
+            let n = run(json!({ "command": "notices", "since": since }));
+            let mut all: Vec<_> = n["blocked"].as_array().unwrap().iter().map(|b| b["package"].as_str().unwrap().to_owned()).collect();
+            all.sort();
+            all
+        };
+        let start = now() - 2 * 3600;
+        for (package, result) in [("bad", "malware"), ("old", "vulnerable"), ("plain", "insecure"), ("never", "denied")] {
+            store.record(refused(package, result, start));
+        }
+        store.flush();
+        assert_eq!(told(start - 1), ["bad", "never", "old", "plain"]);
+        // A build that tries again does not ring again, malware does.
+        store.record(refused("old", "vulnerable", start + 600));
+        store.record(refused("bad", "malware", start + 600));
+        store.flush();
+        assert_eq!(told(start + 1), ["bad"]);
+
+        let listed = || {
+            let o = run(json!({ "command": "overview" }));
+            let mut all: Vec<_> = o["blocked"].as_array().unwrap().iter().map(|b| b["package"].as_str().unwrap().to_owned()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(listed(), ["bad", "never", "old", "plain"]);
+        for package in ["old", "bad"] {
+            run(json!({ "command": "allow", "ecosystem": "npm", "package": package, "version": "1.0.0", "once": true }));
+        }
+        assert_eq!(listed(), ["bad", "never", "plain"], "no approval ever hides malware");
+        let approvals = run(json!({ "command": "settings" }))["approvals"].clone();
+        assert!(approvals.as_array().unwrap().iter().all(|a| a["once"] == true && a["expires"].is_i64()), "{approvals}");
+        // Once it came through, the refusal from before is settled, also after the approval is gone.
+        store.record(Event { at: now(), ..event("old", "1.0.0", "ok", None) });
+        for a in approvals.as_array().unwrap() {
+            run(json!({ "command": "revoke", "id": a["id"] }));
+        }
+        store.flush();
+        assert_eq!(listed(), ["bad", "never", "plain"]);
     }
 
     #[test]

@@ -65,7 +65,7 @@
   const offerGoogle = $derived(google || !!app.data?.lanes.some((l) => l.id === 'maven'));
   // The switch stands for both of its patterns, so they are not listed again.
   const trusted = $derived(s?.trusted.filter((t) => !(google && t.ecosystem === 'maven' && GOOGLE.includes(t.pattern))) ?? []);
-  const until = (a: Settings['approvals'][number]) => (a.expires ? `until ${clock(a.expires)}` : a.old_enough_at ? `would wait another ${span(a.old_enough_at - (app.data?.now ?? Date.now() / 1000))}. Then this is removed.` : '');
+  const until = (a: Settings['approvals'][number]) => (a.once && a.expires ? `for one install, until ${clock(a.expires)} at the latest` : a.expires ? `until ${clock(a.expires)}` : a.old_enough_at ? `would wait another ${span(a.old_enough_at - (app.data?.now ?? Date.now() / 1000))}. Then this is removed.` : '');
   async function trustGoogle() {
     if (!google) return trust('maven', 'Google', GOOGLE);
     for (const pattern of GOOGLE) if (!(await act('Google’s new versions wait again', 'untrust', { ecosystem: 'maven', pattern }))) return;

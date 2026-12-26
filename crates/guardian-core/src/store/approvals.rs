@@ -6,13 +6,28 @@ use crate::{
     policy::{Approval, Date, Policy},
 };
 use guardian_registry::by_id;
-use rusqlite::{Connection, Result};
+use rusqlite::{Connection, Result, params};
 
 /// When a version (?1, ?2, ?3) that waits only for its age was published. Nothing if it waits for its signature.
 const PUBLISHED: &str = "SELECT MAX(published) FROM held WHERE eco=?1 AND package=?2 AND version=?3 HAVING MAX(why) = ''";
 
-/// Adds the date to a database from before, also to the approvals that are there.
+/// How long an approval for one download lasts if nothing is downloaded.
+const ONCE_UNUSED: i64 = 3600;
+/// And how long after the first file of the version came through. One install can ask for several of its files.
+const ONCE_AFTER: i64 = 600;
+
+/// Adds what is newer than the database.
 pub(super) fn migrate(c: &Connection) -> Result<()> {
+    if c.prepare("SELECT once FROM approval").is_err() {
+        add_published(c)?;
+        // The checksum over the rules does not cover it: it can only make an approval end sooner.
+        c.execute_batch("ALTER TABLE approval ADD COLUMN once INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
+}
+
+/// Adds the date to a database from before, also to the approvals that are there.
+fn add_published(c: &Connection) -> Result<()> {
     if c.prepare("SELECT published FROM approval").is_ok() {
         return Ok(());
     }
@@ -41,6 +56,44 @@ impl Store {
             expires: None,
             published,
         })
+    }
+
+    /// Allows exactly this version for one download: it ends shortly after the first file came through, and by itself after
+    /// an hour without one. Nothing stays behind that would allow it again.
+    pub fn approve_once(&self, eco: &str, package: &str, version: &str, now: i64) -> Result<()> {
+        let approval = Approval {
+            eco: Some(eco.into()),
+            package: Some(package.into()),
+            version: Some(version.into()),
+            expires: Some(now + ONCE_UNUSED),
+            published: None,
+        };
+        self.add_approval(&approval, true)
+    }
+
+    /// The ids of the approvals that are for one download.
+    pub fn once(&self) -> Result<Vec<i64>> {
+        self.query("SELECT id FROM approval WHERE once != 0", [], |r| r.get(0))
+    }
+
+    /// A file of this version came through. An approval for one download ends soon after that.
+    pub(super) fn spend_once(&self, eco: &str, package: &str, version: &str, now: i64) -> Result<()> {
+        // Hardly any download has an approval of its own, which is known without a look into the database.
+        if !self.policy().is_approved(eco, package, version, now) {
+            return Ok(());
+        }
+        let until = now + ONCE_AFTER;
+        let unused = self.query(
+            "SELECT id FROM approval WHERE once != 0 AND eco=?1 AND package=?2 AND version=?3 AND expires > ?4",
+            params![eco, package, version, until],
+            |r| r.get::<_, i64>(0),
+        )?;
+        for id in unused {
+            self.change("used-once", &format!("{eco} {package} {version}"), |c| {
+                c.execute("UPDATE approval SET expires=? WHERE id=?", [until, id]).map(drop)
+            })?;
+        }
+        Ok(())
     }
 
     /// Removes the approvals of versions that would come through without them by now. One stays if something else, such
@@ -106,6 +159,37 @@ mod tests {
     }
 
     #[test]
+    fn an_approval_for_one_download_ends_after_it() {
+        let (_dir, s) = temp();
+        let now = NOW;
+        s.approve_once("npm", "a", "1.0.0", now).unwrap();
+        let allowed = |at| s.policy().is_approved("npm", "a", "1.0.0", at);
+        assert!(allowed(now + 3599) && !allowed(now + 3600), "by itself after an hour");
+        assert_eq!(s.once().unwrap().len(), 1);
+        // Another version, and a refusal, do not use it up.
+        for (version, result) in [("1.1.0", "ok"), ("1.0.0", "too-new")] {
+            s.record(Event { at: now + 60, eco: "npm", package: "a".into(), version: version.into(), result, ..Default::default() });
+        }
+        assert!(allowed(now + 3599));
+        let used = |at| s.record(Event { at, eco: "npm", package: "a".into(), version: "1.0.0".into(), result: "ok", ..Default::default() });
+        used(now + 60);
+        assert!(allowed(now + 659) && !allowed(now + 660));
+        // More files of the same install do not make it longer.
+        used(now + 500);
+        assert!(!allowed(now + 660));
+        s.check_rules().unwrap();
+        assert_eq!(s.changed_outside().unwrap(), None, "that was our own change");
+    }
+
+    #[test]
+    fn an_approval_without_a_limit_is_not_used_up() {
+        let (_dir, s) = temp();
+        s.approve_version("npm", "a", "1.0.0", NOW).unwrap();
+        s.record(Event { at: NOW, eco: "npm", package: "a".into(), version: "1.0.0".into(), result: "ok", ..Default::default() });
+        assert!(s.policy().is_approved("npm", "a", "1.0.0", NOW + 365 * DAY));
+    }
+
+    #[test]
     fn it_stays_while_something_else_would_stop_the_version() {
         let (_dir, s) = temp();
         blocked(&s, "a", "too-new", Some(NOW - DAY));
@@ -138,7 +222,7 @@ mod tests {
             s.approve(&Approval { eco: Some("npm".into()), package: Some(p.into()), version: Some("1.0.0".into()), ..Default::default() })
                 .unwrap();
         }
-        lock(&s.write).execute_batch("ALTER TABLE approval DROP COLUMN published").unwrap();
+        lock(&s.write).execute_batch("ALTER TABLE approval DROP COLUMN published; ALTER TABLE approval DROP COLUMN once").unwrap();
         drop(s);
         let s = Store::open(&path).unwrap();
         assert_eq!(s.approvals(NOW).unwrap().into_iter().map(|(_, a)| a.published).collect::<Vec<_>>(), [None, Some(NOW - DAY)]);

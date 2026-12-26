@@ -10,6 +10,8 @@ use tokio::sync::oneshot;
 unsafe extern "C" {
     fn gs_bridge(command: *const c_char, argument: *const c_char, id: u64, reply: extern "C" fn(u64, bool, *const c_char));
     fn gs_opened_at_login() -> bool;
+    fn gs_keep_front();
+    fn gs_give_front_back();
     fn gs_notifications(chosen: extern "C" fn(*const c_char));
 }
 
@@ -49,6 +51,18 @@ pub async fn call(command: &str, argument: &str) -> Answer {
     // SAFETY: Swift copies both strings before it returns, and answers once.
     unsafe { gs_bridge(command.as_ptr(), argument.as_ptr(), id, reply) };
     rx.await.unwrap_or_else(|_| Err("no answer".into()))
+}
+
+/// Remembers which app is in front, before we take its place. Only from the main thread.
+pub fn keep_front() {
+    // SAFETY: this call has no conditions.
+    unsafe { gs_keep_front() }
+}
+
+/// Puts that app in front again, if we are still there. Only from the main thread.
+pub fn give_front_back() {
+    // SAFETY: this call has no conditions.
+    unsafe { gs_give_front_back() }
 }
 
 /// macOS says so only while the app starts, so this has to be asked during setup.

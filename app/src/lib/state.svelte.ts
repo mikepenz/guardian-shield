@@ -1,4 +1,4 @@
-import { ask, call, explain, on, type Early, type Overview, type Setup, type Waiting } from './api';
+import { ask, call, explain, on, type Blocked, type Early, type Overview, type Setup, type Waiting } from './api';
 
 export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'agents' | 'settings' | 'setup' | 'history' | 'repositories';
 export interface Sheet {
@@ -123,6 +123,22 @@ export function held(all: Waiting[]): Held[] {
   return [...found.values()];
 }
 export const asking = () => held(app.data?.waiting ?? []).filter((w) => w.asked && !w.quiet);
+
+/** Refusals that a person was shown in the menu bar window and put away. Only that window forgets them. */
+const PUT_AWAY = 'put-away';
+const stoppedKey = (b: Blocked) => `${b.ecosystem} ${b.package} ${b.version}`;
+function read(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem(PUT_AWAY) ?? '{}'); } catch { return {}; }
+}
+let putAway = $state(read());
+export function putBlockedAway(b: Blocked) {
+  const day = (app.data?.now ?? Date.now() / 1000) - 86_400;
+  putAway = { ...Object.fromEntries(Object.entries(putAway).filter(([, at]) => at > day)), [stoppedKey(b)]: app.data?.now ?? b.at };
+  try { localStorage.setItem(PUT_AWAY, JSON.stringify(putAway)); } catch {}
+}
+/** What was refused within the last hour for another reason than malware, and still needs a look. */
+export const stopped = () => app.data?.blocked.find((b) => b.reason !== 'malware' && app.data!.now - b.at < 3600 && b.at > (app.data!.cleared ?? 0)
+  && !((putAway[stoppedKey(b)] ?? 0) > app.data!.now - 86_400));
 export const isOff = () => !!app.data && (app.data.status.off || app.data.status.protection === 'off');
 
 export const link = (url: string) => call('open_link', { url }).catch((e) => fail(e));
@@ -151,9 +167,10 @@ export async function showEarly(w: Release) {
   if (ways.length) app.sheet = { title: `${w.package} ${w.version} is allowed`, text: 'New versions also wait in the settings of your package manager. To use this one now, do this in the project:', ways, button: 'Done', cancel: '', done: () => {} };
   return ways.length > 0;
 }
-/** The menu bar window is too small for more, so it only tells where that is. */
-export async function allow(w: Waiting, small = false) {
-  if (!(await act(`Allowed ${w.package} ${w.version}. Run the install again.`, 'allow', { ecosystem: w.ecosystem, package: w.package, version: w.version }))) return;
+/** The menu bar window is too small for more, so it only tells where that is. `once` allows one download, and leaves nothing behind. */
+export async function allow(w: Release, small = false, once = false) {
+  const done = once ? `Allowed ${w.package} ${w.version} once. Run the install within an hour.` : `Allowed ${w.package} ${w.version}. Run the install again.`;
+  if (!(await act(done, 'allow', { ecosystem: w.ecosystem, package: w.package, version: w.version, once }))) return;
   if (!small) await showEarly(w);
 }
 export const clearWaiting = () => act('Cleared. Nothing was allowed, and it comes back when it’s asked for again.', 'clear-waiting');

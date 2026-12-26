@@ -237,6 +237,21 @@ private func chooseFolder(_ call: Call) {
     panel.begin { call(true, $0 == .OK ? panel.url?.path ?? "" : "") }
 }
 
+// MARK: Which app is in front
+
+private var front: NSRunningApplication?
+
+@_cdecl("gs_keep_front") public func keepFront() {
+    front = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
+}
+
+@_cdecl("gs_give_front_back") public func giveFrontBack() {
+    guard let other = front, !other.isTerminated, NSApp.isActive else { return }
+    front = nil
+    NSApp.yieldActivation(to: other)
+    other.activate()
+}
+
 // MARK: Start with the Mac
 
 @_cdecl("gs_opened_at_login") public func openedAtLogin() -> Bool {

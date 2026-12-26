@@ -67,6 +67,7 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         "keep-waiting" | "clear-waiting" | "forget-failed" | "resume" | "revoke" | "untrust" => None,
         "protection" if c["on"] == true => None,
         "protection" => Some("turn off all protection, so packages download unchecked".into()),
+        "allow" if c["once"] == true => Some(format!("allow one download of {} {}", text("package"), text("version"))),
         "allow" => Some(format!("allow {} {}", text("package"), text("version"))),
         "allow-all" => Some(format!("allow new versions without waiting for {} minutes", c["minutes"])),
         "rule" if (c["kind"] == "deny" && c["on"] == true) || (c["kind"] == "unsigned" && c["on"] == false) => None,
@@ -94,6 +95,7 @@ mod tests {
         let now = json!({ "min_age": 7, "block_critical": true, "interval": 3600 });
         for c in [
             json!({ "command": "allow", "package": "a", "version": "1" }),
+            json!({ "command": "allow", "package": "a", "version": "1", "once": true }),
             json!({ "command": "allow-all", "minutes": 15 }),
             json!({ "command": "trust", "pattern": "@a/*" }),
             json!({ "command": "rule", "kind": "deny", "pattern": "a", "on": false }),
