@@ -111,6 +111,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | Secrets in files and commits | [Secrets](https://mikepenz.github.io/guardian-shield/secrets.html) |
 | What it protects, trusts and leaks | [Security](https://mikepenz.github.io/guardian-shield/security.html) and the full [threat model](docs/threat-model.md) |
 | How a release is built, and how to verify one | [docs/releasing.md](docs/releasing.md) |
+| Reporting a vulnerability | [SECURITY.md](SECURITY.md) (private report on GitHub, no e-mail) |
 | Ideas for later versions | [docs/future.md](docs/future.md) |
 | Design decisions and rules | [design/README.md](design/README.md) |
 
