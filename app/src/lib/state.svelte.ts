@@ -124,18 +124,11 @@ export function held(all: Waiting[]): Held[] {
 }
 export const asking = () => held(app.data?.waiting ?? []).filter((w) => w.asked && !w.quiet);
 
-/** Refusals that a person was shown in the menu bar window and put away. Only that window forgets them. */
-const PUT_AWAY = 'put-away';
+/** Refusals that a person put away in the menu bar window, and when. That window lives as long as the app and only shows
+ *  the last hour, so nothing has to be stored. */
+const putAway = $state<Record<string, number>>({});
 const stoppedKey = (b: Blocked) => `${b.ecosystem} ${b.package} ${b.version}`;
-function read(): Record<string, number> {
-  try { return JSON.parse(localStorage.getItem(PUT_AWAY) ?? '{}'); } catch { return {}; }
-}
-let putAway = $state(read());
-export function putBlockedAway(b: Blocked) {
-  const day = (app.data?.now ?? Date.now() / 1000) - 86_400;
-  putAway = { ...Object.fromEntries(Object.entries(putAway).filter(([, at]) => at > day)), [stoppedKey(b)]: app.data?.now ?? b.at };
-  try { localStorage.setItem(PUT_AWAY, JSON.stringify(putAway)); } catch {}
-}
+export function putBlockedAway(b: Blocked) { putAway[stoppedKey(b)] = app.data?.now ?? b.at; }
 /** What was refused within the last hour for another reason than malware, and still needs a look. */
 export const stopped = () => app.data?.blocked.find((b) => b.reason !== 'malware' && app.data!.now - b.at < 3600 && b.at > (app.data!.cleared ?? 0)
   && !((putAway[stoppedKey(b)] ?? 0) > app.data!.now - 86_400));
