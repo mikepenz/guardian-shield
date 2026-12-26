@@ -79,8 +79,6 @@ jobs:
           npm ci --ignore-scripts
           npm run build
       - name: Bundle, not signed
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
         run: scripts/bundle.sh --unsigned --skip-frontend
       - name: Package for signing
         env:

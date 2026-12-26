@@ -21,6 +21,12 @@ APP=${APP:-"target/Guardian Shield.app"}
 XC=${XC:-macos/build}
 TEAM=6H5PB3KS9X
 
+# The service accepts the app only if its build number is not below the one in crates/guardiand/src/peer.rs. The number
+# is the time of the build, year to minute. A small number (a counter, say) makes the service turn the app away.
+build=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}
+minimum=$(sed -n 's/.*CFBundleVersion\] >= \\"\([0-9]*\)\\".*/\1/p' crates/guardiand/src/peer.rs)
+[[ $minimum == <-> && $build == <-> ]] && (( build >= minimum )) || { print -u2 "build number $build is below $minimum, the lowest the service accepts (crates/guardiand/src/peer.rs)"; exit 1 }
+
 # The windows. Packages install and build in a container, never on this Mac.
 if (( frontend )); then
   container=(container); [[ -x /Library/GuardianShield/bin/guardian ]] && container=(/Library/GuardianShield/bin/guardian container)
@@ -62,7 +68,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIconName</key><string>AppIcon</string>
 	<key>CFBundleShortVersionString</key><string>$version</string>
-	<key>CFBundleVersion</key><string>${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}</string>
+	<key>CFBundleVersion</key><string>$build</string>
 	<key>LSMinimumSystemVersion</key><string>15.0</string>
 	<key>LSUIElement</key><true/>
 	<key>NSFaceIDUsageDescription</key><string>Confirms that you allow a package.</string>
