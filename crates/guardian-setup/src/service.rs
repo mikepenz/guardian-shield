@@ -85,6 +85,10 @@ fn plist_path() -> PathBuf {
     Path::new("/Library/LaunchDaemons").join(format!("{LABEL}.plist"))
 }
 
+/// What a person is told before choosing the server on this Mac without HTTPS. The app and the command line say the same.
+pub const WITHOUT_HTTPS: &str =
+    "WARNING: without HTTPS, tools cannot tell who answers. Whatever gets the port while the service is gone can hand them any package.";
+
 /// The mode without a certificate that macOS trusts: tools are told to ask a server on this Mac.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Served {

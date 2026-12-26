@@ -3,6 +3,7 @@
   import { uninstall } from '../lib/uninstall/uninstall.svelte';
   import { ask, call, type Choice, type Settings } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
+  import How from '../lib/mode/How.svelte';
   import Import from '../lib/Import.svelte';
   import Seg from '../lib/Seg.svelte';
   import Choices from '../lib/settings/Choice.svelte';
@@ -124,6 +125,7 @@
   </section>
 {/if}
 {#if s}
+  {#if app.setup?.installed}<How {s} />{/if}
   <section class="sec">
     <header><h3>Packages</h3></header>
     <div class="card">

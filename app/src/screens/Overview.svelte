@@ -2,6 +2,7 @@
   import { failed } from '../lib/failed';
   import Icon from '../lib/Icon.svelte';
   import { rise } from '../lib/motion';
+  import { where } from '../lib/mode/mode';
   import { repositories, unseen } from '../lib/settings/known.svelte';
   import { app, asking, go, isOff } from '../lib/state.svelte';
   import { ago, clock, folder, plural, size, words } from '../lib/text';
@@ -12,6 +13,7 @@
   const total = $derived(d.lanes.reduce((a, l) => a + l.bars.reduce((x, y) => x + y, 0), 0));
   const malware = $derived(d.blocked.filter((b) => b.reason === 'malware' && d.now - b.at < 86_400).length);
   const rows = $derived([
+    ...(d.status.port_taken ? [{ title: 'Another program holds the port', text: 'It may answer your tools instead of Guardian Shield', go: () => go('settings') }] : []),
     ...d.malware.map((m) => ({ title: `${m.package} is malware`, text: m.projects.map(folder).join(', ') || m.version, go: () => go('packages', '', 'problem') })),
     ...(d.moved ?? []).slice(0, 3).map((m) => ({ title: `${m.package} ${m.version} moved`, text: 'The same version now stands for other code. Don’t update yet', go: () => (app.details = m) })),
     ...(d.differing ?? []).slice(0, 3).map((f) => ({ title: `${f.package} differs`, text: 'The downloaded file is not the one listed. It was not blocked', go: () => (app.details = f) })),
@@ -22,6 +24,7 @@
   ]);
   const title = $derived(
     isOff() ? 'Protection is off.'
+      : d.status.port_taken ? 'Downloads are at risk.'
       : d.status.paused_until ? `The ${d.status.wait_days}-day wait is paused.`
       : d.malware.length ? `${words(d.malware.length, 'package is', 'packages are')} malware.`
       : d.moved?.length ? `${words(d.moved.length, 'version has', 'versions have')} moved.`
@@ -32,6 +35,7 @@
       : 'Nothing needs you.');
   const text = $derived(
     isOff() ? 'Packages download unchecked, malware included.'
+      : d.status.port_taken ? 'Another program holds the port that your tools ask. It could hand them any package.'
       : d.status.paused_until ? `New versions come through until ${clock(d.status.paused_until)}. Known malware is still blocked.`
       : d.malware.length ? 'They were downloaded before this was known. Look at them first.'
       : d.moved?.length ? 'A released version should never change. Look before you update.'
@@ -61,6 +65,7 @@
         <div class="axis"><span></span><div>{#each [24, 12] as h}<span>{label(h)}</span>{/each}<em>Now</em></div><span></span></div>
       </div>
       <div class="key"><span><i></i>Checked and passed</span><span><i class="h"></i>Had to wait</span><span><i class="b"></i>Blocked</span></div>
+      <p class="key">{d.status.tools_ask ? `Your tools ask ${where(d.status.tools_ask)}${d.status.tools_ask.startsWith('http:') ? ', without https' : ''}. macOS trusts no certificate of ours.` : 'Downloads are read through a certificate that macOS trusts. It works only for package registries.'}</p>
       <p class="key">Swift packages are only checked afterwards, from the lockfiles in your project folders.{d.lanes.some((l) => l.id === 'homebrew') ? ' Homebrew’s apps (casks) are only compared after the download, never blocked.' : ''} Container images aren’t protected yet.{d.status.other_machines ? ' A virtual machine is running. Downloads inside it aren’t checked.' : ''}</p>
     </section>
   </div>

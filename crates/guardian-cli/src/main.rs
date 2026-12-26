@@ -237,9 +237,7 @@ fn mode(to: &[&str]) -> Result<(), Box<dyn Error>> {
         ["certificate"] => (None, service::WITH_CERTIFICATE),
         _ => return Err("guardian service mode [certificate|local|local-plain]".into()),
     };
-    let warning = (served == Some(false)).then_some(
-        "WARNING: without HTTPS, tools cannot tell who answers. Whatever gets the port while the service is gone can hand them any package.",
-    );
+    let warning = (served == Some(false)).then_some(service::WITHOUT_HTTPS);
     if !service::is_root() {
         println!("This will:");
         steps.iter().for_each(|s| println!("  - {s}"));

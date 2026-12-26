@@ -1296,6 +1296,9 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "old_signatures": kinds.iter().any(|e| e.signed_by().is_some() && e.signing_keys().is_empty() && policy.looks_at_signatures(e.id())).then_some(policy.old_signatures),
         "signed": kinds.iter().filter_map(|e| Some((e, e.signed_by()?))).map(|(e, by)| json!({ "ecosystem": e.id(), "name": e.name(), "text": by, "on": policy.signed.iter().any(|s| s == e.id()) })).collect::<Vec<_>>(),
         "waits": kinds.iter().filter(|e| e.passes_through()).map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": !policy.hasty.iter().any(|h| h == e.id()), "usual": e.waits() })).collect::<Vec<_>>(),
+        // Only has an effect while tools ask the server on this Mac: their own connections to these registries are closed,
+        // unless a person lets them through. `served` tells whether that server has a place for the kind.
+        "direct": kinds.iter().filter(|e| e.passes_through()).map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": policy.direct.iter().any(|d| d == e.id()), "served": !e.mounts().is_empty() })).collect::<Vec<_>>(),
         "detailed_log": store.setting(DETAILED)?.is_some_and(|v| v != 0),
         "pin": pin::is_set(store)?,
         "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
@@ -1459,6 +1462,25 @@ mod tests {
             (1, &json!("a.crate"), &json!(3), &json!(300), &json!([*SHOP]))
         );
         assert_eq!(run(json!({ "command": "overview" }))["bytes"], json!(317));
+    }
+
+    #[test]
+    fn a_person_sees_which_kinds_may_download_directly_and_which_the_server_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let direct = || run(json!({ "command": "settings" }))["direct"].clone();
+        let kind = |id: &str| direct().as_array().unwrap().iter().find(|d| d["ecosystem"] == id).unwrap().clone();
+        assert_eq!((&kind("npm")["on"], &kind("npm")["served"]), (&json!(false), &json!(true)), "closed unless a person lets it through");
+        run(json!({ "command": "set", "key": "direct:npm", "value": 1 }));
+        assert_eq!(kind("npm")["on"], true);
+        assert_eq!(kind("maven")["on"], false);
+        run(json!({ "command": "set", "key": "direct:npm", "value": 0 }));
+        assert_eq!(kind("npm")["on"], false);
+        assert!(
+            direct().as_array().unwrap().iter().all(|d| d["ecosystem"] != "swift"),
+            "what never passes through us has no connection to close"
+        );
     }
 
     #[test]

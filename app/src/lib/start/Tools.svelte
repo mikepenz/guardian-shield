@@ -6,6 +6,7 @@
 <script lang="ts">
   import { call, explain } from '../api';
   import Icon from '../Icon.svelte';
+  import { served } from '../mode/mode';
   import { app, toast } from '../state.svelte';
   import { attempt } from './attempt.svelte';
   import { connect } from './connect';
@@ -20,7 +21,7 @@
   const one = (t: Props['s']['tools'][number]) => a.busy || connect([t], () => apply(t.name));
 </script>
 
-<Page title="Connect your tools" lead="Each needs a few lines so it accepts the certificate. You see every line before anything changes.{app.data?.lanes.some((l) => l.id === 'cargo') ? ' Cargo needs none.' : ''}" later={change.length ? later : undefined}>
+<Page title="Connect your tools" lead="Each needs a few lines so it {served(s) ? 'asks the server on this Mac' : 'accepts the certificate'}. You see every line before anything changes.{!served(s) && app.data?.lanes.some((l) => l.id === 'cargo') ? ' Cargo needs none.' : ''}" later={change.length ? later : undefined}>
   <div class="list"><ToolList tools={s.tools} pick={one} /></div>
   {#if s.tools.some((t) => t.state !== 'ready')}<p class="fine">While protection is on, a tool that isn’t connected can’t download packages.</p>{/if}
   <div role="status">{#if a.error && !a.busy}<div class="callout held"><Icon name="warn" /><span>The files couldn’t be changed: {explain(a.error)}. Check that you may write to them, then try again.</span></div>{/if}</div>

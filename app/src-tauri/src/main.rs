@@ -3,6 +3,7 @@
 mod bridge;
 mod import;
 mod menus;
+mod mode;
 mod report;
 mod service;
 mod uninstall;
@@ -65,6 +66,8 @@ fn main() {
             menu_close,
             setup_state,
             setup_apply,
+            mode::mode_plan,
+            mode::mode_switch,
             install_service,
             install_command,
             remove_command,
@@ -749,6 +752,7 @@ async fn is_current() -> bool {
 #[tauri::command]
 async fn setup_state() -> Result<Value> {
     use guardian_setup::State;
+    let served = guardian_setup::service::served();
     let running = guardian_setup::service::is_running();
     let tools: Vec<Value> = if running { tools()? } else { Vec::new() }
         .iter()
@@ -758,14 +762,17 @@ async fn setup_state() -> Result<Value> {
                 State::Change { .. } => ("change", ""),
                 State::Conflict(why) => ("conflict", why.as_str()),
             };
-            json!({ "name": t.name, "file": t.file.display().to_string(), "lines": t.lines, "state": state, "why": why })
+            json!({ "name": t.name, "file": t.file.display().to_string(), "lines": t.lines, "state": state, "why": why, "server": t.server })
         })
         .collect();
     Ok(json!({
         "service": running && is_current().await,
         "installed": running,
-        // With tools asking the server on this Mac, macOS is not meant to trust anything of ours.
-        "trusted": guardian_setup::service::served().is_some() || guardian_setup::service::is_trusted(),
+        // With tools asking the server on this Mac, macOS is not meant to trust anything of ours, so nothing is left to do
+        // here. `mode` is what tells which of the two it is.
+        "trusted": served.is_some() || guardian_setup::service::is_trusted(),
+        "mode": mode::Mode::of(served).id(),
+        "address": served.map(guardian_setup::service::Served::address),
         "extension": bridge::call("extension", "").await.unwrap_or_default(),
         "extension_old": bridge::call("extension-version", "").await.is_ok_and(|v| v == "old"),
         "command": guardian_setup::service::is_linked(),
@@ -800,10 +807,15 @@ async fn confirm_with(way: String) -> Result<Value> {
     service::confirm_with(&way).await
 }
 
+/// Installs the service, or updates it. It also has macOS trust its certificate, unless the person is about to choose the
+/// server on this Mac instead (`trust: false`), where nothing of ours is trusted.
 #[tauri::command]
-async fn install_service() -> Result<()> {
+async fn install_service(trust: Option<bool>) -> Result<()> {
     use guardian_setup::service;
     as_admin("service install without-trust", "Guardian Shield installs its background service.").await?;
+    if trust == Some(false) {
+        return Ok(());
+    }
     let trusted = tauri::async_runtime::spawn_blocking(|| {
         let needed = service::served().is_none() && !service::is_trusted();
         if needed { service::trust().map_err(|e| e.to_string()) } else { Ok(()) }
