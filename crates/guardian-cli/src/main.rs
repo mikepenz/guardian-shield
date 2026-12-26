@@ -269,6 +269,21 @@ fn service(args: &[String]) -> Result<(), Box<dyn Error>> {
         ["install"] => (service::INSTALL, || service::install(true), "Installed. Next: guardian setup"),
         ["install", "without-trust"] => (service::INSTALL, || service::install(false), "Installed."),
         ["remove"] => (service::REMOVE, service::remove, "Removed. The app itself can go to the Trash now."),
+        // What the Homebrew cask runs. An upgrade replaces the app and keeps everything else.
+        ["remove", "if-uninstalling"] => match guardian_setup::homebrew::running() {
+            guardian_setup::homebrew::Run::Removing => (service::REMOVE, service::remove, "Removed."),
+            other => {
+                match other {
+                    guardian_setup::homebrew::Run::Other(verb) => println!("Homebrew is running `{verb}`, not a removal."),
+                    _ => println!("It could not be told what Homebrew is doing."),
+                }
+                println!(
+                    "Nothing was removed: the service, your history and approvals and the settings of your tools stay, and the app updates the service itself.\nTo remove all of it: sudo {}/bin/guardian service remove",
+                    guardian_setup::FOLDER
+                );
+                return Ok(());
+            }
+        },
         // The app does the part of the person itself.
         ["remove", "without-person"] => (service::REMOVE, service::remove_system, "Removed."),
         _ => return Err("guardian service [install|remove|mode]".into()),
