@@ -1,6 +1,6 @@
 # Plan: hold a download until you decide
 
-A plan from 2026-12-27. Nothing of it is built.
+A plan from 2026-12-27. Step 1 is in a pull request of its own.
 
 ## What it does
 
@@ -47,20 +47,27 @@ long it was held.
 
 ## The limit: tools give up
 
-Most tools stop waiting long before 15 minutes. These are their documented defaults, still to be measured:
+Measured on 2026-12-27 in the test VM, with default settings, against a server that answered late. Each tool tries
+again after it hangs up, and every try joins the same hold.
 
-| Tool | Waits about |
-|---|---|
-| pip | 15 seconds |
-| uv, Cargo, Gradle | 30 seconds |
-| npm | 5 minutes |
-| Maven | 30 minutes |
+| Tool | One wait | Gives up after about |
+|---|---|---|
+| Gradle 9.9 | 30 seconds | 62 seconds |
+| pip 26.3 | 15 seconds | 100 seconds |
+| uv 0.13 | 30 seconds | 130 seconds |
+| Cargo 1.100 | 30 seconds | 130 seconds |
+| npm 11 | 5 minutes | 16 minutes |
+| Maven 3.10 | over 60 seconds | not measured, documented as 30 minutes |
 
-Retries stretch this a little. Three ways to deal with it:
+So **at 1 minute every tool gets its file** without a change. Gradle has only about 2 seconds to spare. At 5 and 15
+minutes, all but npm and Maven give up before the time is over. With their timeout raised to 330 seconds, uv, Cargo and
+Gradle got the file after 5 minutes.
+
+Three ways to deal with it:
 
 - **Raise the tool's own timeout (chosen)** to a little above the hold time. Mirror mode already writes tool settings.
-  In certificate mode it is a change to your files, so This Mac offers it and you apply it. At 1 minute, pip, uv, Cargo
-  and Gradle need it.
+  In certificate mode it is a change to your files, so This Mac offers it and you apply it. Needed above 1 minute, and
+  for Gradle to have room at 1 minute.
 - **Send the file very slowly to keep the connection open.** Rejected: parts of a package that nobody allowed reach the
   disk, and a refusal could no longer say why.
 - **Accept it.** A hold then lasts as long as the tool waits. An approval that comes later counts for the next run.
@@ -84,8 +91,7 @@ Homebrew, RubyGems and Swift are not looked at yet.
 
 ## Steps
 
-0. **Measure**, in the test VM: for each tool, answer after 1, 5 and 15 minutes. When it gives up, how often it retries,
-   what it prints.
+0. **Measure**, in the test VM. Done, see above.
 1. Hold at the file: the rule, the setting, the notification and the time left in the menu bar window. Each ecosystem
    module says how long its tools wait.
 2. Raise the tool timeouts.
