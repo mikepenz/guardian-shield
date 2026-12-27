@@ -57,11 +57,11 @@ again after it hangs up, and every try joins the same hold.
 | uv 0.13 | 30 seconds | 130 seconds |
 | Cargo 1.100 | 30 seconds | 130 seconds |
 | npm 11 | 5 minutes | 16 minutes |
-| Maven 3.10 | over 60 seconds | not measured, documented as 30 minutes |
+| Maven 3.10 | over 15 minutes | not measured, documented as 30 minutes |
 
 So **at 1 minute every tool gets its file** without a change. Gradle has only about 2 seconds to spare. At 5 and 15
 minutes, all but npm and Maven give up before the time is over. With their timeout raised to 330 seconds, uv, Cargo and
-Gradle got the file after 5 minutes.
+Gradle got the file after 5 minutes. Maven got it after 15 minutes without a change.
 
 Three ways to deal with it:
 
