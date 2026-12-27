@@ -17,8 +17,9 @@ fn stricter(c: &Value, now: &Value) -> bool {
     let key = c["key"].as_str().unwrap_or_default();
     let Some(new) = c["value"].as_i64() else { return false };
     match key {
-        // Malware found later is noticed however long deleted projects are kept.
-        "detailed_log" | "keep_deleted" => true,
+        // Malware found later is noticed however long deleted projects are kept. A download that waits for an answer
+        // still needs one that is confirmed.
+        "detailed_log" | "keep_deleted" | "hold_minutes" => true,
         // The service tells the wait in days, and takes it in seconds.
         "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
         "block_critical" | "require_https" | "signed" => new != 0,
@@ -67,6 +68,8 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         // The same for a warning about a moved version: nothing is let through that was held back.
         "stamps" | "moved-fine" => None,
         "keep-waiting" | "clear-waiting" | "forget-failed" | "resume" | "revoke" | "untrust" => None,
+        // The app says whether it can show a notification, which decides whether a refusal waits for an answer.
+        "can-tell" => None,
         "protection" if c["on"] == true => None,
         "protection" => Some("turn off all protection, so packages download unchecked".into()),
         "allow" if c["once"] == true => Some(format!("allow one download of {} {}", text("package"), text("version"))),
@@ -189,6 +192,8 @@ mod tests {
             json!({ "command": "set", "key": "old_signatures", "value": 0 }),
             json!({ "command": "set", "key": "advisory_interval", "value": 3600 }),
             json!({ "command": "set", "key": "detailed_log", "value": 0 }),
+            json!({ "command": "set", "key": "hold_minutes", "value": 15 }),
+            json!({ "command": "can-tell", "on": true }),
             json!({ "command": "set", "key": "signed:npm", "value": 1 }),
             json!({ "command": "allow-repository", "id": 1, "on": false }),
             json!({ "command": "repository-waits", "id": 1, "on": true }),

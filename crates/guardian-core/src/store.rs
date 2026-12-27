@@ -12,6 +12,7 @@ pub use downloads::{Compared, Download};
 pub use repositories::{Decision, Repository};
 pub use stamps::{Moved, Sight, Stamped};
 
+use crate::hold::Holds;
 use crate::{
     Advisory, DAY, Policy, Reason, Verdict,
     advisory::{self, Parsed, Severity},
@@ -84,6 +85,7 @@ pub struct Store {
     /// Goes up whenever earlier decisions may no longer hold.
     epoch: AtomicU64,
     changed: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    holds: Arc<Holds>,
 }
 
 enum Job {
@@ -148,6 +150,9 @@ pub const DENY: &str = "deny";
 pub const UNSIGNED: &str = "unsigned";
 pub const RULES_FOR: [&str; 2] = [DENY, UNSIGNED];
 pub const HELD: &str = "held";
+/// A download is kept open until a person decides. It shows as waiting, and counts as neither refused nor downloaded.
+/// The detail is the id of the reason.
+pub const ASKING: &str = "asking";
 
 /// A version that waits, for one project.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -174,6 +179,8 @@ pub struct Waiting {
     pub fixes: Vec<String>,
     /// What "always trust" would cover.
     pub publisher: String,
+    /// Until when a download of it is kept open for an answer.
+    pub held_until: Option<i64>,
 }
 
 /// What was found out about one file. Published files never change, so this holds for good and saves asking again.
@@ -304,11 +311,29 @@ impl Store {
             policy: RwLock::new(Arc::new(policy)),
             epoch: AtomicU64::new(1),
             changed: OnceLock::new(),
+            holds: Arc::default(),
         })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The downloads that wait for a person right now. Kept in memory only, like the connections they wait on.
+    pub fn holds(&self) -> &Arc<Holds> {
+        &self.holds
+    }
+
+    /// Whether a person was asked about a version and has not answered.
+    pub fn still_asks(&self, eco: &str, package: &str, version: &str) -> Result<bool> {
+        const ASKS: &str = "SELECT EXISTS(SELECT 1 FROM held WHERE eco=?1 AND package=?2 AND version=?3 AND asked AND NOT quiet)";
+        Ok(self.query(ASKS, [eco, package, version], |r| r.get(0))?.pop().unwrap_or(false))
+    }
+
+    /// Whether a person chose to keep waiting.
+    pub fn kept_waiting(&self, eco: &str, package: &str, version: &str) -> Result<bool> {
+        const QUIET: &str = "SELECT EXISTS(SELECT 1 FROM held WHERE eco=?1 AND package=?2 AND version=?3 AND quiet)";
+        Ok(self.query(QUIET, [eco, package, version], |r| r.get(0))?.pop().unwrap_or(false))
     }
     pub fn policy(&self) -> Arc<Policy> {
         self.policy.read().unwrap_or_else(|e| e.into_inner()).clone()
@@ -596,6 +621,7 @@ impl Store {
                     used: r.get(11)?,
                     fixes: Vec::new(),
                     publisher: String::new(),
+                    held_until: None,
                 },
             ))
         })?;
@@ -619,6 +645,7 @@ impl Store {
             w.ecosystem = eco.id();
             w.allowed_at = w.published.filter(|_| w.why.is_empty()).map(|p| p + policy.min_age);
             w.publisher = eco.publisher(&w.package);
+            w.held_until = self.holds.until(eco.id(), &w.package, &w.version, now);
             found.push(w);
         }
         Ok(found)
@@ -699,7 +726,9 @@ impl Store {
         {
             guardian_log::error!("the approval for one download was not ended: {e}");
         }
-        self.live.note(&event);
+        if event.result != ASKING {
+            self.live.note(&event);
+        }
         self.send(Job::Event(event));
         self.tell();
     }
@@ -1231,15 +1260,16 @@ fn store(c: &mut Connection, jobs: &[Job], written: &mut i64) -> Result<()> {
     for job in jobs {
         match job {
             Job::Event(e) => {
-                let held = e.result == HELD;
-                if held || matches!(e.result, "too-new" | "unknown-date" | "unsigned" | "other-signer") {
+                let (held, asking) = (e.result == HELD, e.result == ASKING);
+                let why = if asking { e.detail.as_str() } else { e.result };
+                if held || asking || matches!(e.result, "too-new" | "unknown-date" | "unsigned" | "other-signer") {
                     tx.prepare_cached(
                         "INSERT INTO held(eco,package,version,project,tool,first,last,published,asked,why) VALUES(?1,?2,?3,?4,?5,?6,?6,?7,?8,?9)
                          ON CONFLICT DO UPDATE SET last=?6, tool=?5, published=coalesce(?7, published), asked=max(asked, ?8), why=?9",
                     )?
-                    .execute(params![e.eco, e.package, e.version, e.project, e.tool, e.at, e.published, !held, if matches!(e.result, "unsigned" | "other-signer") { e.result } else { "" }])?;
+                    .execute(params![e.eco, e.package, e.version, e.project, e.tool, e.at, e.published, !held, if matches!(why, "unsigned" | "other-signer") { why } else { "" }])?;
                 }
-                if held {
+                if held || asking {
                     continue;
                 }
                 tx.prepare_cached(

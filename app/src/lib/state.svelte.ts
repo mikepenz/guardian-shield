@@ -123,7 +123,9 @@ export function held(all: Waiting[]): Held[] {
   }
   return [...found.values()];
 }
-export const asking = () => held(app.data?.waiting ?? []).filter((w) => w.asked && !w.quiet);
+/** What waits for an answer, with downloads that are kept open first, as their time runs out. */
+export const asking = () => held(app.data?.waiting ?? []).filter((w) => w.asked && !w.quiet)
+  .sort((a, b) => (a.held_until ?? Infinity) - (b.held_until ?? Infinity));
 
 /** Refusals that a person put away in the menu bar window, and when. That window lives as long as the app and only shows
  *  the last hour, so nothing has to be stored. */

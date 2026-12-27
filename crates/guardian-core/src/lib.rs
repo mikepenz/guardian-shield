@@ -1,6 +1,7 @@
 //! Policy, stored data and security advisories. No network and no clock: callers pass the time in.
 
 pub mod advisory;
+pub mod hold;
 pub mod policy;
 pub mod store;
 

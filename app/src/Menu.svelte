@@ -3,6 +3,7 @@
   import Name from './lib/Name.svelte';
   import Seg from './lib/Seg.svelte';
   import Age from './lib/Age.svelte';
+  import Countdown from './lib/Countdown.svelte';
   import Icon from './lib/Icon.svelte';
   import { allow, app, asking, decide, isOff, pause, putBlockedAway, start, stopped, turnOn, wait, type Held } from './lib/state.svelte';
   import { ago, clock, folder, plural, quiet } from './lib/text';
@@ -95,6 +96,7 @@
       {#each all as w (w.id)}
         <div class="blk">
           <b><Name text={w.package} short /></b>
+          {#if w.held_until}<Countdown until={w.held_until} />{/if}
           <p>{quiet(w.version, why(w), w.projects[0] && folder(w.projects[0]))}</p>
           {#if w.note}<p title={w.note}>An agent wrote: “{w.note}”</p>{/if}
           <Seg label="{w.package} {w.version}" value={marks[w.id] ?? null} options={MARKS} pick={(m) => (marks[w.id] = marks[w.id] === m ? undefined : m)} />
@@ -105,6 +107,7 @@
   {:else if d && first}
     {@render top('held', 'approvals', first.package, `${first.version} ${why(first)}.${first.projects[0] ? ` ${folder(first.projects[0])} asked for it.` : ''}`)}
     <div class="one">
+      {#if first.held_until}<p style="margin:0 0 12px"><Countdown until={first.held_until} /></p>{/if}
       {#if first.published && !first.why}<Age published={first.published} />{/if}
       {#if first.note}<p class="key" style="margin:0 0 12px">An agent wrote: “{first.note}”</p>{/if}
       <button class="btn primary" onclick={() => allow(first, true)}>Allow this version</button>

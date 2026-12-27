@@ -74,7 +74,7 @@ const overview: Overview = {
     { id: 'rubygems', name: NAMES.rubygems, bars: Array(24).fill(0), marks: [], projects: 0 },
   ],
   waiting: flag === 'ok' || flag === 'offline' || flag === 'paused-quiet' ? [] : [
-    held('npm', 'tidewave-router', '4.2.0', 3 * H, 'harbor-web', { used: '4.1.6' }),
+    held('npm', 'tidewave-router', '4.2.0', 3 * H, 'harbor-web', { used: '4.1.6', ...(flag === 'hold' ? { held_until: now + 55 } : {}) }),
     held('cargo', 'lattice-serde', '0.9.3', 5 * D, 'tide-cli', { used: '0.9.2', fixes: ['GHSA-xxxx-sample-2'], note: 'Updating to clear the lattice-serde advisory in tide-cli.' }),
     ...(flag === 'strict' ? [held('npm', 'quietfold', '0.4.0', 90 * D, 'harbor-web', { allowed_at: null, why: 'unsigned' }), held('maven', 'org.quietfold:lantern', '2.4.1', 60 * D, 'harbor-web', { allowed_at: null, why: 'other-signer', publisher: 'org.quietfold:*' })] : []),
     held('maven', 'org.lantern.ui:ui', '1.12.1', 2 * D, 'lantern-android', { asked: false, used: '1.12.0' }),
@@ -166,6 +166,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'skill_state') return (flag === 'no-agents' ? [] : [['Claude Code', '.claude'], ['Codex', '.agents']]).map(([agent, f]) => ({ agent, file: `/Users/me/${f}/skills/guardian-shield/SKILL.md`, state: flag === 'new' ? 'missing' : 'ready' }));
   if (name === 'import_state') return { folders: [], usual: ['/Users/me/Development', '/Users/me/Projects'], at: flag === 'new' ? null : now - 3 * H, projects: 41, packages: 8210, running: false };
   if (name === 'theme') return args.name ?? 'system';
+  if (name === 'can_tell') return true;
   if (name !== 'ask') return null;
   const c = args.command;
   switch (c.command) {
@@ -226,7 +227,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
       { id: 3, at: now - 900, actor: 'a person, with a fingerprint', action: 'allow', detail: 'npm mapgrid 3.0.1' },
       { id: 2, at: now - H, actor: 'zsh > claude > guardian', action: 'request', detail: 'cargo lattice-serde 0.9.3: Clears the advisory' },
       { id: 1, at: now - D, actor: 'the service', action: 'start', detail: 'version 0.0.1' }] };
-    case 'settings': return { direct: how.directKinds(), detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', old_signatures: flag === 'strict' ? false : null, signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: PASSING.map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }, ...['androidx.*', 'com.google.*'].map((pattern) => ({ ecosystem: 'maven', name: NAMES.maven, pattern }))], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null, old_enough_at: now + 5 * D }, { id: 2, ecosystem: 'maven', name: NAMES.maven, package: 'org.lantern.ui:ui', version: '1.11.0', expires: null }], registries: [], version: '0.0.1' };
+    case 'settings': return { direct: how.directKinds(), detailed_log: false, fingerprints: null, min_age: 7, block_critical: false, require_https: flag !== 'plain', old_signatures: flag === 'strict' ? false : null, signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: PASSING.map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, hold_minutes: flag === 'hold' ? 1 : 0, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }, ...['androidx.*', 'com.google.*'].map((pattern) => ({ ecosystem: 'maven', name: NAMES.maven, pattern }))], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null, old_enough_at: now + 5 * D }, { id: 2, ecosystem: 'maven', name: NAMES.maven, package: 'org.lantern.ui:ui', version: '1.11.0', expires: null }], registries: [], version: '0.0.1' };
   }
   return { ok: true };
 }

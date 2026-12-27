@@ -33,6 +33,7 @@ private struct Call {
         case "remove-extension": removeExtension(call)
         case "trash-app": NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, error in call(error == nil, error?.localizedDescription ?? "") }
         case "notify": notify(argument, call)
+        case "can-tell": canTell(call)
         case "open": call(URL(string: argument).map(NSWorkspace.shared.open) ?? false)
         case "login": login(argument, call)
         case "choose-folder": chooseFolder(call)
@@ -299,6 +300,18 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
 }
 
 /// Takes `id`, `title`, `body`, `kind` and `about`. The same id replaces an earlier notification.
+/// Whether a notification would be seen now. Asking for the permission shows a question only the first time.
+private func canTell(_ call: Call) {
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert, .sound]) { _, _ in
+        center.getNotificationSettings { settings in
+            let locked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
+            let seen = settings.authorizationStatus == .authorized && settings.alertStyle != .none && !locked
+            call(true, seen ? "on" : "off")
+        }
+    }
+}
+
 private func notify(_ json: String, _ call: Call) {
     guard let n = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String] else { return call(false, "unreadable") }
     let center = UNUserNotificationCenter.current()
@@ -309,7 +322,7 @@ private func notify(_ json: String, _ call: Call) {
         content.body = n["body"] ?? ""
         content.categoryIdentifier = n["kind"] ?? ""
         content.userInfo = ["about": n["about"] ?? "{}"]
-        if n["kind"] == "bad" { content.sound = .default }
+        if n["kind"] == "bad" || n["sound"] != nil { content.sound = .default }
         center.add(UNNotificationRequest(identifier: n["id"] ?? UUID().uuidString, content: content, trigger: nil)) { call($0 == nil, $0?.localizedDescription ?? "") }
     }
 }

@@ -10,6 +10,7 @@ use crate::{
     repositories::{Found, Repositories},
     shown::shown,
 };
+use guardian_core::hold::{LONGEST, MINUTES};
 use guardian_core::{
     DAY, Reason, Store,
     advisory::{Advisory, update_to},
@@ -126,6 +127,10 @@ enum Command {
     },
     /// Takes everything off the list of approvals, without a decision.
     ClearWaiting,
+    /// Whether the person can be told right now. Said again and again, and only then does a refusal wait for them.
+    CanTell {
+        on: bool,
+    },
     /// Takes the failed downloads of one program off the list, or all of them.
     ForgetFailed {
         program: Option<String>,
@@ -479,6 +484,10 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.keep_waiting(&ecosystem, &package, &version)?;
             done
         }
+        Command::CanTell { on } => {
+            store.holds().listening(on, now);
+            done
+        }
         Command::ClearWaiting => {
             store.clear_waiting(now)?;
             done
@@ -542,6 +551,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
                 "block_critical" | "require_https" | "old_signatures" | DETAILED => i64::from(value != 0),
                 INTERVAL => value.clamp(3600, DAY),
                 KEEP_DELETED => value.clamp(0, 365),
+                MINUTES => value.clamp(0, LONGEST),
                 key if known(key) => i64::from(value != 0),
                 _ => return Err("unknown setting".into()),
             };
@@ -878,7 +888,9 @@ fn moved(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
 
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
 fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
-    let waiting: Vec<_> = pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
+    // A download that is kept open is named for as long as it is, so that no notification is lost to a moment in between.
+    let waiting: Vec<_> =
+        pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && (w.at > since || w.held_until.is_some())).collect();
     // Malware and changed files every time. The other refusals once a day each, as a build may ask again and again.
     let bad = store.query(
         "SELECT eco, package, version, project, result, MAX(at) FROM event e WHERE at > ?1 AND (result IN ('malware','bad-signature')
@@ -1304,6 +1316,7 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
         "interval": store.setting(INTERVAL)?.unwrap_or(3600),
         "keep_deleted": keep_deleted(store)?,
+        "hold_minutes": store.setting(MINUTES)?.unwrap_or(0),
         "advisories_checked": store.state("osv_checked")?.and_then(|t| t.parse::<i64>().ok()),
         "trusted": policy.trusted.iter().map(pattern).collect::<Vec<_>>(),
         "denied": policy.denied.iter().map(pattern).collect::<Vec<_>>(),
@@ -1401,6 +1414,19 @@ mod tests {
             published,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_held_download_is_told_about_for_as_long_as_it_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        store.record(event("a", "1.0.0", "too-new", Some(now() - DAY)));
+        // Asked after everything that was recorded.
+        let named = || notices(&store, now() + 10, now()).unwrap()["waiting"].as_array().unwrap().len();
+        assert_eq!(named(), 0);
+        store.holds().listening(true, now());
+        let _hold = store.holds().begin("npm", "a", "1.0.0", 1, now()).unwrap();
+        assert_eq!(named(), 1);
     }
 
     #[test]
