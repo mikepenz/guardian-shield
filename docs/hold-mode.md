@@ -4,7 +4,7 @@ A plan from 2026-12-27. Nothing of it is built.
 
 ## What it does
 
-A new setting, **Ask before refusing**: off (as installed), or 1 to 15 minutes. When it is on, a download that would be
+A new setting, **Ask before refusing**: off (as installed), or 1 to 15 minutes. Switched on, it starts at 1 minute. When it is on, a download that would be
 refused, but that you could allow, is kept open instead. You get a notification.
 
 - **Allow:** the download goes on. The install that was running succeeds, without a second run.
@@ -58,8 +58,9 @@ Most tools stop waiting long before 15 minutes. These are their documented defau
 
 Retries stretch this a little. Three ways to deal with it:
 
-- **Raise the tool's own timeout (proposed).** Mirror mode already writes tool settings. In certificate mode it is a
-  change to your files, so This Mac offers it and you apply it.
+- **Raise the tool's own timeout (chosen)** to a little above the hold time. Mirror mode already writes tool settings.
+  In certificate mode it is a change to your files, so This Mac offers it and you apply it. At 1 minute, pip, uv, Cargo
+  and Gradle need it.
 - **Send the file very slowly to keep the connection open.** Rejected: parts of a package that nobody allowed reach the
   disk, and a refusal could no longer say why.
 - **Accept it.** A hold then lasts as long as the tool waits. An approval that comes later counts for the next run.
@@ -91,8 +92,8 @@ Homebrew, RubyGems and Swift are not looked at yet.
 3. For PyPI and Cargo, mark a too-new version as withdrawn ("yanked") instead of leaving it out. Both tools still take a
    withdrawn version that is asked for exactly, and then ask for the file.
 
-## Open questions
+## Decided on 2026-12-27
 
-1. Should a new signing key or a critical problem be held too? Proposed: no.
-2. May Guardian Shield raise tool timeouts in your settings? Proposed: yes, as a fix that you apply.
-3. Which time should the switch start with? Proposed: 5 minutes.
+- A new signing key and a known critical problem are refused at once.
+- Guardian Shield may raise tool timeouts, as a fix that you apply.
+- The hold time starts at 1 minute.
