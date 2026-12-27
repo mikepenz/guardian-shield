@@ -52,6 +52,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             ask,
             ask_together,
+            can_tell,
             checks,
             apply_fix,
             early,
@@ -172,6 +173,12 @@ fn start(app: &AppHandle) -> tauri::Result<()> {
     let handle = app.clone();
     std::thread::spawn(move || service::watch(|running| changed(&handle, running)));
     import::repeat(app.clone());
+    tauri::async_runtime::spawn(async {
+        loop {
+            tell_whether_we_can_tell().await;
+            tokio::time::sleep(Duration::from_secs(20)).await;
+        }
+    });
     // With the Mac it starts quietly in the menu bar.
     if !bridge::opened_at_login() {
         show(app, "");
@@ -332,7 +339,8 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
             .map_or("Something on this Mac".to_owned(), str::to_owned)
     };
     let mut out = Vec::new();
-    for w in list("waiting").iter().take(3) {
+    let waiting = list("waiting");
+    for w in waiting.iter().take(3) {
         let old = w["used"].as_str().map_or(String::new(), |v| format!(" {v} still works."));
         let agent = if text(w, "note").is_empty() { "" } else { "An agent asks for it. " };
         let why = match text(w, "why").as_str() {
@@ -340,11 +348,23 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
             "other-signer" => "signed with a new key",
             _ => "not signed",
         };
+        // A download that is kept open asks for an answer now.
+        let body = match w["held_until"].as_i64() {
+            Some(until) => {
+                let minutes = (until - n["now"].as_i64().unwrap_or(until) + 59).max(60) / 60;
+                let minutes = if minutes == 1 { "a minute".to_owned() } else { format!("{minutes} minutes") };
+                format!("{agent}{} is waiting for it. Allow it within {minutes}, or it is refused: it is {why}.", place(w))
+            }
+            None => format!("{agent}{} asked for it, but it is {why}.{old}", place(w)),
+        };
+        out.push(("waiting", w.clone(), format!("{} {} waits", text(w, "package"), text(w, "version")), body));
+    }
+    if waiting.len() > 3 {
         out.push((
-            "waiting",
-            w.clone(),
-            format!("{} {} waits", text(w, "package"), text(w, "version")),
-            format!("{agent}{} asked for it, but it is {why}.{old}", place(w)),
+            "more",
+            json!({ "screen": "approvals" }),
+            "More versions wait".into(),
+            format!("{} more than shown. Open Guardian Shield to decide.", waiting.len() - 3),
         ));
     }
     for b in list("blocked").iter().take(3) {
@@ -425,11 +445,11 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
         } else {
             format!("{}{}{}", text(&about, "ecosystem"), text(&about, "package"), text(&about, "version"))
         };
-        let _ = bridge::call(
-            "notify",
-            &json!({ "id": id, "kind": kind, "title": title, "body": body, "about": about.to_string() }).to_string(),
-        )
-        .await;
+        let mut notification = json!({ "id": id, "kind": kind, "title": title, "body": body, "about": about.to_string() });
+        if about["held_until"].is_i64() {
+            notification["sound"] = "yes".into();
+        }
+        let _ = bridge::call("notify", &notification.to_string()).await;
     }
     look_again(app, n["paused_until"].as_i64().unwrap_or(0));
     if n["off"] == true || n["protection"] == "off" {
@@ -486,7 +506,28 @@ async fn ask(command: Value) -> Result<Value> {
         // The network extension belongs to it.
         return protection(command["on"] == true).await.map(|()| json!({ "ok": true }));
     }
-    service::act(command).await
+    let holds = command["command"] == "set" && command["key"] == "hold_minutes";
+    let answer = service::act(command).await?;
+    // Otherwise the first download after switching it on would not be held yet.
+    if holds {
+        tell_whether_we_can_tell().await;
+    }
+    Ok(answer)
+}
+
+/// Whether a notification would reach the person now.
+#[tauri::command]
+async fn can_tell() -> bool {
+    bridge::call("can-tell", "").await.is_ok_and(|a| a == "on")
+}
+
+/// A download only waits for an answer while the person can be told about it, so the service hears that again and again.
+async fn tell_whether_we_can_tell() {
+    let holds = service::ask(json!({ "command": "settings" })).await.is_ok_and(|s| s["hold_minutes"].as_i64().is_some_and(|m| m > 0));
+    if holds {
+        let on = can_tell().await;
+        let _ = service::ask(json!({ "command": "can-tell", "on": on })).await;
+    }
 }
 
 /// Allowing and keeping back several versions at once, with one confirmation.

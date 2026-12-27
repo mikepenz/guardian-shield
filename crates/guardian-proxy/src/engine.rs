@@ -10,6 +10,7 @@ use crate::{
     Authority, Error, Upstream,
     body::{Body, Checked as CheckedBody, Failure, Seal, Sum},
     digest,
+    hold::{self, Waits},
     mirror::{Mirror, Target},
     now,
     signers::{Found, Reading, Signed, Signers},
@@ -19,8 +20,9 @@ use bytes::Bytes;
 use flate2::read::GzDecoder;
 use guardian_core::{
     Date, Policy, Reason, Store, Verdict,
+    hold::{MINUTES, holds},
     policy::Rules,
-    store::{Checked, Event, HELD, Listing as Stored},
+    store::{ASKING, Checked, Event, HELD, Listing as Stored},
 };
 use guardian_registry::{Algorithm, Dates, Listing, Request as Kind, Signature};
 use http::{
@@ -286,13 +288,16 @@ impl Engine {
         let kind = if read { site.classify(&path) } else { Kind::Other };
         let result = match kind {
             Kind::Listing { package, checksum } => self.listing(site, &path, &package, checksum, request.headers(), origin).await,
-            Kind::Artifact { package, version, file } => self.artifact(site, &path, Item { package, version, file }, origin, request).await,
+            Kind::Artifact { package, version, file } => self.download(site, &path, Item { package, version, file }, origin, request).await,
             Kind::Contents { package } => self.contents(site, &path, &package, request).await,
             Kind::Other if let Some(text) = site.constant(&path) => {
                 let moved = site.relink(text.as_bytes()).map(Bytes::from);
                 Ok(Response::new(moved.unwrap_or_else(|| Bytes::from_static(text.as_bytes())).into()))
             }
-            Kind::Other => self.forward(self.mirror(site, host, &path), host, &path, request).await.map(|r| r.map(Body::Stream)),
+            Kind::Other => {
+                let target = self.mirror(site, host, &path);
+                self.forward(target, host, &path, request.map(Body::Stream)).await.map(|r| r.map(Body::Stream))
+            }
             Kind::Unrecognized => Ok(refuse(&Reason::Unrecognized.explain(eco.name(), "", "", now()))),
         };
         result.unwrap_or_else(|e| {
@@ -311,7 +316,7 @@ impl Engine {
         for h in [header::RANGE, header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE] {
             request.headers_mut().remove(h);
         }
-        let response = self.forward(self.mirror(site, &site.host, path), &site.host, path, request).await?;
+        let response = self.forward(self.mirror(site, &site.host, path), &site.host, path, request.map(Body::Stream)).await?;
         if !whole || response.status() != StatusCode::OK {
             return Ok(response.map(Body::Stream));
         }
@@ -336,19 +341,13 @@ impl Engine {
     /// Hands on a request that has nothing to do with packages, for servers that have more than those.
     pub async fn pass(&self, host: &str, request: Request<Incoming>) -> Response<Body> {
         let path = request.uri().path_and_query().map_or("/", |p| p.as_str()).to_owned();
-        match self.forward(None, host, &path, request).await {
+        match self.forward(None, host, &path, request.map(Body::Stream)).await {
             Ok(r) => r.map(Body::Stream),
             Err(e) => message(StatusCode::BAD_GATEWAY, &format!("Guardian Shield could not use {host}: {}", chain(&*e))),
         }
     }
 
-    async fn forward(
-        &self,
-        mirror: Option<Target>,
-        host: &str,
-        path: &str,
-        request: Request<Incoming>,
-    ) -> Result<Response<Incoming>, Error> {
+    async fn forward(&self, mirror: Option<Target>, host: &str, path: &str, request: Request<Body>) -> Result<Response<Incoming>, Error> {
         let (parts, body) = request.into_parts();
         // Mirrors are for reading. Publishing goes where the tool wants it to go.
         if matches!(parts.method, Method::GET | Method::HEAD)
@@ -359,7 +358,7 @@ impl Engine {
             *response.version_mut() = http::Version::default();
             return Ok(response);
         }
-        let mut out = Request::builder().method(parts.method).uri(format!("https://{host}{path}")).body(Body::Stream(body))?;
+        let mut out = Request::builder().method(parts.method).uri(format!("https://{host}{path}")).body(body)?;
         *out.headers_mut() = parts.headers;
         strip(out.headers_mut());
         let mut response = self.upstream.send(out).await?;
@@ -778,13 +777,43 @@ impl Engine {
         Ok(())
     }
 
+    /// A download of a package file. One that a person could allow may wait for them first.
+    async fn download(
+        self: &Arc<Self>,
+        site: &Site,
+        path: &str,
+        item: Item,
+        origin: &Arc<dyn Origin>,
+        request: Request<Incoming>,
+    ) -> Result<Response<Body>, Error> {
+        // Only reading comes here, so there is nothing in it besides its head.
+        let head = request.into_parts().0;
+        let again = |head| Request::from_parts(head, Body::Empty);
+        let mut response = self.artifact(site, path, item.clone(), origin, again(head.clone()), true).await?;
+        let Some(waits) = response.extensions_mut().remove::<Arc<Waits>>() else { return Ok(response) };
+        hold::wait(&self.store, site.eco, &item.package, &waits).await;
+        drop(waits);
+        self.artifact(site, path, item, origin, again(head), false).await
+    }
+
+    /// Whether a refusal waits for a person: only if they can be told, and have not said to keep waiting.
+    fn hold(&self, eco: &str, package: &str, version: &str, reason: &Reason) -> Option<Waits> {
+        if !holds(reason) || self.store.kept_waiting(eco, package, version).unwrap_or(true) {
+            return None;
+        }
+        let minutes = self.store.setting(MINUTES).ok().flatten()?;
+        let hold = self.store.holds().begin(eco, package, version, minutes, now())?;
+        Some(Waits { hold, version: version.into(), reason: reason.clone() })
+    }
+
     async fn artifact(
         self: &Arc<Self>,
         site: &Site,
         path: &str,
         item: Item,
         origin: &Arc<dyn Origin>,
-        mut request: Request<Incoming>,
+        mut request: Request<Body>,
+        may_hold: bool,
     ) -> Result<Response<Body>, Error> {
         let (eco, host) = (site.eco, &*site.host);
         let headers = request.headers_mut();
@@ -827,7 +856,7 @@ impl Engine {
             }
             let mut checked = self.check_by_probe(site, path, &item, response.headers(), auth.as_ref()).await?;
             let Some(asc) = &asc else {
-                return self.hand_over(site, item, origin, response, Ok(checked), (None, None), whole, partial).await;
+                return self.hand_over(site, item, origin, response, Ok(checked), (None, None), whole, partial, may_hold).await;
             };
             // The place it was sent on to may be one that nobody checks.
             let response = self.follow(response).await?;
@@ -871,7 +900,7 @@ impl Engine {
             _ => None,
         };
         let signed = if let Some(Found::Signed(s)) = found { Some(s) } else { None };
-        self.hand_over(site, item, origin, response, checked, (signed, doubt), whole, partial).await
+        self.hand_over(site, item, origin, response, checked, (signed, doubt), whole, partial, may_hold).await
     }
 
     /// Follows redirects to the file itself.
@@ -928,6 +957,7 @@ impl Engine {
         (signed, doubt): (Option<Box<Signed>>, Option<Reason>),
         whole: bool,
         partial: bool,
+        may_hold: bool,
     ) -> Result<Response<Body>, Error> {
         let eco = site.eco;
         if let Ok(c) = &checked {
@@ -967,6 +997,16 @@ impl Engine {
                     Reason::OtherSigner { key } => key.clone(),
                     _ => String::new(),
                 };
+                let text = reason.explain(eco.name(), &item.package, &item.version, now());
+                if may_hold && let Some(waits) = self.hold(eco.id(), &item.package, &item.version, &reason) {
+                    if waits.hold.first {
+                        (event.result, event.detail) = (ASKING, reason.id().into());
+                        self.store.record(event);
+                    }
+                    let mut refused = refuse(&text);
+                    refused.extensions_mut().insert(Arc::new(waits));
+                    return Ok(refused);
+                }
                 guardian_log::info!(
                     package = item.package,
                     version = item.version,
@@ -978,7 +1018,7 @@ impl Engine {
                     "blocked"
                 );
                 self.store.record(event);
-                return Ok(refuse(&reason.explain(eco.name(), &item.package, &item.version, now())));
+                return Ok(refuse(&text));
             }
             Verdict::Warn { advisory } => (event.result, event.detail) = ("warn", advisory),
             Verdict::Allow => event.result = "ok",
@@ -1162,6 +1202,7 @@ impl Engine {
     }
 }
 
+#[derive(Clone)]
 struct Item {
     package: String,
     version: String,

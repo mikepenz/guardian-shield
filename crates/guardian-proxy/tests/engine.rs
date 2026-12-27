@@ -287,6 +287,56 @@ async fn other_addresses_of_a_registry_are_checked_too() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_download_can_wait_for_an_answer() {
+    let s = setup().await;
+    npm(&s.registry, "a", &[("1.0.0", 30 * DAY), ("1.1.0", DAY), ("1.2.0", DAY)], &[]);
+    let url = |v: &str| format!("{NPM}/a/-/a-{v}.tgz");
+    s.store.set("hold_minutes", 1).unwrap();
+    assert_eq!(get(&s.client, &url("1.1.0"), &[]).await.0, StatusCode::FORBIDDEN, "nobody can be told, so nothing waits");
+    s.store.holds().listening(true, now());
+
+    // Starts a download, and returns once it is held.
+    #[allow(clippy::async_yields_async)]
+    let held = async |version: &'static str| {
+        let (client, address) = (s.client.clone(), url(version));
+        let download = tokio::spawn(async move { get(&client, &address, &[]).await });
+        // The task itself is handed back, to be awaited once a person decided.
+        while s.store.holds().until("npm", "a", version, now()).is_none() || !s.store.still_asks("npm", "a", version).unwrap() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        download
+    };
+    let download = held("1.2.0").await;
+    assert!(s.store.waiting(now()).unwrap().iter().any(|w| w.version == "1.2.0" && w.held_until.is_some()));
+    s.store
+        .approve(&Approval {
+            eco: Some("npm".into()),
+            package: Some("a".into()),
+            version: Some("1.2.0".into()),
+            expires: None,
+            published: None,
+        })
+        .unwrap();
+    let (status, _, body) = download.await.unwrap();
+    assert_eq!((status, body.unwrap()), (StatusCode::OK, "a@1.2.0".into()), "the same request gets the file");
+
+    s.store.approve(&Approval { eco: Some("npm".into()), package: Some("b".into()), ..Default::default() }).unwrap();
+    s.store.clear_waiting(now()).unwrap();
+    s.registry.put(&format!("{NPM}/a/-/a-9.0.0.tgz"), &[], "not in the listing");
+    let download = held("9.0.0").await;
+    s.store.keep_waiting("npm", "a", "9.0.0").unwrap();
+    assert_eq!(download.await.unwrap().0, StatusCode::FORBIDDEN, "keep waiting refuses at once");
+    assert_eq!(get(&s.client, &url("9.0.0"), &[]).await.0, StatusCode::FORBIDDEN, "and it is not asked about again");
+
+    let e = |v: &str, r: &str| ("a".to_owned(), v.to_owned(), r.to_owned());
+    assert_eq!(
+        events(&s.store),
+        [e("1.1.0", "too-new"), e("1.2.0", "ok"), e("9.0.0", "unknown-date"), e("9.0.0", "unknown-date")],
+        "what was held and then allowed never counts as refused"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn malware_stays_blocked_despite_an_approval() {
     let s = setup().await;
     npm(&s.registry, "a", &[("1.0.0", 30 * DAY), ("1.0.1", 20 * DAY)], &[]);

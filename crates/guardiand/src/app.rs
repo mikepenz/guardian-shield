@@ -10,6 +10,7 @@ use crate::{
     repositories::{Found, Repositories},
     shown::shown,
 };
+use guardian_core::hold::{LONGEST, MINUTES};
 use guardian_core::{
     DAY, Reason, Store,
     advisory::{Advisory, update_to},
@@ -126,6 +127,10 @@ enum Command {
     },
     /// Takes everything off the list of approvals, without a decision.
     ClearWaiting,
+    /// Whether the person can be told right now. Said again and again, and only then does a refusal wait for them.
+    CanTell {
+        on: bool,
+    },
     /// Takes the failed downloads of one program off the list, or all of them.
     ForgetFailed {
         program: Option<String>,
@@ -479,6 +484,10 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.keep_waiting(&ecosystem, &package, &version)?;
             done
         }
+        Command::CanTell { on } => {
+            store.holds().listening(on, now);
+            done
+        }
         Command::ClearWaiting => {
             store.clear_waiting(now)?;
             done
@@ -542,6 +551,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
                 "block_critical" | "require_https" | "old_signatures" | DETAILED => i64::from(value != 0),
                 INTERVAL => value.clamp(3600, DAY),
                 KEEP_DELETED => value.clamp(0, 365),
+                MINUTES => value.clamp(0, LONGEST),
                 key if known(key) => i64::from(value != 0),
                 _ => return Err("unknown setting".into()),
             };
@@ -1304,6 +1314,7 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
         "interval": store.setting(INTERVAL)?.unwrap_or(3600),
         "keep_deleted": keep_deleted(store)?,
+        "hold_minutes": store.setting(MINUTES)?.unwrap_or(0),
         "advisories_checked": store.state("osv_checked")?.and_then(|t| t.parse::<i64>().ok()),
         "trusted": policy.trusted.iter().map(pattern).collect::<Vec<_>>(),
         "denied": policy.denied.iter().map(pattern).collect::<Vec<_>>(),

@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 export interface Waiting {
+  /** Until when a download of it is kept open for an answer. */
+  held_until?: number | null;
   ecosystem: string; package: string; version: string; project: string; tool: string; at: number;
   published: number | null; allowed_at: number | null; asked: boolean; quiet: boolean; note: string;
   used: string | null; fixes: string[]; publisher: string;
@@ -97,6 +99,8 @@ export interface Settings {
   waits?: Choice[];
   /** Days a project stays after its folder is gone. */
   keep_deleted: number;
+  /** Minutes a download that could be allowed is kept open for an answer, 0 for not at all. Absent from an older service. */
+  hold_minutes?: number;
   /** Whether tools of this kind may go to the registry unchecked while tools ask the server on this Mac. `served`: that server has a place for it. Absent from an older service. */
   direct?: Direct[];
 }

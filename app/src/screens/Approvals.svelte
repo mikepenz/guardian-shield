@@ -2,6 +2,7 @@
   import Name from '../lib/Name.svelte';
   import { ask, type Blocked, type Details } from '../lib/api';
   import Age from '../lib/Age.svelte';
+  import Countdown from '../lib/Countdown.svelte';
   import Icon from '../lib/Icon.svelte';
   import { allow, allowAll, allowUnsigned, app, clearWaiting, copy, deny, fail, go, held, link, pause, trust, wait, type Held } from '../lib/state.svelte';
   import { ago, chain, folder, home, moment, names, pluginId, quiet, span, tail } from '../lib/text';
@@ -30,6 +31,7 @@
 {#snippet row(w: Held)}
   <button class="row" role="option" aria-selected={w === current} onclick={() => (app.chosen = w.id)}>
     <span class="m"><b><Name text={w.package} short /></b><small>{quiet(w.version, names(w.projects))}</small></span>
+    {#if w.held_until}<Countdown until={w.held_until} />{/if}
     <span class="st held">{w.allowed_at ? span(w.allowed_at - d.now) : w.why === 'other-signer' ? 'New key' : w.why ? 'Not signed' : 'No date'}</span>
   </button>
 {/snippet}
@@ -96,6 +98,7 @@
           {:else if w.why}This version has no signature that counts: none at all, or only an old-fashioned one. Your settings allow only signed packages of this kind. It can still be fine: look at who publishes it before you allow it.
           {:else}It has no known publish date, so it waits until you decide.{/if}
         </p>
+        {#if w.held_until}<p style="margin-top:10px"><Countdown until={w.held_until} /></p>{/if}
         {#if w.published && !w.why}<div style="margin-top:14px"><Age published={w.published} /></div>{/if}
         {#if w.fixes.length}<div class="callout ok"><Icon name="shieldok" /><span>It fixes a known problem in {w.used}, which you use now ({w.fixes.join(', ')}).</span></div>{/if}
         {#if w.note}<div class="callout"><Icon name="agents" /><span>An agent wrote: “{w.note}”</span></div>{/if}
