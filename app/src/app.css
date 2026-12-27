@@ -180,6 +180,8 @@ code, .code { font: 12.5px/1.6 var(--mono); }
 .popover .blk { padding: 12px 16px; border-top: 1px solid var(--line); }
 .popover .foot { display: flex; align-items: center; gap: 4px; padding: 7px 8px; border-top: 1px solid var(--line); }
 .popover .quad { padding: 0; } .quad { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; } .quad:empty { display: none; } .quad div { padding: 11px 4px; text-align: center; } .quad div + div { border-left: 1px solid var(--line); } .quad b { display: block; font: 600 18px/1.2 var(--display); font-variant-numeric: lining-nums; } .quad small { color: var(--text-3); font-size: 12px; }
+/* Several that wait. The list scrolls, so the button stays in sight. */
+.deciding { max-height: 380px; overflow-y: auto; overscroll-behavior: contain; } .deciding b { display: block; font-weight: 500; } .deciding p { margin-top: 1px; color: var(--text-2); font-size: 12.5px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } .deciding .seg { margin-top: 8px; background: color-mix(in srgb, var(--text) 8%, transparent); } .btn.wide { width: 100%; }
 .one { padding: 4px 16px 16px; } .one .btn { width: 100%; } .one .btn + .btn { margin-top: 7px; } .one .agecap { margin-bottom: 14px; }
 
 
@@ -263,7 +265,7 @@ html[data-menu] .popover { border-color: var(--edge); } html[data-menu] .blk, ht
 .skel { min-height: 92px; background: var(--subtle); } .skel.tall { min-height: 190px; }
 .chart { position: relative; } .cols24 { cursor: crosshair; }
 .tip { position: absolute; z-index: 6; bottom: calc(100% - 26px); min-width: 170px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; pointer-events: none; } .tip dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; margin-top: 6px; } .tip dt { color: var(--text-2); } .tip dt.in { padding-left: 10px; color: var(--text-3); } .tip dt.held { color: var(--warn); } .tip dt.bad { color: var(--bad); } .tip dd { text-align: right; font-variant-numeric: tabular-nums; }
-.card:has(.chart) { overflow: visible; }
+.card:has(.chart, .drop) { overflow: visible; }
 /* They lie on a darkened page, which would shine through. */
 .sheet.glass, .drawer.glass { background: color-mix(in srgb, var(--raised) 91%, transparent); }
 .bar .search:not(.wide) input { width: 136px; }

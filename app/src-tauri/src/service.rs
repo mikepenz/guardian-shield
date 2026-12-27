@@ -96,10 +96,7 @@ pub async fn logs(lines: usize) -> Result<String> {
 
 /// For everything that comes from a window or a notification.
 pub async fn act(mut command: Value) -> Result<Value> {
-    // The service writes this into its history, so no window may set it.
-    if let Some(c) = command.as_object_mut() {
-        c.retain(|k, _| k != "confirmed" && k != "proof");
-    }
+    forget_agreement(&mut command);
     let now = match guardian_consent::compared_with(&command) {
         Some(question) => ask(json!({ "command": question })).await?,
         None => Value::Null,
@@ -108,6 +105,29 @@ pub async fn act(mut command: Value) -> Result<Value> {
         confirm(&reason).await.inspect_err(|e| guardian_log::info!(reason, "not confirmed: {e}"))?.add_to(&mut command);
     }
     ask(command).await.inspect_err(|e| guardian_log::warn!("the service answered: {e}"))
+}
+
+/// The service writes this into its history, so no window may set it.
+fn forget_agreement(command: &mut Value) {
+    if let Some(c) = command.as_object_mut() {
+        c.retain(|k, _| k != "confirmed" && k != "proof");
+    }
+}
+
+/// Several versions that a person decided about. They agree once, to all that is allowed, and nothing changes if they don't.
+pub async fn act_on_all(mut commands: Vec<Value>) -> Result<()> {
+    commands.iter_mut().for_each(forget_agreement);
+    if let Some(reason) = guardian_consent::reason_for_all(&commands)? {
+        let agreed = confirm(&reason).await.inspect_err(|e| guardian_log::info!(reason, "not confirmed: {e}"))?;
+        // The service looks at each command on its own, so each one says how the person agreed.
+        for c in commands.iter_mut().filter(|c| guardian_consent::reason(c, &Value::Null).is_some()) {
+            agreed.add_to(c);
+        }
+    }
+    for c in commands {
+        ask(c).await.inspect_err(|e| guardian_log::warn!("the service answered: {e}"))?;
+    }
+    Ok(())
 }
 
 /// How a person agreed.
@@ -120,10 +140,10 @@ const EITHER: Agreed = Agreed::With("a fingerprint or the password");
 const FINGERPRINT: Agreed = Agreed::With("a fingerprint");
 
 impl Agreed {
-    fn add_to(self, command: &mut Value) {
+    fn add_to(&self, command: &mut Value) {
         match self {
-            Self::With(how) => command["confirmed"] = how.into(),
-            Self::Pin(pin) => (command["confirmed"], command["proof"]) = ("the PIN".into(), pin.into()),
+            Self::With(how) => command["confirmed"] = (*how).into(),
+            Self::Pin(pin) => (command["confirmed"], command["proof"]) = ("the PIN".into(), pin.as_str().into()),
         }
     }
 }

@@ -1,4 +1,5 @@
 import { ask, call, explain, on, type Blocked, type Early, type Overview, type Setup, type Waiting } from './api';
+import { plural } from './text';
 
 export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'agents' | 'settings' | 'setup' | 'history' | 'repositories';
 export interface Sheet {
@@ -165,6 +166,19 @@ export async function allow(w: Release, small = false, once = false) {
   const done = once ? `Allowed ${w.package} ${w.version} once. Run the install within an hour.` : `Allowed ${w.package} ${w.version}. Run the install again.`;
   if (!(await act(done, 'allow', { ecosystem: w.ecosystem, package: w.package, version: w.version, once }))) return;
   if (!small) await showEarly(w);
+}
+/** Several versions at once, so a person confirms once for all that they allow. */
+export async function decide(allowed: Waiting[], kept: Waiting[]) {
+  const all = (command: string, list: Waiting[]) => list.map((w) => ({ command, ecosystem: w.ecosystem, package: w.package, version: w.version }));
+  const done = [allowed.length && `Allowed ${plural(allowed.length, 'version')}. Run the install again.`, kept.length && `${plural(kept.length, 'version')} stay${kept.length === 1 ? 's' : ''} in the list.`];
+  let worked = true;
+  try {
+    await call('ask_together', { commands: [...all('allow', allowed), ...all('keep-waiting', kept)] });
+    toast(done.filter(Boolean).join(' '));
+  } catch (e) { fail(e); worked = false; }
+  // Also after a failure, as some may have gone through before it.
+  await refresh();
+  return worked;
 }
 export const clearWaiting = () => act('Cleared. Nothing was allowed, and it comes back when it’s asked for again.', 'clear-waiting');
 export const wait = (w: Waiting) => act('It stays in the list until it is old enough', 'keep-waiting', { ecosystem: w.ecosystem, package: w.package, version: w.version });

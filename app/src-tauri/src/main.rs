@@ -51,6 +51,7 @@ fn main() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             ask,
+            ask_together,
             checks,
             apply_fix,
             early,
@@ -486,6 +487,12 @@ async fn ask(command: Value) -> Result<Value> {
         return protection(command["on"] == true).await.map(|()| json!({ "ok": true }));
     }
     service::act(command).await
+}
+
+/// Allowing and keeping back several versions at once, with one confirmation.
+#[tauri::command]
+async fn ask_together(commands: Vec<Value>) -> Result<()> {
+    service::act_on_all(commands).await
 }
 
 #[tauri::command]
