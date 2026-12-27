@@ -12,6 +12,7 @@ use guardian_posture::early::{Early, Release};
 use guardian_setup::git_hook::Extras;
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
@@ -30,7 +31,11 @@ use tauri::{
 type Result<T> = std::result::Result<T, String>;
 static APP: OnceLock<AppHandle> = OnceLock::new();
 /// Only one round of notifications at a time, or one could be shown twice.
-static NOTICING: AtomicBool = AtomicBool::new(false);
+static NOTICING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Whether another round is already in line. It sees everything that changed up to when it starts.
+static NEXT: AtomicBool = AtomicBool::new(false);
+/// The held downloads that were told about.
+static TOLD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Whether the service answered the last time.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 /// When the pause ends that the menu bar icon shows. 0 without one.
@@ -266,12 +271,15 @@ fn changed(app: &AppHandle, running: bool) {
         tauri::async_runtime::spawn(gone());
     }
     tauri::async_runtime::spawn(async move {
-        if NOTICING.swap(true, Ordering::AcqRel) {
+        // A change during a round must not be lost: what it was about may be waiting for an answer right now.
+        if NEXT.swap(true, Ordering::AcqRel) {
             return;
         }
+        let one = NOTICING.lock().await;
+        NEXT.store(false, Ordering::Release);
         let (state, waiting) = notice(&app, running).await;
         let waits = service::ask(json!({ "command": "settings" })).await.is_ok_and(|s| s["min_age"] != 0);
-        NOTICING.store(false, Ordering::Release);
+        drop(one);
         if let Some(tray) = app.tray_by_id("tray") {
             let _ = tray.set_icon_templated(Some(icon(state)));
             let _ = tray.set_tooltip(Some(match state {
@@ -339,7 +347,8 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
             .map_or("Something on this Mac".to_owned(), str::to_owned)
     };
     let mut out = Vec::new();
-    let waiting = list("waiting");
+    let mut waiting = list("waiting");
+    waiting.retain(|w| is_news(&mut TOLD.lock().unwrap(), w));
     for w in waiting.iter().take(3) {
         let old = w["used"].as_str().map_or(String::new(), |v| format!(" {v} still works."));
         let agent = if text(w, "note").is_empty() { "" } else { "An agent asks for it. " };
@@ -461,6 +470,12 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
         0 => ("ok", 0),
         waiting => ("waiting", waiting),
     }
+}
+
+/// Whether something that waits is still to be told about. The service names a held download for as long as it is held.
+fn is_news(told: &mut BTreeSet<String>, w: &Value) -> bool {
+    let Some(until) = w["held_until"].as_i64() else { return true };
+    told.insert(format!("{} {} {} {until}", w["ecosystem"], w["package"], w["version"]))
 }
 
 /// A button of a notification was pressed.
@@ -1014,6 +1029,16 @@ async fn login(on: bool) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_download_is_told_about_once() {
+        let mut told = BTreeSet::new();
+        let held = |until| json!({ "ecosystem": "npm", "package": "a", "version": "1", "held_until": until });
+        assert!(is_news(&mut told, &held(60)) && !is_news(&mut told, &held(60)));
+        assert!(is_news(&mut told, &held(900)), "held again later");
+        let waits = json!({ "ecosystem": "npm", "package": "a", "version": "1", "held_until": null });
+        assert!(is_news(&mut told, &waits) && is_news(&mut told, &waits), "the service names these only once");
+    }
 
     #[test]
     fn a_second_click_on_the_icon_closes_the_small_window() {

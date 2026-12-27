@@ -888,7 +888,9 @@ fn moved(store: &Store, since: i64) -> Result<Vec<Value>, Error> {
 
 /// Only what a person has to know at once: something they asked for was refused, or turned out bad later.
 fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
-    let waiting: Vec<_> = pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && w.at > since).collect();
+    // A download that is kept open is named for as long as it is, so that no notification is lost to a moment in between.
+    let waiting: Vec<_> =
+        pending(store, now)?.into_iter().filter(|w| w.asked && !w.quiet && (w.at > since || w.held_until.is_some())).collect();
     // Malware and changed files every time. The other refusals once a day each, as a build may ask again and again.
     let bad = store.query(
         "SELECT eco, package, version, project, result, MAX(at) FROM event e WHERE at > ?1 AND (result IN ('malware','bad-signature')
@@ -1412,6 +1414,19 @@ mod tests {
             published,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_held_download_is_told_about_for_as_long_as_it_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        store.record(event("a", "1.0.0", "too-new", Some(now() - DAY)));
+        // Asked after everything that was recorded.
+        let named = || notices(&store, now() + 10, now()).unwrap()["waiting"].as_array().unwrap().len();
+        assert_eq!(named(), 0);
+        store.holds().listening(true, now());
+        let _hold = store.holds().begin("npm", "a", "1.0.0", 1, now()).unwrap();
+        assert_eq!(named(), 1);
     }
 
     #[test]
