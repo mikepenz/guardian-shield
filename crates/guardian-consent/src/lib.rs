@@ -90,10 +90,50 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
     }
 }
 
+/// The one question for several versions that a person decides about together. `Err` if the set holds anything else than
+/// allowing versions and leaving them to wait: one agreement never covers another kind of change.
+pub fn reason_for_all(commands: &[Value]) -> Result<Option<String>, &'static str> {
+    if commands.iter().any(|c| !matches!(c["command"].as_str(), Some("allow" | "keep-waiting"))) {
+        return Err("only versions can be decided together");
+    }
+    // Every one is named, so nobody agrees to what they were not told.
+    let mut all: Vec<String> = commands.iter().filter_map(|c| reason(c, &Value::Null)).collect();
+    let Some(last) = all.pop() else { return Ok(None) };
+    if all.is_empty() {
+        return Ok(Some(last));
+    }
+    let first = all.remove(0);
+    let more = all.iter().chain([&last]).map(|r| r.strip_prefix("allow ").unwrap_or(r));
+    let mut text = first;
+    for (i, next) in more.enumerate() {
+        text += if i == all.len() { " and " } else { ", " };
+        text += next;
+    }
+    Ok(Some(text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn one_question_names_every_version_of_a_set() {
+        let allow = |p: &str, once: bool| json!({ "command": "allow", "package": p, "version": "1", "once": once });
+        let wait = json!({ "command": "keep-waiting", "package": "w", "version": "1" });
+        let ask = |all: &[Value]| reason_for_all(all).unwrap();
+        assert_eq!(ask(&[allow("a", false), wait.clone()]).unwrap(), "allow a 1");
+        assert_eq!(ask(&[allow("a", false), allow("b", false)]).unwrap(), "allow a 1 and b 1");
+        assert_eq!(
+            ask(&[allow("a", false), wait.clone(), allow("b", false), allow("c", true)]).unwrap(),
+            "allow a 1, b 1 and one download of c 1"
+        );
+        assert_eq!(ask(&[wait.clone(), wait.clone()]), None, "waiting loosens nothing");
+        assert_eq!(ask(&[]), None);
+        for other in ["protection", "trust", "allow-all", "set", "rule", "something-new"] {
+            assert!(reason_for_all(&[allow("a", false), json!({ "command": other })]).is_err(), "{other}");
+        }
+    }
 
     #[test]
     fn everything_that_loosens_protection_needs_a_person() {
