@@ -171,7 +171,7 @@ Nothing is asked until you ask for it, in the app or with `guardian github`. It 
 
 ## Send to Claude
 
-Next to some findings a button hands the finding to Claude Code (`app/src-tauri/src/claude.rs`). It writes the task as a markdown file into a folder `guardian-shield-claude` in your temporary folder, readable only by you, and opens Claude Code by a `claude-cli://` link with one line that names the file. The line is not sent until you press Return.
+Next to some findings a button hands the finding to Claude Code (`app/src-tauri/src/claude.rs`). It writes the task as a markdown file into a folder `guardian-shield-claude` in your temporary folder, readable only by you, and starts Claude Code with one line that names the file. The line is not sent until you press Return. By default a `claude-cli://` link does that. With Rex chosen on the Agents screen, `rex` opens a tab that runs `claude --prefill`, in your clone of the repository, which is found by the address in its `.git/config`.
 
 - **You do not see the task in the prompt box.** Parts of it were written by others, such as the summary of an advisory or a name in a repository. Hidden characters are taken out, but the words are not judged, so open the file first if you do not trust the source.
 - The file says where something is weak. It stays until the app starts again or macOS clears the folder. A program running as you can read it, or change it before Claude does.

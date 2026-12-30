@@ -69,6 +69,7 @@ fn main() {
             github_repositories,
             github_audit,
             claude::send_to_claude,
+            claude::claude_terminals,
             commit_check,
             set_commit_check,
             protection,

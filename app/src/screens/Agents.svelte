@@ -2,6 +2,8 @@
   import Code from '../lib/Code.svelte';
   import { call } from '../lib/api';
   import Icon from '../lib/Icon.svelte';
+  import Seg from '../lib/Seg.svelte';
+  import { rememberTerminal, terminal } from '../lib/terminal';
   import { copy, fail, toast } from '../lib/state.svelte';
   import { home } from '../lib/text';
 
@@ -14,6 +16,10 @@
     try { await call(command); toast(done); } catch (e) { fail(e); }
     await load();
   }
+  const NAMES: Record<string, string> = { rex: 'Rex' };
+  let terminals = $state<string[]>([]), chosen = $state(terminal() ?? '');
+  call<string[]>('claude_terminals').then((t) => (terminals = t)).catch((e) => fail(e));
+  function open(id: string) { chosen = id; rememberTerminal(id || null); }
   const command = 'claude mcp add guardian -- /Library/GuardianShield/bin/guardian mcp';
   const config = JSON.stringify({ mcpServers: { guardian: { command: '/Library/GuardianShield/bin/guardian', args: ['mcp'] } } }, null, 2);
 </script>
@@ -31,6 +37,15 @@
         </div>
       </section>
     {:else if loaded}<p class="lead" style="margin-bottom:28px">No coding agent was found on this Mac. Once you install one, you can teach it here to work with Guardian Shield.</p>{/if}
+    {#if terminals.length}
+      <section class="sec">
+        <header><h3>Send to Claude</h3><span>From a finding or a package</span></header>
+        <div class="card">
+          <div class="row"><span class="m"><b>Where it opens</b><small>Automatic is the terminal that Claude Code was last used in.</small></span>
+            <Seg label="Where Send to Claude opens" value={chosen} options={[['', 'Automatic'], ...terminals.map((id) => [id, NAMES[id] ?? id] as const)]} pick={open} /></div>
+        </div>
+      </section>
+    {/if}
     <section class="sec">
       <header><h3>Claude Code</h3><span>Direct access over MCP</span></header>
       <div class="card pad"><Code text={command} /><div class="acts" style="margin-top:12px"><button class="btn sm" onclick={() => copy(command, 'Command')}><Icon name="copy" size={14} />Copy command</button></div></div>
