@@ -1,11 +1,15 @@
-// What GitHub answered since the app started. It lives in memory until the app quits, so nothing about it is ever written
-// down, and the next start asks again only when a person wants it.
+// What GitHub answered. What was found lives in memory until the app quits. The list of repositories is remembered, so
+// that it is there at the next start without asking GitHub again.
 import { call, type GitHubRepository, type RepoReport } from '../api';
 import * as store from './store';
 
+const remembered = store.listed();
+
 export const session = $state({
-  /** A person asked for the list since the app started. */
-  looked: false,
+  /** A person asked for the list, now or before. */
+  looked: !!remembered,
+  /** When the list was asked for, in seconds. */
+  at: remembered?.at ?? 0,
   busy: false, error: '',
   /** Repositories are being checked right now. */
   running: false, done: 0, total: 0,
@@ -16,7 +20,7 @@ export const session = $state({
 const ENDS = ['gh-missing', 'gh-signed-out', 'gh-rate-limited'];
 const AT_ONCE = 4;
 
-let repos = $state.raw<GitHubRepository[] | null>(null);
+let repos = $state.raw<GitHubRepository[] | null>(remembered?.repos ?? null);
 let reports = $state.raw<Record<string, RepoReport>>({});
 let errors = $state.raw<Record<string, string>>({});
 let picks = $state.raw<string[]>(store.picked());
@@ -34,9 +38,11 @@ export async function list() {
   session.looked = session.busy = true;
   try {
     repos = await call<GitHubRepository[]>('github_repositories');
+    session.at = Date.now() / 1000;
+    store.rememberListed({ at: session.at, repos });
     session.error = '';
   } catch (e) {
-    repos = null;
+    // The list from before stays usable.
     session.error = String(e);
   }
   session.busy = false;
