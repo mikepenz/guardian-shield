@@ -59,8 +59,9 @@ fn thorough(repo: &Repo, workflows: &Workflows, flaws: &[Flaw]) -> Found {
         _ => State::Bad,
     };
     let text = format!("zizmor found {}: {high} high, {medium} medium, {low} low.", count(high + medium + low, "problem"));
-    let fix = "Change the workflows. The command shows each problem and how to solve it, also with checks that need GitHub.";
-    Found::new(state, text, fix).details(details).command(format!("GH_TOKEN=$(gh auth token) zizmor {}", repo.name))
+    let fix = "Change the workflows. The command shows each problem and how to solve it, also with checks that need GitHub. Like this check, it does not use the zizmor settings of the repository.";
+    // Without `--no-config` the command would leave out what the settings of the repository switch off, and seem to disagree.
+    Found::new(state, text, fix).details(details).command(format!("GH_TOKEN=$(gh auth token) zizmor --no-config {}", repo.name))
 }
 
 /// One line for each kind of problem, the worst first, with the first places where it is.

@@ -7,6 +7,8 @@ export const ICONS = {
   statistics: '<path d="M4 20h16M7 16v-5M12 16V5M17 16v-8"/>',
   mac: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
   secrets: '<circle cx="8" cy="15" r="4.500"/><path d="M11.500 11.500L20 3M16 7l3 3"/>',
+  // A branch that leaves and comes back, for the repositories.
+  github: '<circle cx="7" cy="5.500" r="2.500"/><circle cx="7" cy="18.500" r="2.500"/><circle cx="17" cy="7.500" r="2.500"/><path d="M7 8v8M17 10c0 4-6 3-9.500 6"/>',
   agents: '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l3 3-3 3M13 15h4"/>',
   settings: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
   shield: '<path d="M12 3l7.500 2.500v6c0 4.500-3 7.800-7.500 9.500-4.500-1.700-7.500-5-7.500-9.500v-6z"/>',

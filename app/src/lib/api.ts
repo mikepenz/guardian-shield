@@ -146,6 +146,15 @@ export interface SecretStep { text: string; copy: string | null }
 export interface Secret { finding: SecretFinding; plan: Record<Vault, SecretStep[]> }
 export interface Secrets { findings: Secret[]; unread: { file: string; why: string }[]; projects: number }
 
+/** A repository that the person owns. */
+export interface GitHubRepository { name: string; private: boolean; fork: boolean; archived: boolean; pushed: string }
+/** One check of a repository. `command` changes it and is for the person to run. `manual` is what GitHub tells nothing about. */
+export interface RepoFinding {
+  id: string; area: string; title: string; why: string; state: Finding['state']; text: string; fix: string;
+  link: string; manual: boolean; details: string[]; command: string;
+}
+export interface RepoReport { repository: string; private: boolean; findings: RepoFinding[] }
+
 /** The check for secrets before commits: Git's settings, and which Git on this Mac runs it. */
 export interface CommitCheck {
   /** `strict` also stops commits that skip hooks, `named` also warns about passwords by their name. */
@@ -203,6 +212,10 @@ export function explain(e: unknown): string {
     'not-removed-off': 'Nothing was removed, but protection is still off. Turn it on again.',
     'pins-differ': 'The two PINs were not the same. Nothing was changed.',
     cancelled: '',
+    'gh-missing': 'GitHub’s command line tool `gh` is not installed. To install it: brew install gh',
+    'gh-signed-out': '`gh` is not signed in to GitHub. Run “gh auth login” in a terminal, then try again.',
+    'gh-not-admin': 'Only an administrator of the repository can read its settings.',
+    'gh-rate-limited': 'GitHub takes no more questions for now. Try again in an hour.',
     'not-running': 'The background service is not running',
     'needs-approval': 'Turn on Guardian Shield under Network Extensions in System Settings (opened for you), then try again',
     'needs-restart': 'Restart your Mac to finish',

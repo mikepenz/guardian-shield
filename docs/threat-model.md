@@ -158,6 +158,17 @@ A third switch, off by default, also warns about values that only their name giv
 - **Only you can let something through**, in the app, with the same confirmation as other loosening. The service keeps fingerprints with a key made on this Mac, never the text, and publishes them in a file that only root can write (`commits.json`, readable by the `admin` group). Whoever can read it could test guesses of an allowed string against it, so allow strings only if they are harmless.
 - Any program of an `admin` account can add entries to the list of what was stopped, and reasons written by agents are shown to you. Treat both as untrusted.
 
+## The audit of GitHub repositories
+
+Nothing is asked until you ask for it, in the app or with `guardian github`. It runs as you, never in the background service, and agents cannot ask the service for it. It uses your own `gh` sign-in (`crates/guardian-github`).
+
+- **That sign-in can usually write.** Guardian Shield does not read the token. One function talks to GitHub, through `gh`, and it sends `GET` requests only (`crates/guardian-github/src/gh.rs`).
+- The `gh` that is used is the first one found on your `PATH` and the usual folders, as for other tools. A program running as you that replaces it gets nothing it did not have already.
+- **It never changes anything.** It shows commands that do, which you run yourself. Read them first. A name taken from a workflow only goes into a command if it holds nothing a shell would read.
+- Workflow files are text that anyone who can push may have written. `zizmor`, if installed, gets copies of them in a temporary folder, without network, without the settings of the repository and without your sign-in.
+- What is found says where your repositories are weak. It is kept in memory until the app quits. The app stores the list of your repositories, private ones too, and which of them you picked. A program running as you, an agent with a shell included, can run the command and can ask `gh` itself.
+- What it does not see: settings of the organization, your account's second factor, who is trusted by your cloud's OIDC rules, and the limit of branches and tags per push, which GitHub does not show to programs.
+
 ## Data
 
 | Stored | Where | Who can read it |
@@ -185,6 +196,7 @@ The code contains no telemetry, crash reporting or update check. These are the c
 | `keys.openpgp.org` and `keyserver.ubuntu.com` | Only with "Only signed packages" on for Maven: once a week for each key | Your IP address and the keys, which tell whose libraries you use |
 | `osv-vulnerabilities.storage.googleapis.com` | On a schedule, hourly by default | Your IP address and that you fetch the public advisory data; no package names of yours |
 | `formulae.brew.sh` | Once a day, only on a Mac that uses Homebrew | Your IP address and that you fetch Homebrew's public lists of known problems and of its apps, which Homebrew itself also reads there. The list of apps is asked for only once one is on your Mac |
+| `api.github.com` | Only when you ask for the audit of your repositories, through your `gh` | Who you are, as with any use of `gh`, and which of your repositories are looked at |
 | `registry.npmjs.org/-/guardian-shield` | The protection test | Normally answered on your Mac. If protection is off, npm sees the request |
 
 **With a mirror, private package names can still reach the public registry:** the service may ask it for publish dates, and some requests, among them publishing, go there with what your tool sent. The relayed connections of containers go wherever the container asked. The app opens web pages in your browser when you click a link.

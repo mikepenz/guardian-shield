@@ -31,6 +31,7 @@
 | 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
 | 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |
 | 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. |
+| 🐙 **Your GitHub repositories** | Optional, read-only check of Actions, branch rules, release tags, secret scanning and workflows with your own `gh`, with what to change. |
 | 🔎 **Releases you can check** | One public workflow builds, signs and notarizes every release, and the Homebrew cask is only updated after the same checks. Each file has a signed build attestation, and the repository is graded in public by the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield). [How to verify](docs/releasing.md#verify-a-release). |
 
 > [!WARNING]
@@ -122,6 +123,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | The `guardian` command | [Commands](https://mikepenz.github.io/guardian-shield/commands.html) |
 | Coding agents, MCP, the skill | [Agent setup](https://mikepenz.github.io/guardian-shield/agents.html) |
 | Secrets in files and commits | [Secrets](https://mikepenz.github.io/guardian-shield/secrets.html) |
+| Checking your GitHub repositories | [GitHub audit](https://mikepenz.github.io/guardian-shield/github.html) |
 | What it protects, trusts and leaks | [Security](https://mikepenz.github.io/guardian-shield/security.html) and the full [threat model](docs/threat-model.md) |
 | How a release is built, and how to verify one | [docs/releasing.md](docs/releasing.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md) (private report on GitHub, no e-mail) |
@@ -135,6 +137,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | `crates/guardiand`, `crates/guardian-proxy` | The root service and the checking proxy. |
 | `crates/guardian-core`, `-registry`, `-pgp`, `-import` | Rules and storage, the readers of each ecosystem, signatures, import of what is on the Mac. |
 | `crates/guardian-secrets`, `-commit` | Detection of secrets, and the check before commits. |
+| `crates/guardian-github` | The read-only audit of your GitHub repositories. |
 | `crates/guardian-posture`, `-setup`, `-consent` | Checks of the Mac and of tool settings, installation, confirmations. |
 | `crates/guardian-cli` | The `guardian` command and the MCP server. |
 | `app/` | The window and menu bar app (Tauri, Svelte). `app/src-tauri` is its Rust side. |
@@ -147,7 +150,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 ```sh
 scripts/cargo test --workspace      # Rust, with a faster nightly Cargo if present
 scripts/cargo clippy --workspace
-cargo +nightly fuzz run listings     # or openpgp, project_files, secrets; needs cargo-fuzz
+cargo +nightly fuzz run listings     # or openpgp, project_files, secrets, github; needs cargo-fuzz
 cargo fmt                           # CI fails on code that is not formatted (run it in app/src-tauri too)
 scripts/check-version.sh            # the version is the same in every file that has one
 scripts/screenshots.sh              # preview build in a container, then the screenshots in site/art
