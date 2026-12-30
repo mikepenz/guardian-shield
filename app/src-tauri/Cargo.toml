@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 guardian-consent = { path = "../../crates/guardian-consent" }
+guardian-github = { path = "../../crates/guardian-github" }
 guardian-import = { path = "../../crates/guardian-import" }
 guardian-log = { path = "../../crates/guardian-log" }
 guardian-registry = { path = "../../crates/guardian-registry" }

@@ -22,11 +22,11 @@
       <a class="gh" href="https://github.com/mikepenz/guardian-shield" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
     </header>
     <div class="wrap">
-      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html">Get started</a></li><li><a href="install.html">Install</a></li><li><a href="how-it-works.html">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html">The app</a></li><li><a href="commands.html" aria-current="page">Commands</a></li><li><a href="secrets.html">Secrets</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html">Security</a></li></ul></aside>
+      <aside class="side"><h3>Overview</h3><ul><li><a href="index.html">Get started</a></li><li><a href="install.html">Install</a></li><li><a href="how-it-works.html">How it works</a></li></ul><h3>Usage</h3><ul><li><a href="app.html">The app</a></li><li><a href="commands.html" aria-current="page">Commands</a></li><li><a href="secrets.html">Secrets</a></li><li><a href="github.html">GitHub audit</a></li></ul><h3>Agents</h3><ul><li><a href="agents.html">Agent setup</a></li></ul><h3>Trust</h3><ul><li><a href="security.html">Security</a></li></ul></aside>
       <main>
         <article>
 <h1>Commands</h1>
-<p class="lead">The <code>guardian</code> command reads what the service knows. Add <code>--json</code> to any of them for machines.</p>
+<p class="lead">The <code>guardian</code> command reads what the service knows, and can check your GitHub repositories. Add <code>--json</code> to any of them for machines.</p>
 <p>Make it available in every terminal with <code>guardian command install</code>, or in Settings. <code>guardian command remove</code> takes it back.</p>
 
 <h2 id="read">Look</h2>
@@ -40,6 +40,15 @@
 <tr><td><code>audit [days]</code></td><td>Who changed what, 30 days by default, and whether that history is intact.</td></tr>
 <tr><td><code>logs [lines]</code></td><td>The last lines of the service log. 200 by default.</td></tr>
 <tr><td><code>service</code></td><td>Whether the background service runs.</td></tr>
+</table>
+
+<h2 id="github">GitHub repositories</h2>
+<p>How well the repositories you own are set up. It asks GitHub with your own <code>gh</code> and only reads. <a href="github.html">More</a>.</p>
+<table>
+<tr><th>Command</th><th>What it does</th></tr>
+<tr><td><code>github</code></td><td>Lists your repositories.</td></tr>
+<tr><td><code>github audit &lt;owner/repo&gt;...</code></td><td>Checks them, and shows what to change. Ends with 1 if something is not safe or could not be asked.</td></tr>
+<tr><td><code>github audit --all</code></td><td>All of them but forks and archived ones.</td></tr>
 </table>
 
 <h2 id="ask">Ask</h2>

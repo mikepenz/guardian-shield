@@ -64,6 +64,8 @@ fn main() {
             open_pane,
             report,
             secrets,
+            github_repositories,
+            github_audit,
             commit_check,
             set_commit_check,
             protection,
@@ -655,6 +657,28 @@ async fn secrets() -> Result<Value> {
     );
     let findings: Vec<Value> = report.findings.iter().map(|f| json!({ "finding": f, "plan": guardian_secrets::plan(f) })).collect();
     Ok(json!({ "findings": findings, "unread": report.unread, "projects": count }))
+}
+
+/// The repositories of the person, as their `gh` tells. Only when a person asks for it. Neither the service nor agents
+/// get what is found: it says where the weak places are.
+#[tauri::command]
+async fn github_repositories() -> Result<Value> {
+    github(|client| client.repositories()).await
+}
+
+/// How well one repository is set up. Only asks GitHub.
+#[tauri::command]
+async fn github_audit(repository: String) -> Result<Value> {
+    github(move |client| client.audit(&repository)).await
+}
+
+async fn github<T: serde::Serialize + Send + 'static>(
+    ask: impl FnOnce(guardian_github::Client) -> std::result::Result<T, guardian_github::Problem> + Send + 'static,
+) -> Result<Value> {
+    let home = home()?;
+    let answer = tauri::async_runtime::spawn_blocking(move || ask(guardian_github::Client::of(&home)?));
+    let answer = answer.await.map_err(|e| e.to_string())?.map_err(|e| e.code())?;
+    serde_json::to_value(answer).map_err(|e| e.to_string())
 }
 
 /// The check for secrets before commits: whether it is on, what turning it on writes, and which Git runs it.

@@ -4,6 +4,7 @@ import * as how from './mode/sample';
 import { start } from './start/sample';
 import { checks, fix, posture } from './mac/sample';
 import { secrets } from './secrets/sample';
+import * as github from './github/sample';
 import * as commitCheck from './secrets/commits-sample';
 const now = Math.floor(Date.now() / 1000), H = 3600, D = 24 * H, base = '/Users/me/Development/';
 const held = (ecosystem: string, name: string, version: string, age: number, project: string, more = {}) => ({
@@ -161,6 +162,8 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'early') return args.ecosystem === 'cargo' ? [{ tool: 'Cargo', file: null, code: `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update ${args.package} --precise ${args.version}`, note: 'A later cargo update without a name goes back to the older version until the wait is over.' }]
     : args.ecosystem === 'npm' ? [{ tool: 'npm', file: null, code: `npm install ${args.package}@${args.version} --min-release-age-exclude=${args.package}`, note: 'It becomes a direct dependency of the project.' }, { tool: 'pnpm', file: 'pnpm-workspace.yaml', code: `minimumReleaseAgeExclude:\n  - '${args.package}@${args.version}'`, note: 'Then add or update it as usual. It is only about this version, so it can stay.' }] : [];
   if (name === 'secrets') return secrets(flag);
+  if (name === 'github_repositories') return github.repositories(flag);
+  if (name === 'github_audit') return github.audit(args.repository);
   if (name === 'commit_check') return commitCheck.check();
   if (name === 'set_commit_check') return commitCheck.set(args as { on: boolean; strict: boolean; named: boolean });
   if (name === 'skill_state') return (flag === 'no-agents' ? [] : [['Claude Code', '.claude'], ['Codex', '.agents']]).map(([agent, f]) => ({ agent, file: `/Users/me/${f}/skills/guardian-shield/SKILL.md`, state: flag === 'new' ? 'missing' : 'ready' }));
