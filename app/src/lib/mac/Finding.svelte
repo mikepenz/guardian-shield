@@ -2,10 +2,12 @@
   import type { Finding } from '../api';
   import Code from '../Code.svelte';
   import Icon from '../Icon.svelte';
+  import SendToClaude from '../SendToClaude.svelte';
   import { call } from '../api';
   import { unfold } from '../motion';
   import { app, copy, fail, toast } from '../state.svelte';
   import { GUIDES } from './guides';
+  import { prompt } from './prompt';
 
   /** `first` is open from the start, as is everything that is not safe. */
   let { finding: f, first = false, again }: { finding: Finding; first?: boolean; again: () => Promise<void> } = $props();
@@ -64,11 +66,15 @@
             {/each}
           </ol>
           {#if guide.note}<p class="note">{guide.note}</p>{/if}
-        {:else if f.pane}
-          <div class="acts"><button class="btn sm" onclick={() => call('open_pane', { id: f.id }).catch((e) => fail(e))}><Icon name="open" size={14} />Open System Settings</button></div>
-        {:else}
-          <div class="acts">{#if f.changes?.length}<button class="btn sm primary" disabled={busy} aria-busy={busy} onclick={show}>{busy ? 'Applying…' : 'Apply fix…'}</button>{/if}<button class="btn sm" onclick={() => put(f.fix, 'Fix')}><Icon name="copy" size={14} />Copy fix</button></div>
         {/if}
+        <div class="acts">
+          {#if !guide && f.pane}
+            <button class="btn sm" onclick={() => call('open_pane', { id: f.id }).catch((e) => fail(e))}><Icon name="open" size={14} />Open System Settings</button>
+          {:else if !guide}
+            {#if f.changes?.length}<button class="btn sm primary" disabled={busy} aria-busy={busy} onclick={show}>{busy ? 'Applying…' : 'Apply fix…'}</button>{/if}<button class="btn sm" onclick={() => put(f.fix, 'Fix')}><Icon name="copy" size={14} />Copy fix</button>
+          {/if}
+          {#if issue}<SendToClaude small prompt={() => prompt(f, guide)} />{/if}
+        </div>
       {/if}
       </div>
     {/if}

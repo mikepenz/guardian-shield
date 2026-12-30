@@ -162,6 +162,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'early') return args.ecosystem === 'cargo' ? [{ tool: 'Cargo', file: null, code: `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update ${args.package} --precise ${args.version}`, note: 'A later cargo update without a name goes back to the older version until the wait is over.' }]
     : args.ecosystem === 'npm' ? [{ tool: 'npm', file: null, code: `npm install ${args.package}@${args.version} --min-release-age-exclude=${args.package}`, note: 'It becomes a direct dependency of the project.' }, { tool: 'pnpm', file: 'pnpm-workspace.yaml', code: `minimumReleaseAgeExclude:\n  - '${args.package}@${args.version}'`, note: 'Then add or update it as usual. It is only about this version, so it can stay.' }] : [];
   if (name === 'secrets') return secrets(flag);
+  if (name === 'claude_terminals') return ['rex'];
   if (name === 'github_repositories') return github.repositories(flag);
   if (name === 'github_audit') return github.audit(args.repository);
   if (name === 'commit_check') return commitCheck.check();

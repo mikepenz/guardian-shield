@@ -2,10 +2,12 @@
   import { call, type RepoFinding } from '../api';
   import Code from '../Code.svelte';
   import Icon from '../Icon.svelte';
+  import SendToClaude from '../SendToClaude.svelte';
+  import { prompt } from './prompt';
   import { unfold } from '../motion';
   import { copy, fail } from '../state.svelte';
 
-  let { finding: f }: { finding: RepoFinding } = $props();
+  let { finding: f, repository }: { finding: RepoFinding; repository: string } = $props();
   const uid = $props.id();
   /** There is something to do or to read besides the one line. */
   const more = $derived(f.state !== 'good');
@@ -34,6 +36,7 @@
         <div class="acts">
           {#if f.command}<button class="btn sm" onclick={() => copy(f.command, 'Command').catch(fail)}><Icon name="copy" size={14} />Copy command</button>{/if}
           <button class="btn sm" onclick={() => call('open_link', { url: f.link }).catch(fail)}><Icon name="open" size={14} />Open on GitHub</button>
+          {#if !f.manual && (f.state === 'bad' || f.state === 'weak')}<SendToClaude small {repository} prompt={() => prompt(repository, f)} />{/if}
         </div>
       </div>
     {/if}

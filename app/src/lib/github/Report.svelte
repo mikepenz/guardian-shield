@@ -27,7 +27,7 @@
   {#each groups(found) as g (g.title)}
     <section class="sec">
       <header><h3>{g.title}</h3></header>
-      <div class="card list-of">{#each g.of as f (f.id)}<Finding finding={f} />{/each}</div>
+      <div class="card list-of">{#each g.of as f (f.id)}<Finding finding={f} repository={repo.name} />{/each}</div>
     </section>
   {/each}
 {:else if !error}

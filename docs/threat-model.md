@@ -166,8 +166,16 @@ Nothing is asked until you ask for it, in the app or with `guardian github`. It 
 - The `gh` that is used is the first one found on your `PATH` and the usual folders, as for other tools. A program running as you that replaces it gets nothing it did not have already.
 - **It never changes anything.** It shows commands that do, which you run yourself. Read them first. A name taken from a workflow only goes into a command if it holds nothing a shell would read.
 - Workflow files are text that anyone who can push may have written. `zizmor`, if installed, gets copies of them in a temporary folder, without network, without the settings of the repository and without your sign-in.
-- What is found says where your repositories are weak. It is kept in memory until the app quits. The app stores the list of your repositories, private ones too, and which of them you picked. A program running as you, an agent with a shell included, can run the command and can ask `gh` itself.
+- What is found says where your repositories are weak. It is kept in memory until the app quits, but for what you send to Claude. The app stores the list of your repositories, private ones too, and which of them you picked. A program running as you, an agent with a shell included, can run the command and can ask `gh` itself.
 - What it does not see: settings of the organization, your account's second factor, who is trusted by your cloud's OIDC rules, and the limit of branches and tags per push, which GitHub does not show to programs.
+
+## Send to Claude
+
+Next to some findings a button hands the finding to Claude Code (`app/src-tauri/src/claude.rs`). It writes the task as a markdown file into a folder `guardian-shield-claude` in your temporary folder, readable only by you, and starts Claude Code with one line that names the file. The line is not sent until you press Return. By default a `claude-cli://` link does that. With Rex chosen on the Agents screen, `rex` opens a tab that runs `claude --prefill`, in your clone of the repository, which is found by the address in its `.git/config`.
+
+- **You do not see the task in the prompt box.** Parts of it were written by others, such as the summary of an advisory or a name in a repository. Hidden characters are taken out, but the words are not judged, so open the file first if you do not trust the source.
+- The file says where something is weak. It stays until the app starts again or macOS clears the folder. A program running as you can read it, or change it before Claude does.
+- Secrets found in files have no such button.
 
 ## Data
 

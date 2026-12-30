@@ -1,6 +1,7 @@
 //! The app: windows, menu bar icon and notifications. All decisions are made by the background service.
 
 mod bridge;
+mod claude;
 mod import;
 mod menus;
 mod mode;
@@ -49,6 +50,7 @@ static WAS_OPEN: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     service::drop_foreign_connections();
+    claude::forget();
     if let Ok(folder) = logs() {
         let _ = std::fs::create_dir_all(&folder).and_then(|()| guardian_log::start(&folder.join("app.log")));
     }
@@ -66,6 +68,8 @@ fn main() {
             secrets,
             github_repositories,
             github_audit,
+            claude::send_to_claude,
+            claude::claude_terminals,
             commit_check,
             set_commit_check,
             protection,

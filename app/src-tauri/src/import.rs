@@ -49,6 +49,12 @@ fn save(app: &AppHandle, import: &Import) -> Result<(), String> {
     write().map_err(|e| e.to_string())
 }
 
+/// The folders with projects that the person named, or else the usual ones.
+pub fn folders(app: &AppHandle) -> Vec<PathBuf> {
+    let named = load(app).folders;
+    if named.is_empty() { app.path().home_dir().map(|h| guardian_import::usual_folders(&h)).unwrap_or_default() } else { named }
+}
+
 #[tauri::command]
 pub fn import_state(app: AppHandle) -> Value {
     let import = load(&app);
