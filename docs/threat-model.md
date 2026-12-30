@@ -166,7 +166,7 @@ Nothing is asked until you ask for it, in the app or with `guardian github`. It 
 - The `gh` that is used is the first one found on your `PATH` and the usual folders, as for other tools. A program running as you that replaces it gets nothing it did not have already.
 - **It never changes anything.** It shows commands that do, which you run yourself. Read them first. A name taken from a workflow only goes into a command if it holds nothing a shell would read.
 - Workflow files are text that anyone who can push may have written. `zizmor`, if installed, gets copies of them in a temporary folder, without network, without the settings of the repository and without your sign-in.
-- What is found says where your repositories are weak. It is kept in memory until the app quits; only which repositories you picked is stored. A program running as you, an agent with a shell included, can run the command and can ask `gh` itself.
+- What is found says where your repositories are weak. It is kept in memory until the app quits. The app stores the list of your repositories, private ones too, and which of them you picked. A program running as you, an agent with a shell included, can run the command and can ask `gh` itself.
 - What it does not see: settings of the organization, your account's second factor, who is trusted by your cloud's OIDC rules, and the limit of branches and tags per push, which GitHub does not show to programs.
 
 ## Data

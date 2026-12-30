@@ -1,5 +1,5 @@
 <script lang="ts">
-  // GitHub is not asked until a person wants it. What is found stays until the app quits.
+  // GitHub is not asked until a person wants it. What is found stays until the app quits, the list of repositories longer.
   import { explain } from '../lib/api';
   import FirstLook from '../lib/github/FirstLook.svelte';
   import { count, QUESTIONS, weight } from '../lib/github/list';
@@ -7,7 +7,7 @@
   import { audit, failed, list, listed, pick, picked, report, session, stop } from '../lib/github/session.svelte';
   import Icon from '../lib/Icon.svelte';
   import { app } from '../lib/state.svelte';
-  import { plural } from '../lib/text';
+  import { moment, plural } from '../lib/text';
 
   let search = $state('');
   let others = $state(false);
@@ -24,7 +24,7 @@
   const checked = $derived(repos.flatMap((r) => report(r.name) ?? []));
 
   const head = $derived.by<[string, string]>(() => {
-    if (session.error) return ['Your repositories could not be listed.', explain(session.error)];
+    if (session.error) return [listed() ? 'The list could not be reloaded.' : 'Your repositories could not be listed.', explain(session.error)];
     if (!listed()) return ['Asking GitHub…', 'Listing the repositories that you own.'];
     if (!checked.length) return [`${plural(repos.length, 'repository', 'repositories')}.`, 'Pick the ones to check. Nothing on GitHub is changed.'];
     const bad = checked.filter((r) => count(r, 'bad')).length, weak = checked.filter((r) => !count(r, 'bad') && count(r, 'weak')).length;
@@ -60,6 +60,7 @@
 {:else}
   <div class="head">
     <div class="words" aria-live="polite"><h1>{head[0]}</h1><p class="lead">{head[1]}</p></div>
+    {#if session.at && !session.busy}<span class="tag">Listed {moment(session.at, Date.now() / 1000)}</span>{/if}
     <button class="btn sm" aria-busy={session.busy} disabled={session.running} onclick={list}>{session.busy ? 'Asking…' : session.error ? 'Try again' : 'Reload list'}</button>
   </div>
   {#if session.stopped}<div class="callout held"><Icon name="warn" /><span>{explain(session.stopped)}</span></div>{/if}
