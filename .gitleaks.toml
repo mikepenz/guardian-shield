@@ -9,3 +9,8 @@ paths = [
   '''crates/guardian-secrets/src/sources/ssh\.rs''',
   '''crates/guardian-secrets/src/forms/tests\.rs''',
 ]
+
+[[allowlists]]
+description = "The first lines of key files, which the code that reads keys compares with. No key follows them."
+targetRules = ["private-key"]
+paths = ['''crates/guardian-secrets/src/keys\.rs''']
