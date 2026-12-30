@@ -1,15 +1,16 @@
 import type { Finding } from '../api';
 import type { Guide } from './guides';
 
-/** What Claude is asked to do about one finding of this Mac. */
+/** The task for Claude about one finding of this Mac, as markdown. */
 export function prompt(f: Finding, guide?: Guide): string {
   return [
+    '# Fix a finding about this Mac',
     'Guardian Shield checked how this Mac is set up. Help me fix this finding.',
-    `Finding: ${f.title} (${f.state === 'bad' ? 'not safe' : 'could be safer'})\n${f.text}`,
-    `Why it matters: ${f.why}`,
-    `What to do: ${f.fix}`,
-    guide && `Steps:\n${guide.steps.map((s, i) => `${i + 1}. ${s.text}${s.code ? `\n   ${s.code}` : ''}`).join('\n')}`,
+    `## ${f.title} (${f.state === 'bad' ? 'not safe' : 'could be safer'})\n\n${f.text}`,
+    `## Why it matters\n\n${f.why}`,
+    `## What to do\n\n${f.fix}`,
+    guide && `## Steps\n\n${guide.steps.map((s, i) => `${i + 1}. ${s.text}${s.code ? `\n\n   \`\`\`\n   ${s.code}\n   \`\`\`` : ''}`).join('\n')}`,
     guide?.note,
-    'Show me what you will change before you change it. Give me commands that need sudo to run myself. Do not print passwords or tokens that a file holds. Check again with `guardian check`.',
-  ].filter(Boolean).join('\n\n');
+    '## Rules\n\n- Show me what you will change before you change it.\n- Give me commands that need sudo to run myself.\n- Do not print passwords or tokens that a file holds.\n- Check again with `guardian check`.',
+  ].filter(Boolean).join('\n\n') + '\n';
 }

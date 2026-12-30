@@ -50,6 +50,7 @@ static WAS_OPEN: AtomicBool = AtomicBool::new(false);
 
 fn main() {
     service::drop_foreign_connections();
+    claude::forget();
     if let Ok(folder) = logs() {
         let _ = std::fs::create_dir_all(&folder).and_then(|()| guardian_log::start(&folder.join("app.log")));
     }

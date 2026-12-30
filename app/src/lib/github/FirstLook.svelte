@@ -9,7 +9,7 @@
   <p>Asked with your own <code>gh</code> sign-in: which repositories you own, and for those you pick their settings for Actions, branches, releases, secrets, dependencies and access, and their workflow files.</p>
   <ul>
     <li><Icon name="check" size={16} /><span>Read only. Nothing on GitHub is changed. You get the page or a command to change it yourself.</span></li>
-    <li><Icon name="check" size={16} /><span>What is found is kept until you quit Guardian Shield. Only your picks are remembered.</span></li>
+    <li><Icon name="check" size={16} /><span>What is found is kept until you quit Guardian Shield, and only your picks are remembered. A finding that you send to Claude is written to a temporary file.</span></li>
     <li><Icon name="check" size={16} /><span>The background service and agents don’t get the results.</span></li>
     <li><Icon name="check" size={16} /><span>Workflows are checked more thoroughly if <code>zizmor</code> is installed. It runs on this Mac, without your sign-in.</span></li>
   </ul>
