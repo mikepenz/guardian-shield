@@ -128,6 +128,11 @@ pub fn pane(id: &str) -> Option<&'static str> {
     [SUDO, MAC, TOOLS].iter().flat_map(|g| g.checks).find(|c| c.id() == id)?.pane()
 }
 
+/// Where a program of the person with this home folder is, with links followed. `None` if it is not installed.
+pub fn program(home: &Path, name: &str) -> Option<PathBuf> {
+    Mac::of(home, USUAL_WAIT).program(name)
+}
+
 /// What a program said, on both of its channels.
 struct Said {
     ok: bool,

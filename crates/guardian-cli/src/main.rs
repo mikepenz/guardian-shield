@@ -3,6 +3,7 @@
 #[macro_use]
 mod pipe;
 mod commit_check;
+mod github;
 mod mcp;
 
 use guardian_posture::early::Release;
@@ -24,6 +25,9 @@ const USAGE: &str = "guardian <command> [--json]
   ask <ecosystem> <package> <version> <reason>
                               asks the person to allow a version that waits. This does not allow it
   check                       how well macOS and your package managers are set up, and what to change
+  github                      lists your GitHub repositories, with your `gh`
+  github audit <owner/repo>... | --all
+                              how well they are set up, and what to change. Only reads. `--all` leaves out forks
   on, off                     turns all protection on or off, for this Mac and its containers. Off needs Touch ID
   reset-confirmation          lets the password of the Mac confirm again, if Touch ID fails. Needs sudo
   audit [days]                who changed what, by default of 30 days, and whether that history is intact
@@ -65,8 +69,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (flags, args) = split(all);
     // These change files of the person. As root, a link among them could lead to a file of the system.
     let own_files = args.first().is_some_and(|a| a == "setup" || a == "skill") || args.starts_with(&["command".into(), "container".into()]);
-    if own_files && guardian_setup::service::is_root() {
+    // As root, `gh` would not find the sign-in of the person, and the tools of theirs would run with all rights.
+    let as_person = own_files || args.first().is_some_and(|a| a == "github");
+    if as_person && guardian_setup::service::is_root() {
         return Err("Run this without sudo.".into());
+    }
+    if let [command, what @ ..] = &args[..]
+        && command == "github"
+    {
+        return github::run(&what.iter().map(String::as_str).collect::<Vec<_>>(), &flags);
     }
     if args == ["setup"] {
         return setup(&flags);
