@@ -498,6 +498,7 @@ name = "guardian-cli"
 version = "0.2.0"
 dependencies = [
  "guardian-commit",
+ "guardian-github",
  "guardian-posture",
  "guardian-setup",
  "serde_json",
@@ -543,6 +544,17 @@ dependencies = [
 [[package]]
 name = "guardian-format"
 version = "0.2.0"
+
+[[package]]
+name = "guardian-github"
+version = "0.2.0"
+dependencies = [
+ "base64",
+ "guardian-posture",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "guardian-import"
