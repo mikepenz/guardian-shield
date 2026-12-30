@@ -187,6 +187,8 @@ fn cases() -> Vec<(&'static str, bool, String, String)> {
         ("OpenRouter key", true, format!("sk-or-v1-{}", hex(64)), format!("sk-or-v1-{}", hex(20))),
         ("DeepSeek key", false, format!("sk-{}", hex(32)), format!("sk-{}", hex(31))),
         ("Hugging Face token", true, format!("hf_{}", run(34)), format!("hf_{}", run(30))),
+        ("Hugging Face OAuth token", false, format!("hf_oauth_{}", run(40)), format!("hf_oauth_{}", run(10))),
+        ("Baseten key", false, format!("b10_{}.{}", run(8), run(32)), format!("b10_{}", run(20))),
         ("Replicate token", true, format!("r8_{}", run(37)), format!("r8_{}", run(30))),
         ("Groq key", true, format!("gsk_{}", run(52)), format!("gsk_{}", run(20))),
         ("xAI key", true, format!("xai-{}", run(80)), format!("xai-{}", run(40))),

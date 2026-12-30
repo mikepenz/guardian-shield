@@ -10,6 +10,7 @@ mod anthropic;
 mod atlassian;
 mod aws;
 mod azure;
+mod baseten;
 mod buildkite;
 mod cerebras;
 mod circleci;
@@ -140,6 +141,7 @@ const ALL: &[Issuer] = &[
     wandb::ISSUER,
     together::ISSUER,
     e2b::ISSUER,
+    baseten::ISSUER,
     linear::ISSUER,
     notion::ISSUER,
     figma::ISSUER,

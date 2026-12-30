@@ -15,7 +15,7 @@ impl Source for Aws {
         "AWS"
     }
     fn places(&self) -> &'static [Place] {
-        &[Place::File(".aws/credentials")]
+        &[Place::File(".aws/credentials"), Place::File(".aws/config")]
     }
     fn find(&self, text: &str) -> Result<Vec<Hit>, &'static str> {
         let mut hits = Vec::new();
@@ -34,10 +34,13 @@ impl Source for Aws {
     }
     fn steps(&self, finding: &Finding, vault: Vault) -> Vec<Step> {
         let profile = finding.key.rsplit_once('.').map_or("default", |(p, _)| p);
+        // The settings file writes `[profile name]`.
+        let profile = profile.strip_prefix("profile ").unwrap_or(profile);
+        let file = format!("~/.aws/{}", finding.file.file_name().and_then(|n| n.to_str()).unwrap_or("credentials"));
         if finding.kind == Kind::SessionToken {
             return vec![
                 Step::say(format!(
-                    "These are temporary credentials, so there is nothing to keep. Delete the lines of the profile {profile} from ~/.aws/credentials."
+                    "These are temporary credentials, so there is nothing to keep. Delete the lines of the profile {profile} from {file}."
                 )),
                 Step::say("Sign in again whenever you need new ones, with the sign-in your organization uses."),
             ];
@@ -48,7 +51,7 @@ impl Source for Aws {
         let mut steps =
             vec![vault.store(&item, "the value of `aws_secret_access_key`"), vault.store(&id, "the value of `aws_access_key_id`")];
         steps.extend(vault.env_file(&item, &lines, "aws sts get-caller-identity"));
-        steps.push(Step::say(format!("Delete the two key lines of the profile {profile} from ~/.aws/credentials.")));
+        steps.push(Step::say(format!("Delete the two key lines of the profile {profile} from {file}.")));
         steps
     }
     fn rotate(&self, finding: &Finding) -> Step {

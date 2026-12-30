@@ -48,7 +48,7 @@ fn pem(sort: &str, body: &str) -> String {
 /// Every source with secrets in it, and the secrets.
 fn everything() -> (Vec<(&'static str, String)>, Vec<String>) {
     let npm = format!("{}{A}", concat!("np", "m_"));
-    let github = format!("{}{B}", concat!("gh", "p_"));
+    let github = format!("{}{B}x7Q", concat!("gh", "p_"));
     let pypi = format!("{}{A}", concat!("py", "pi-"));
     let login = BASE64_STANDARD.encode(format!("me:{B}"));
     let ssh = openssh("none");
@@ -92,6 +92,34 @@ fn everything() -> (Vec<(&'static str, String)>, Vec<String>) {
                 pem("", &format!("{B}="))
             ),
         ),
+        (".yarnrc.yml", format!("npmAuthToken: \"{A}\"\nnpmAuthIdent: me:{B}\n")),
+        (".bunfig.toml", format!("[install]\ntoken = \"{A}\"\n")),
+        (".config/pip/pip.conf", format!("[global]\nindex-url = https://me:{B}@pip.example.org/simple\n")),
+        (".local/share/uv/credentials/credentials.toml", format!("[[credential]]\nservice = \"a.io\"\npassword = \"{A}\"\n")),
+        (
+            ".gradle/init.d/repo.gradle",
+            format!("allprojects {{ repositories {{ maven {{ credentials {{\n  password = \"{B}\"\n}} }} }} }}\n"),
+        ),
+        ("work/app/keystore.properties", format!("storeFile=release.jks\nstorePassword={B}\nkeyPassword=android\nkeyAlias={A}\n")),
+        ("work/app/auth.json", format!("{{\"http-basic\": {{\"a.io\": {{\"username\": \"me\", \"password\": \"{A}\"}}}}}}\n")),
+        (".git-credentials", format!("https://me:{B}@git.example.org\n")),
+        ("work/app/.git/config", format!("[remote \"origin\"]\n\turl = https://me:{github}@github.com/me/app.git\n")),
+        (
+            ".config/gcloud/application_default_credentials.json",
+            format!("{{\n \"client_secret\": \"{A}\",\n \"refresh_token\": \"{B}\"\n}}\n"),
+        ),
+        (".azure/service_principal_entries.json", format!("[{{\"client_secret\": \"{A}\"}}]\n").replacen('[', "{\"all\": [", 1) + "}"),
+        (".kube/config", format!("users:\n- name: me\n  user:\n    token: {A}\n")),
+        ("work/app/prod.tfvars", format!("db_password = \"{B}\"\n")),
+        (".pgpass", format!("# a comment\ndb.example.org:5432:app:me:{A}\n")),
+        (".my.cnf", format!("[client]\nuser=me\npassword={B}\n")),
+        (
+            ".claude.json",
+            format!(
+                "{{\n  // servers\n  \"mcpServers\": {{\"x\": {{\"env\": {{\"API_TOKEN\": \"{A}\"}}, \"headers\": {{\"Authorization\": \"Bearer {B}\"}}}}}}\n}}\n"
+            ),
+        ),
+        (".zsh_history", format!(": 1700000000:0;curl -H 'Authorization: Bearer {github}' x\n: 1700000001:0;export X={github}\n")),
     ];
     let secrets = vec![A.into(), B.into(), npm, github, pypi, login, ssh_body];
     (files, secrets)
@@ -139,10 +167,8 @@ fn cut_off_files_do_not_panic() {
     for (_, text) in everything().0 {
         let text = format!("é€{text}é");
         for (end, _) in text.char_indices() {
-            for source in ALL {
-                let _ = source.find(&text[..end]);
-                let _ = source.find(&text[end..]);
-            }
+            read_any(&text[..end]);
+            read_any(&text[end..]);
         }
     }
 }
@@ -165,6 +191,23 @@ fn finds_each_secret() {
         (".ssh/id_ed25519", &["private key"]),
         (".ssh/id_rsa", &["private key"]),
         ("work/app/.env", &["API_KEY", "DATABASE_URL", "PRIVATE_KEY"]),
+        (".yarnrc.yml", &["npmAuthToken", "npmAuthIdent"]),
+        (".bunfig.toml", &["token"]),
+        (".config/pip/pip.conf", &["index-url"]),
+        (".local/share/uv/credentials/credentials.toml", &["password"]),
+        (".gradle/init.d/repo.gradle", &["password"]),
+        ("work/app/keystore.properties", &["storePassword"]),
+        ("work/app/auth.json", &["password"]),
+        (".git-credentials", &["git.example.org.password"]),
+        ("work/app/.git/config", &["github.com.password"]),
+        (".config/gcloud/application_default_credentials.json", &["refresh_token"]),
+        (".azure/service_principal_entries.json", &["client_secret"]),
+        (".kube/config", &["token"]),
+        ("work/app/prod.tfvars", &["db_password"]),
+        (".pgpass", &["db.example.org.password"]),
+        (".my.cnf", &["password"]),
+        (".claude.json", &["API_TOKEN", "Authorization"]),
+        (".zsh_history", &["GitHub token"]),
     ];
     assert_eq!(files.len(), expected.len());
     for ((file, text), (wanted_file, wanted)) in files.iter().zip(expected) {
@@ -210,7 +253,7 @@ fn passes_over_what_is_no_secret() {
         (".config/gh/hosts.yml", "github.com:\n    git_protocol: ssh\n    # oauth_token: Zk3q9\n"),
         (
             ".zshrc",
-            "export PATH=\"$HOME/bin:$PATH\"\nexport TOKEN=$OTHER\nexport API_TOKEN=\"$(cat ~/x)\"\nexport A_SECRET=\"pre-$B\"\nexport C_TOKEN=`x`\n# export D_TOKEN=Zk3q9\nMY_TOKEN=Zk3q9\nexport KEY_FILE=/x\nexport SSH_AUTH_SOCK=/tmp/s\nexport TOKEN_URL=https://example.org\nexport E_KEY=pass://a/b/c\nexport MAX_KEY=10\nexport F_TOKEN=your-token-here",
+            "export PATH=\"$HOME/bin:$PATH\"\nexport TOKEN=$OTHER\nexport API_TOKEN=\"$(cat ~/x)\"\nexport A_SECRET=\"pre-$B\"\nexport C_TOKEN=`x`\n# export D_TOKEN=Zk3q9\nexport KEY_FILE=/x\nexport SSH_AUTH_SOCK=/tmp/s\nexport TOKEN_URL=https://example.org\nexport E_KEY=pass://a/b/c\nexport MAX_KEY=10\nexport F_TOKEN=your-token-here\nlocal key=up\nset -e G_TOKEN Zk3q9\nset -gx H_TOKEN (cat x)\nexport RESTIC_PASSWORD_COMMAND=\"op read x\"",
         ),
         (".ssh/config", "Host *\n  # -----BEGIN PRIVATE KEY-----\n"),
         (".ssh/id_ed25519.pub", "ssh-ed25519 AAAA me"),
@@ -232,14 +275,13 @@ fn passes_over_what_is_no_secret() {
 fn walks_project_folders() {
     let (home, project, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let text = format!("API_KEY={A}");
-    for file in [".env", ".env.local", "a/b/.env.production"] {
+    for file in [".env", ".env.local", ".envrc", "a/b/.env.production"] {
         write(project.path(), file, &text);
     }
     for file in [
         ".env.example",
         ".env.local.sample",
         ".env.template",
-        ".envrc",
         "node_modules/x/.env",
         "target/.env",
         "build/.env",
@@ -256,7 +298,7 @@ fn walks_project_folders() {
     let report = scan(home.path(), &folders);
     assert!(report.unread.is_empty(), "{:?}", report.unread);
     let files: Vec<_> = report.findings.iter().map(|f| f.file.strip_prefix(project.path()).unwrap().to_str().unwrap()).collect();
-    assert_eq!(files, [".env", ".env.local", "a/b/.env.production"]);
+    assert_eq!(files, [".env", ".env.local", ".envrc", "a/b/.env.production"]);
 }
 
 #[test]
@@ -314,4 +356,109 @@ fn keeps_what_files_say_out_of_commands() {
         let copied: String = plan.onepassword.iter().chain(&plan.protonpass).filter_map(|s| s.copy.clone()).collect();
         assert!(!copied.contains("rm -rf") && !copied.contains("$(") && !copied.contains('`'), "{copied}");
     }
+}
+
+/// Made of parts, so that this file holds no token.
+fn github_token() -> String {
+    format!("{}{A}w4M", concat!("gh", "p_"))
+}
+
+#[test]
+fn a_token_is_found_wherever_it_stands() {
+    let token = github_token();
+    for (file, text) in [
+        (".zshrc", format!("alias x='curl -H \"Authorization: Bearer {token}\"'\n")),
+        (".zshrc", format!("# old: {token}\n")),
+        (".zshrc", format!("MY={token}\n")),
+        (".config/fish/config.fish", format!("set -gx GH {token}\n")),
+        (".config/fish/conf.d/a.fish", format!("set -gx API_TOKEN {token}\n")),
+        (".zsh_sessions/1.history", format!("echo {token}\n")),
+        (".cache/huggingface/token", format!("{token}\n")),
+        (".aws/config", format!("[profile dev]\ncredential_process = x {token}\n")),
+        (".gradle/gradle.properties", format!("org.gradle.jvmargs=-Dx={token}\n")),
+        ("work/app/.vscode/mcp.json", format!("{{ \"servers\": {{ \"x\": {{ \"args\": [\"--key\", \"{token}\"] }} }} }}\n")),
+    ] {
+        assert_eq!(found(file, &text).len(), 1, "{file}: {text}");
+    }
+    assert_eq!(keys(".zshrc", &format!("export GH_TOKEN={token}\nalias x='y {token}'\n")), ["GH_TOKEN"], "told once");
+    assert_eq!(found(".zshrc", &format!("\n\nalias x='y {token}'\n")), [("GitHub token".into(), Kind::Token, 3)]);
+}
+
+#[test]
+fn a_key_with_a_passphrase_stays_untold_wherever_it_is() {
+    for text in [openssh("aes256-ctr"), pem("ENCRYPTED ", &A.repeat(3)), pem("RSA ", &format!("Proc-Type: 4,ENCRYPTED\n\n{}", A.repeat(3)))]
+    {
+        assert_eq!(keys(".ssh/id", &text), Vec::<String>::new(), "{text}");
+        assert_eq!(keys(".zshrc", &text), Vec::<String>::new(), "{text}");
+    }
+    assert_eq!(found(".zshrc", &pem("", &A.repeat(3)))[0].1, Kind::PrivateKey);
+    // A key in a value that runs over lines is one finding.
+    assert_eq!(keys("work/.env", &format!("SIGN=\"\n{}\"\n", pem("", &A.repeat(3)))).len(), 1);
+}
+
+#[test]
+fn follows_the_files_that_a_shell_loads() {
+    let (home, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    write(outside.path(), "far", &format!("export FAR_TOKEN={A}\n"));
+    write(
+        home.path(),
+        ".zshrc",
+        &format!(
+            "source ~/.secrets\n[ -f \"$HOME/.more\" ] && . \"$HOME/.more\"\nsource $ZSH/x.sh\nsource ~/../far\n. {}/far\n# source ~/.not\n",
+            outside.path().display()
+        ),
+    );
+    write(home.path(), ".secrets", &format!("source ${{HOME}}/.deeper\nexport A_TOKEN={A}\n"));
+    // Loading in a circle ends.
+    write(home.path(), ".deeper", &format!("source ~/.zshrc\nsource ~/.secrets\nexport B_TOKEN={B}\n"));
+    write(home.path(), ".more", &format!("export C_TOKEN={A}\n"));
+    write(home.path(), ".not", &format!("export D_TOKEN={A}\n"));
+    let mut keys: Vec<_> = scan(home.path(), &[]).findings.into_iter().map(|f| f.key).collect();
+    keys.sort();
+    assert_eq!(keys, ["A_TOKEN", "B_TOKEN", "C_TOKEN"]);
+}
+
+#[test]
+fn settings_of_tools_are_not_full_of_false_alarms() {
+    for (file, text) in [
+        (
+            ".claude.json",
+            r#"{"key": "ctrl+s9", "publicKey": "Zk3q9abc", "kms_key": "arn:aws:x1", "apiKeyHelper": "/bin/h1", "token": "${T}", "secret": "a long sentence 1"}"#,
+        ),
+        ("work/auth.json", r#"{"password": "These credentials do not match our records."}"#),
+        ("work/local.properties", "sdk.dir=/Users/me/Library/Android/sdk\n"),
+        ("work/keystore.properties", "storePassword=android\nkeyPassword=android\n"),
+        (".kube/config", "clusters:\n- cluster:\n    certificate-authority-data: LS0tQUJD\n    server: https://a.io\n"),
+        (".gitconfig", "[user]\n email = me@a.io\n[url \"ssh://git@github.com/\"]\n insteadOf = https://github.com/\n"),
+        (".yarnrc.yml", "npmAuthToken: \"${NPM_TOKEN}\"\nnpmAlwaysAuth: true\n"),
+    ] {
+        assert_eq!(keys(file, text), Vec::<String>::new(), "{file}");
+    }
+}
+
+#[test]
+fn a_secret_without_a_name_gets_steps_of_its_own() {
+    let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    write(home.path(), ".zsh_history", &format!("echo {}\n", github_token()));
+    write(project.path(), "gradle.properties", &format!("org.gradle.jvmargs=-Dx={}\n", github_token()));
+    let findings = scan(home.path(), &[project.path().into()]).findings;
+    let said = |source: &str| {
+        let finding = findings.iter().find(|f| f.source == source).unwrap();
+        plan(finding).protonpass.iter().map(|s| format!("{} {}\n", s.text, s.copy.as_deref().unwrap_or_default())).collect::<String>()
+    };
+    assert!(said("history").contains("HIST_IGNORE_SPACE") && !said("history").contains("git -C"));
+    assert!(said("gradle").contains("Take it out of line 1") && said("gradle").contains("git -C '"), "{}", said("gradle"));
+}
+
+#[test]
+fn two_projects_do_not_share_an_item() {
+    let (home, projects) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for project in ["one", "two"] {
+        write(projects.path(), &format!("{project}/keystore.properties"), &format!("storePassword={A}\n"));
+        write(projects.path(), &format!("{project}/.npmrc"), &format!("//registry.npmjs.org/:_authToken={A}\n"));
+    }
+    let findings = scan(home.path(), &[projects.path().into()]).findings;
+    let items: std::collections::HashSet<_> =
+        findings.iter().filter_map(|f| plan(f).protonpass.into_iter().find(|s| s.text.contains("login item"))).map(|s| s.text).collect();
+    assert_eq!((findings.len(), items.len()), (4, 4), "{items:?}");
 }

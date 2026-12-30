@@ -1,19 +1,10 @@
 use super::{Hit, Place, Source};
 use crate::{
-    Finding, Kind,
+    Finding, Kind, keys,
     plan::{Step, Vault, quote},
 };
-use base64::{Engine as _, prelude::BASE64_STANDARD};
 
 pub struct Ssh;
-
-/// The OpenSSH format starts with a name, then the length and name of the cipher. `none` means no passphrase.
-/// Only that start is decoded, never the key.
-fn has_no_cipher<'a>(body: impl Iterator<Item = &'a str>) -> bool {
-    let start: String = body.flat_map(|l| l.trim().chars()).take(48).collect();
-    let bytes = BASE64_STANDARD.decode(start).unwrap_or_default();
-    bytes.strip_prefix(b"openssh-key-v1\0").is_some_and(|rest| rest.starts_with(b"\0\0\0\x04none"))
-}
 
 impl Source for Ssh {
     fn id(&self) -> &'static str {
@@ -30,16 +21,8 @@ impl Source for Ssh {
         let Some((n, begin)) = lines.find(|(_, l)| l.starts_with("-----BEGIN ") && l.trim_end().ends_with("PRIVATE KEY-----")) else {
             return Ok(Vec::new());
         };
-        let mut body = lines.map(|(_, l)| l).take_while(|l| !l.starts_with("-----END"));
-        let open = match begin.trim_end() {
-            "-----BEGIN OPENSSH PRIVATE KEY-----" => has_no_cipher(body),
-            // The older formats say in a header line that they are encrypted.
-            "-----BEGIN RSA PRIVATE KEY-----" | "-----BEGIN DSA PRIVATE KEY-----" | "-----BEGIN EC PRIVATE KEY-----" => {
-                !body.any(|l| l.contains("ENCRYPTED"))
-            }
-            "-----BEGIN PRIVATE KEY-----" => true,
-            _ => false,
-        };
+        let body = lines.map(|(_, l)| l).take_while(|l| !l.starts_with("-----END"));
+        let open = keys::is_open(begin, body);
         Ok(open.then(|| Hit::new(n + 1, "private key", Kind::PrivateKey, "")).into_iter().collect())
     }
     fn steps(&self, finding: &Finding, vault: Vault) -> Vec<Step> {

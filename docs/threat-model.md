@@ -179,7 +179,7 @@ Nothing is asked until you ask for it, in the app or with `guardian github`. It 
 | App log and app settings | your home folder | you and root |
 
 - Download events are pruned after 365 days. The record of which packages your projects used is not pruned by age. Logs rotate.
-- The secret scan runs only when you ask, as you. It shows where secrets are, not their values, and sends nothing (`crates/guardian-secrets`).
+- The secret scan runs only when you ask, as you. It shows where secrets are, not their values, and sends nothing (`crates/guardian-secrets`). It reads a fixed list of settings files, shell profiles and the files they `source`, command histories, SSH keys and some files of your projects (`crates/guardian-secrets/src/sources`). It does not read the environment of running programs, the keychain or files under other names, so an empty list does not mean that no secret lies anywhere.
 - Of what stopped a commit, the repository, file, line, kind, a masked hint and fingerprints are kept for 30 days.
 - The problem report is text for you to read and copy. It filters log lines, and is not sent (`app/src-tauri/src/report.rs`). Read it before you post it.
 - Removal deletes `/Library/GuardianShield`, including the history, and the mirror logins. It restores tool settings only for the user who removes it, except those of the mode below, which it restores for everyone.

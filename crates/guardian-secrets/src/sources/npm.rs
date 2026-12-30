@@ -7,6 +7,10 @@ use crate::{
 
 pub struct Npm;
 
+fn is_npmrc(name: &str) -> bool {
+    name == ".npmrc"
+}
+
 impl Source for Npm {
     fn id(&self) -> &'static str {
         "npm"
@@ -15,7 +19,7 @@ impl Source for Npm {
         "npm"
     }
     fn places(&self) -> &'static [Place] {
-        &[Place::File(".npmrc")]
+        &[Place::File(".npmrc"), Place::InProjects(is_npmrc)]
     }
     fn find(&self, text: &str) -> Result<Vec<Hit>, &'static str> {
         let mut hits = Vec::new();
@@ -45,11 +49,11 @@ impl Source for Npm {
         let name = if host == "registry.npmjs.org" { sort.into() } else { variable(&[sort, host]) };
         // The key as it was in the file, unless it holds something odd.
         let setting = if is_plain(&finding.key) { finding.key.as_str() } else { "//registry.npmjs.org/:_authToken" };
-        let mut steps = vault.keep_as_variables(&[&name], "npm publish");
+        let mut steps = vault.keep_as_variables(finding.project(), &[&name], "npm publish");
         steps.insert(
             1,
             Step::copy(
-                "In ~/.npmrc, replace the line with this one. npm fills in the variable when it runs.",
+                "In the .npmrc file, replace the line with this one. npm fills in the variable when it runs.",
                 format!("{setting}=${{{name}}}"),
             ),
         );

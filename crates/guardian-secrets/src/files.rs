@@ -8,7 +8,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_SIZE: u64 = 1 << 20;
+pub const MAX_SIZE: u64 = 1 << 20;
+/// For files that only grow, such as histories.
+pub const MAX_LOG: u64 = 32 << 20;
 /// Folders below a project folder.
 const MAX_DEPTH: usize = 6;
 /// Downloaded or built, not written by the user.
@@ -36,7 +38,7 @@ pub struct Text {
 }
 
 /// `None` if there is no such file. The error says why it could not be read.
-pub fn read(file: &Path) -> Result<Option<Text>, String> {
+pub fn read(file: &Path, limit: u64) -> Result<Option<Text>, String> {
     let meta = match fs::metadata(file) {
         Ok(meta) => meta,
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Ok(None),
@@ -47,9 +49,9 @@ pub fn read(file: &Path) -> Result<Option<Text>, String> {
         return Ok(None);
     }
     let mut bytes = Vec::new();
-    fs::File::open(file).and_then(|f| f.take(MAX_SIZE + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_SIZE {
-        return Err("Larger than 1 MiB.".into());
+    fs::File::open(file).and_then(|f| f.take(limit + 1).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(format!("Larger than {} MiB.", limit >> 20));
     }
     if bytes.contains(&0) {
         return Err("Not a text file, or in an encoding other than UTF-8.".into());
@@ -78,21 +80,31 @@ pub fn in_folder(folder: &Path, unread: &mut Vec<Unread>) -> Vec<PathBuf> {
     files
 }
 
-/// The wanted files below the folders. Links are not followed, so nothing outside is reached.
-pub fn walk(folders: &[PathBuf], wanted: impl Fn(&str) -> bool, unread: &mut Vec<Unread>) -> Vec<PathBuf> {
-    let mut found = Vec::new();
+pub struct Walked {
+    pub files: Vec<PathBuf>,
+    /// The folders that hold a `.git` folder.
+    pub repositories: Vec<PathBuf>,
+}
+
+/// The wanted files and the repositories below the folders. Links are not followed, so nothing outside is reached.
+pub fn walk(folders: &[PathBuf], wanted: impl Fn(&str) -> bool, unread: &mut Vec<Unread>) -> Walked {
+    let (mut found, mut repositories) = (Vec::new(), Vec::new());
     let mut open: Vec<(PathBuf, usize)> = folders.iter().map(|f| (f.clone(), 0)).collect();
     while let Some((folder, depth)) = open.pop() {
         for entry in entries(&folder, unread) {
             let (Ok(kind), Ok(name)) = (entry.file_type(), entry.file_name().into_string()) else { continue };
-            if kind.is_dir() && depth < MAX_DEPTH && !SKIP.contains(&name.as_str()) {
+            if kind.is_dir() && name == ".git" {
+                repositories.push(folder.clone());
+            } else if kind.is_dir() && depth < MAX_DEPTH && !SKIP.contains(&name.as_str()) {
                 open.push((entry.path(), depth + 1));
             } else if kind.is_file() && wanted(&name) {
                 found.push(entry.path());
             }
         }
     }
-    found.sort();
-    found.dedup();
-    found
+    for list in [&mut found, &mut repositories] {
+        list.sort();
+        list.dedup();
+    }
+    Walked { files: found, repositories }
 }

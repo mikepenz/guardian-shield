@@ -6,7 +6,7 @@
 
 <div class="head"><div><h1>Secrets in plain text</h1><p class="lead">A password or token in a file can be read by any program you start, agents included.</p></div></div>
 <div class="card first">
-  <p>Looked at are the settings files of npm, Gradle, Maven, Cargo, PyPI, AWS, Docker, netrc and the GitHub CLI, your shell profiles and your SSH keys. Also the <code>.env</code> files of the projects Guardian Shield knows.</p>
+  <p>Looked at are the settings of package tools, Git, clouds, databases and AI tools, your shell profiles and command histories, and your SSH keys. Also the <code>.env</code> and settings files of the projects Guardian Shield knows.</p>
   <ul>
     <li><Icon name="check" size={16} /><span>Only where a secret is and what kind it is are kept, until you quit Guardian Shield. Never the secret itself.</span></li>
     <li><Icon name="check" size={16} /><span>Nothing is sent and nothing is changed.</span></li>

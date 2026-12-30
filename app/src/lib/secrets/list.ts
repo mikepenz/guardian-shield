@@ -7,8 +7,6 @@ interface Rule {
   place: (f: SecretFinding) => { id: string; title: string; note: string };
   /** `name` says which one it is, `about` is one line each on what it is and where in the group. */
   row: (f: SecretFinding) => { name: string; about: string[] };
-  /** The last look covered less than the one before, so a finding it left out may still be there. */
-  narrower?: (before: Secrets, next: Secrets) => boolean;
 }
 
 const FILE: Rule = {
@@ -21,7 +19,6 @@ const RULES: Record<string, Rule> = {
   dotenv: {
     place: (f) => ({ id: folder(f.file), title: own(folder(f.file)), note: home(folder(f.file)) }),
     row: (f) => ({ name: f.key, about: [[`${f.title.replace('.env file ', '')} in ${f.file.split('/').pop()}, line ${f.line}`, start(f)].filter(Boolean).join(' · ')] }),
-    narrower: (before, next) => next.projects < before.projects,
   },
 };
 const rule = (f: SecretFinding) => RULES[f.source] ?? FILE;
@@ -54,14 +51,16 @@ export const matches = (s: Secret, search: string) => {
 /** What an earlier look found and this one did not. A file that could not be read says nothing. */
 export function missing(gone: Secret[], before: Secrets, next: Secrets): Secret[] {
   const found = new Set(next.findings.map((s) => s.finding.id)), unread = new Set(next.unread.map((u) => u.file));
-  return [...gone, ...before.findings].filter((s) => !found.has(s.finding.id) && !unread.has(s.finding.file) && !rule(s.finding).narrower?.(before, next));
+  // With fewer projects the look covered less, so what it left out of a project may still be there.
+  const narrower = next.projects < before.projects;
+  return [...gone, ...before.findings].filter((s) => !found.has(s.finding.id) && !unread.has(s.finding.file) && !(narrower && s.finding.in_project));
 }
 
 /** One honest sentence about what was found, and one line that says what it covers. */
 export function verdict(data: Secrets, open: number): [string, string] {
-  const projects = data.projects ? `The .env files of ${plural(data.projects, 'known project')} were included.` : 'No project is known yet, so no .env files were looked at.';
+  const projects = data.projects ? `The files of ${plural(data.projects, 'known project')} were included.` : 'No project is known yet, so no project files were looked at.';
   if (open) return [`${plural(open, 'secret')} ${open === 1 ? 'is' : 'are'} readable by any program you start.`, `Move ${open === 1 ? 'it' : 'each one'} into 1Password or Proton Pass. You do the steps, the app changes nothing. ${projects}`];
   if (data.findings.length) return ['Nothing left to move.', `Everything that was found is marked as not a secret. ${projects}`];
   if (data.unread.length) return ['No secrets found in what could be read.', `${plural(data.unread.length, 'file')} could not be read, so ${data.unread.length === 1 ? 'it doesn’t' : 'they don’t'} count as clean. ${projects}`];
-  return ['No secrets in plain text found.', `The usual settings files, shell profiles and SSH keys were looked at. ${projects}`];
+  return ['No secrets in plain text found.', `The usual settings files, shell profiles, command histories and SSH keys were looked at. ${projects}`];
 }

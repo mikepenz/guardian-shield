@@ -37,10 +37,6 @@ impl Source for Dotenv {
             vault.store(&item, "the whole value"),
             Step::copy("In the file, replace the value with a reference to the item.", format!("{name}=\"{}\"", vault.reference(&item))),
             Step::copy("In the project folder, start what needs the file through the password manager.", vault.run(file, "YOUR_COMMAND")),
-            Step::copy(
-                "Check whether the file was ever committed. If it was, the secret is in the history too, and in every copy of it.",
-                format!("git log --all --oneline -- {file}"),
-            ),
         ]
     }
     fn rotate(&self, _: &Finding) -> Step {

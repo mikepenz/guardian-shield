@@ -1,7 +1,7 @@
 //! Secrets that only their name gives away, as in `password = "…"`. This guesses, so what it finds is only worth a
 //! warning. A value is judged here and goes nowhere: what is told is where it is and what it is called.
 
-mod name;
+pub(crate) mod name;
 mod path;
 mod value;
 
