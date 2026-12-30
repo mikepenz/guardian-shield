@@ -4,6 +4,7 @@
   import Age from '../lib/Age.svelte';
   import Countdown from '../lib/Countdown.svelte';
   import Icon from '../lib/Icon.svelte';
+  import SendToClaude from '../lib/SendToClaude.svelte';
   import { allow, allowAll, allowUnsigned, app, clearWaiting, copy, deny, fail, go, held, link, pause, trust, wait, type Held } from '../lib/state.svelte';
   import { ago, chain, folder, home, moment, names, pluginId, quiet, span, tail } from '../lib/text';
 
@@ -86,6 +87,7 @@
         <div class="acts" style="margin-top:16px">
           {#if b.reason === 'denied'}<button class="btn" onclick={() => go('settings')}>Open Settings</button>{/if}
           <button class="btn primary" onclick={() => copy(prompt(b), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
+          <SendToClaude prompt={() => prompt(b)} folder={b.project ?? undefined} />
           {#if b.reason === 'vulnerable'}<button class="btn" onclick={() => allow(b, false, true)}>Allow once</button><button class="btn" onclick={() => allow(b)}>Allow this version</button>{/if}
         </div>
         {#if b.reason === 'vulnerable'}<p class="key">Allow once lets one install through and leaves no rule behind. You confirm either one first.</p>{/if}

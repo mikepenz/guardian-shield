@@ -7,6 +7,7 @@
   import Uses from './details/Uses.svelte';
   import Verdict from './details/Verdict.svelte';
   import Icon from './Icon.svelte';
+  import SendToClaude from './SendToClaude.svelte';
   import { app, copy, deny, fail, link } from './state.svelte';
   import { folder, pluginId } from './text';
 
@@ -56,6 +57,11 @@
     e.preventDefault();
     all[(to + all.length) % all.length]?.focus();
   }
+  /** The one project that the package is in, where Claude Code can start. */
+  const only = (d: Details) => {
+    const all = project ? [project] : [...new Set(d.uses.map((u) => u.project).filter(Boolean))];
+    return all.length === 1 ? all[0]! : undefined;
+  };
   const prompt = (d: Details) => {
     const where = project ? [project] : d.uses.map((u) => u.project).filter(Boolean);
     return `Fix the known problems of ${d.package} ${d.version} (${d.ecosystem}). ${where.length ? `It is used in:\n${where.map((p) => `- ${p}`).join('\n')}\n` : ''}Guardian Shield found:\n${open.map((r) => `- ${r.id} (${r.severity}): ${r.summary || 'malware'}`).join('\n')}\n${d.update_to ? `${d.update_to} is the lowest version without them.` : open.every((r) => r.fixed_in) && open.length < d.reports.length ? `They are fixed in: ${[...new Set(open.map((r) => r.fixed_in))].join(', ')}.` : 'No version without them is known, so look for a replacement.'} Find out what requires it, update that, and run the tests. If a version is refused because it is too new, do not try to get around that.`;
@@ -82,6 +88,7 @@
         <div class="actions">
           {#if d.version && open.length}
             <button class="btn primary main-act" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
+            <SendToClaude prompt={() => prompt(d!)} folder={only(d!)} />
           {/if}
           <button class="btn" onclick={() => link(d!.page)}><Icon name="open" size={14} />Package page</button>
           {#if !d.outside}<button class="btn" onclick={() => deny(d!.ecosystem, d!.package)}><Icon name="stop" size={14} />Never allow</button>{/if}

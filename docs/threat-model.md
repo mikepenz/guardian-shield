@@ -169,6 +169,10 @@ Nothing is asked until you ask for it, in the app or with `guardian github`. It 
 - What is found says where your repositories are weak. It is kept in memory until the app quits; only which repositories you picked is stored. A program running as you, an agent with a shell included, can run the command and can ask `gh` itself.
 - What it does not see: settings of the organization, your account's second factor, who is trusted by your cloud's OIDC rules, and the limit of branches and tags per push, which GitHub does not show to programs.
 
+## Send to Claude
+
+Next to some findings a button opens Claude Code with a prompt that says what to fix, by a `claude-cli://` link (`app/src-tauri/src/claude.rs`). The prompt is filled in, not sent: **read it before you press Return.** Parts of it were written by others, such as the summary of an advisory or a name in a repository; hidden characters are taken out, but the words are not judged. Secrets found in files have no such button.
+
 ## Data
 
 | Stored | Where | Who can read it |

@@ -1,6 +1,7 @@
 //! The app: windows, menu bar icon and notifications. All decisions are made by the background service.
 
 mod bridge;
+mod claude;
 mod import;
 mod menus;
 mod mode;
@@ -66,6 +67,7 @@ fn main() {
             secrets,
             github_repositories,
             github_audit,
+            claude::send_to_claude,
             commit_check,
             set_commit_check,
             protection,

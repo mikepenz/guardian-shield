@@ -2,6 +2,7 @@
   import Name from '../Name.svelte';
   import type { Marked, Problem, Project } from '../api';
   import Icon from '../Icon.svelte';
+  import SendToClaude from '../SendToClaude.svelte';
   import Level from '../Level.svelte';
   import { unfold } from '../motion';
   import { act, app, copy } from '../state.svelte';
@@ -76,7 +77,7 @@
       {/if}
     </div>
   {/if}
-  {#if problems.length}<button class="btn primary" onclick={() => copy(prompt(), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>{/if}
+  {#if problems.length}<div class="acts"><button class="btn primary" onclick={() => copy(prompt(), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button><SendToClaude prompt={() => prompt()} folder={project.path} /></div>{/if}
 </div>
 
 <style>
