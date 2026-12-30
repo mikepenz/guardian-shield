@@ -222,7 +222,11 @@ fn zizmor_decides_how_bad_the_workflows_are() {
             assert_eq!(files[0].path, ".github/workflows/ci.yml");
             Ok(vec![Flaw { severity, rule: "r".into(), text: "t".into(), file: files[0].path.clone(), line: 2 }])
         }));
-        assert_eq!(state(&client.audit("me/app").unwrap(), "actions-files"), expected);
+        let report = client.audit("me/app").unwrap();
+        assert_eq!(state(&report, "actions-files"), expected);
+        if expected != State::Good {
+            assert_eq!(command(&report, "actions-files"), "GH_TOKEN=$(gh auth token) zizmor --no-config me/app");
+        }
     }
 }
 
