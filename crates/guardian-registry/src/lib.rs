@@ -7,11 +7,17 @@
 
 mod address;
 mod cargo;
+mod composer;
+mod cran;
+mod dart;
 mod go;
+mod hackage;
+mod hex;
 mod homebrew;
 mod json;
 mod maven;
 mod npm;
+mod nuget;
 mod pypi;
 mod ruby;
 mod swift;
@@ -193,6 +199,18 @@ pub trait Ecosystem: Sync {
     /// The checksum of a file whose name is just that.
     fn named_by_checksum(&self, _file: &str) -> Option<Proof> {
         None
+    }
+
+    /// Whether nothing may be asked here, whatever the method: it cannot be checked, and tools have another way. Only
+    /// downloads are looked at otherwise, so whatever is sent goes through.
+    fn refuses(&self, _host: &str, _path: &str) -> bool {
+        false
+    }
+
+    /// For a registry that its tools ask without encryption as they come: a request for a package is sent on to
+    /// `https://`, where it is checked, instead of being refused.
+    fn moves_to_https(&self) -> bool {
+        false
     }
 
     /// Whether a file is the package itself. Descriptions are read for many versions that are never used.
@@ -469,8 +487,22 @@ pub struct SigningKey {
 }
 
 /// Every supported ecosystem. This is the only list.
-pub static ALL: &[&dyn Ecosystem] =
-    &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &go::Go, &homebrew::Homebrew, &ruby::Ruby, &swift::Swift];
+pub static ALL: &[&dyn Ecosystem] = &[
+    &maven::Maven,
+    &npm::Npm,
+    &cargo::Cargo,
+    &pypi::PyPi,
+    &go::Go,
+    &nuget::NuGet,
+    &dart::Dart,
+    &cran::Cran,
+    &hex::Hex,
+    &hackage::Hackage,
+    &composer::Composer,
+    &homebrew::Homebrew,
+    &ruby::Ruby,
+    &swift::Swift,
+];
 
 /// Whose registry a host name belongs to, and the usual name of that host.
 pub fn for_host(host: &str) -> Option<(&'static dyn Ecosystem, &'static str)> {

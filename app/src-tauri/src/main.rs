@@ -67,6 +67,7 @@ fn main() {
             report,
             secrets,
             conversation_secrets,
+            remove_conversation_secret,
             github_repositories,
             github_audit,
             claude::send_to_claude,
@@ -655,19 +656,34 @@ async fn project_folders() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Secrets that ended up in conversations with AI agents. Like the list of secrets in files, only when a person asks,
-/// and neither the service nor agents get it. What is kept for the next look holds no secret.
-#[tauri::command]
-async fn conversation_secrets() -> Result<Value> {
-    static SEEN: LazyLock<Mutex<guardian_secrets::Cache>> = LazyLock::new(Mutex::default);
+/// What the last look through the conversations saw, so that the next one reads only changed files. Holds no secret.
+static SEEN: LazyLock<Mutex<guardian_secrets::Cache>> = LazyLock::new(Mutex::default);
+
+/// Runs a look through the conversations, or a change of them, off the thread of the windows. One at a time.
+async fn in_conversations<T: serde::Serialize + Send + 'static>(
+    run: impl FnOnce(&Path, &[PathBuf], &mut guardian_secrets::Cache) -> std::result::Result<T, &'static str> + Send + 'static,
+) -> Result<Value> {
     let folders = project_folders().await;
     let home = home()?;
-    let found = tauri::async_runtime::spawn_blocking(move || {
+    let done = tauri::async_runtime::spawn_blocking(move || {
         // A look that failed half way left nothing wrong behind.
         let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-        guardian_secrets::conversations(&home, &folders, &mut seen)
+        run(&home, &folders, &mut seen)
     });
-    serde_json::to_value(found.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    serde_json::to_value(done.await.map_err(|e| e.to_string())??).map_err(|e| e.to_string())
+}
+
+/// Secrets that ended up in conversations with AI agents. Like the list of secrets in files, only when a person asks,
+/// and neither the service nor agents get it.
+#[tauri::command]
+async fn conversation_secrets() -> Result<Value> {
+    in_conversations(|home, folders, seen| Ok(guardian_secrets::conversations(home, folders, seen))).await
+}
+
+/// Overwrites one of them in every conversation that holds it. The window asks the person first.
+#[tauri::command]
+async fn remove_conversation_secret(id: String) -> Result<Value> {
+    in_conversations(move |home, folders, seen| guardian_secrets::remove_from_conversations(home, folders, seen, &id)).await
 }
 
 /// Secrets in plain text, and how to move each into a password manager. Only when a person asks for it.

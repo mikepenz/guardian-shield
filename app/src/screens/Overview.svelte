@@ -66,7 +66,7 @@
       </div>
       <div class="key"><span><i></i>Checked and passed</span><span><i class="h"></i>Had to wait</span><span><i class="b"></i>Blocked</span></div>
       <p class="key">{d.status.tools_ask ? `Your tools ask ${where(d.status.tools_ask)}${d.status.tools_ask.startsWith('http:') ? ', without https' : ''}. macOS trusts no certificate of ours.` : 'Downloads are read through a certificate that macOS trusts. It works only for package registries.'}</p>
-      <p class="key">Swift packages are only checked afterwards, from the lockfiles in your project folders.{d.lanes.some((l) => l.id === 'homebrew') ? ' Homebrew’s apps (casks) are only compared after the download, never blocked.' : ''} Container images aren’t protected yet.{d.status.other_machines ? ' A virtual machine is running. Downloads inside it aren’t checked.' : ''}</p>
+      <p class="key">Swift packages are only checked afterwards, from the lockfiles in your project folders. For PHP, an install from an existing composer.lock isn’t held back.{d.lanes.some((l) => l.id === 'homebrew') ? ' Homebrew’s apps (casks) are only compared after the download, never blocked.' : ''} Container images aren’t protected yet.{d.status.other_machines ? ' A virtual machine is running. Downloads inside it aren’t checked.' : ''}</p>
     </section>
   </div>
   <div>

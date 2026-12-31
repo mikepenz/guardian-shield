@@ -285,7 +285,11 @@ impl Engine {
         }
         let path = site.usual_path(&path).unwrap_or(path);
         let read = matches!(*request.method(), Method::GET | Method::HEAD);
-        let kind = if read { site.classify(&path) } else { Kind::Other };
+        let kind = match read {
+            _ if site.refuses(&path) => Kind::Unrecognized,
+            true => site.classify(&path),
+            false => Kind::Other,
+        };
         let result = match kind {
             Kind::Listing { package, checksum } => self.listing(site, &path, &package, checksum, request.headers(), origin).await,
             Kind::Artifact { package, version, file } => self.download(site, &path, Item { package, version, file }, origin, request).await,

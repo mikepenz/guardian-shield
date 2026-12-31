@@ -1,0 +1,1 @@
+{"count":1,"items":[{"count":2,"items":[{"catalogEntry":{"version":"1.0.0","published":"2020-01-01T00:00:00+00:00"},"packageContent":"x"},{"catalogEntry":{"version":"2.0.0-rc.1+abc","published":"1900-01-01T00:00:00+00:00"}}],"lower":"1.0.0","upper":"2.0.0"},{"@id":"https://api.nuget.org/v3/registration5-gz-semver2/a/page/3.0.0/4.0.0.json","count":2}]}

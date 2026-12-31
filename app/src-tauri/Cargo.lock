@@ -1231,6 +1231,7 @@ version = "0.2.0"
 dependencies = [
  "aho-corasick",
  "base64 0.23.1",
+ "regex",
  "serde",
  "serde_json",
 ]

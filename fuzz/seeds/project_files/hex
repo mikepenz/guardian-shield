@@ -1,0 +1,6 @@
+%{
+  "jason": {:hex, :jason, "1.4.4", "b922", [:mix], [{:decimal, "~> 1.0", [hex: :decimal, repo: "hexpm"]}], "hexpm", "c5eb"},
+  "private": {:hex, :private, "1.0.0", "aa", [:mix], [], "hexpm:acme", "bb"},
+}
+{"1.2.0",
+[{<<"certifi">>,{pkg,<<"certifi">>,<<"2.12.0">>},0}]}.

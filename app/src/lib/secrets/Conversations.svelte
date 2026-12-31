@@ -3,9 +3,9 @@
   import type { Leak } from '../api';
   import Icon from '../Icon.svelte';
   import Level from '../Level.svelte';
-  import { copy, fail } from '../state.svelte';
+  import { app, copy, fail } from '../state.svelte';
   import { clock, home, own, plural } from '../text';
-  import { found, look, session } from './leaks.svelte';
+  import { found, look, remove, removed, session } from './leaks.svelte';
   import * as store from './store';
 
   const data = $derived(found());
@@ -17,8 +17,20 @@
   const head = $derived(!data ? (session.error ? 'Conversations could not be looked through.' : 'Looking through conversations…')
     : open.length ? `${plural(open.length, 'secret')} ${open.length === 1 ? 'is' : 'are'} in your conversations with agents.`
     : data.leaks.length ? 'Nothing left to replace.' : 'No secrets found in your conversations.');
-  const lead = $derived(!data ? (session.error || 'Reading what was said. Nothing is changed and nothing is sent.')
+  const lead = $derived(!data ? (session.error || 'Reading what was said. Nothing is sent.')
     : `${open.length ? 'Each was sent to the model’s provider and is still on this Mac. Replace it where it was issued. ' : ''}${plural(data.files, 'file')} looked through.`);
+  function ask(l: Leak) {
+    app.sheet = {
+      title: `Remove ${l.title} from your conversations?`,
+      text: 'It is overwritten with * in every conversation and copy that holds it. No copy is kept, so this can’t be undone.',
+      steps: [
+        'This does not take back what was sent to the model’s provider. Replace the secret where it was issued.',
+        l.still_in ? `It stays in ${home(l.still_in.file)}. Move it out of the file as shown under “In files”.` : 'Files other than conversations are not changed.',
+        'An agent that is running may still hold it, and write it down again.',
+      ],
+      button: 'Remove', bad: true, done: () => remove(l),
+    };
+  }
   const said = (l: Leak) => [`in ${plural(l.conversations, 'conversation')}`, plural(l.times, 'time'), l.spots[0]?.day && `last on ${l.spots[0].day}`].filter(Boolean).join(' · ');
 </script>
 
@@ -28,7 +40,7 @@
     <p>Looked at are the conversations of Claude Code, Codex, Gemini CLI and Copilot CLI, with what was pasted and the copies kept of files. A secret is told by its form, or because it lies in one of your files.</p>
     <ul>
       <li><Icon name="check" size={16} /><span>Only where a secret is and what kind it is are kept, until you quit Guardian Shield. Never the secret itself.</span></li>
-      <li><Icon name="check" size={16} /><span>Nothing is sent and nothing is changed.</span></li>
+      <li><Icon name="check" size={16} /><span>Nothing is sent. A file is only changed if you ask to remove a secret.</span></li>
       <li><Icon name="check" size={16} /><span>Agents can’t ask for this list.</span></li>
     </ul>
     <button class="btn primary" onclick={() => look()}><Icon name="search" size={15} />Look through conversations</button>
@@ -54,9 +66,18 @@
         {/each}
         {#if l.spots.length === 20}<p class="about">The newest are listed.</p>{/if}
       </details>
+      <div class="more"><span class="m"><small>Replace it where it was issued.</small></span><button class="btn sm danger" disabled={session.busy} onclick={() => ask(l)}>Remove from conversations</button></div>
       <div class="more"><span class="m"><small>A test key or a made-up value?</small></span><button class="btn sm" aria-label="{l.title} {l.hint} is not a secret" onclick={() => mark([...hidden, l.id])}>This is not a secret</button></div>
     </article>
   {/each}
+  {#if removed().length}
+    <details class="card aside" open>
+      <summary>{plural(removed().length, 'secret')} removed, still to be replaced</summary>
+      {#each removed() as l (l.id)}
+        <div class="row"><span class="m"><b>{l.title} {l.hint.length > 1 ? l.hint : ''}</b><small>{said(l)}</small></span></div>
+      {/each}
+    </details>
+  {/if}
   {#if marked.length}
     <details class="card aside">
       <summary>{plural(marked.length, 'finding')} marked as not a secret</summary>

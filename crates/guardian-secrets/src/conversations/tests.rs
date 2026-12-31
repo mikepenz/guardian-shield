@@ -161,3 +161,99 @@ fn two_passwords_on_one_line_have_ids_of_their_own() {
     let [a, b] = out.leaks.as_slice() else { panic!("{:?}", out.leaks) };
     assert_ne!(a.id, b.id);
 }
+
+/// Removes the only secret there is, and gives back what was done.
+fn remove_it(home: &Path, cache: &mut Cache) -> Removed {
+    let found = look(home, cache);
+    let [leak] = found.leaks.as_slice() else { panic!("{:?}", found.leaks) };
+    remove(home, &[home.join("work")], cache, &leak.id).unwrap()
+}
+
+fn text(home: &Path, file: &str) -> String {
+    fs::read_to_string(home.join(file)).unwrap()
+}
+
+#[test]
+fn a_secret_is_overwritten_everywhere_and_nothing_else_moves() {
+    let home = tempfile::tempdir().unwrap();
+    let token = token();
+    let zshrc = format!("export GITHUB_TOKEN={token}\n");
+    write(home.path(), ".zshrc", &zshrc);
+    let files = [
+        (ONE, record("2026-03-01", "before") + &record("2026-03-02", &format!("t={token} twice {token}"))),
+        (".claude/file-history/aaaa/1@v1", format!("{token}\n")),
+        // Where it is joined to a word the look does not tell it, but it is the same secret.
+        (".claude/paste-cache/1.txt", format!("x{token} end\n")),
+    ];
+    for (file, content) in &files {
+        write(home.path(), file, content);
+    }
+    let mut cache = Cache::default();
+    let done = remove_it(home.path(), &mut cache);
+    assert_eq!((done.places, done.files, done.left), (4, 3, false));
+    assert!(done.failed.is_empty(), "{:?}", done.failed);
+    for (file, content) in &files {
+        assert_eq!(text(home.path(), file), content.replace(&token, &"*".repeat(token.len())), "{file}");
+    }
+    assert!(text(home.path(), ONE).lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()));
+    // Files that are not conversations are left alone.
+    assert_eq!(text(home.path(), ".zshrc"), zshrc);
+    assert!(look(home.path(), &mut cache).leaks.is_empty());
+}
+
+#[test]
+fn a_password_with_quotes_leaves_the_lines_readable() {
+    let home = tempfile::tempdir().unwrap();
+    write(home.path(), "work/harbor/.env", &format!("DB_PASSWORD='{PASSWORD}'\n"));
+    write(home.path(), ONE, &record("2026-03-01", &format!("it is {PASSWORD} here")));
+    write(home.path(), ".claude/paste-cache/1.txt", PASSWORD);
+    let done = remove_it(home.path(), &mut Cache::default());
+    assert_eq!((done.places, done.left), (2, false));
+    let line = text(home.path(), ONE);
+    let said: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+    assert!(!line.contains("mQ2") && said["message"]["content"].as_str().unwrap().starts_with("it is **"));
+    assert_eq!(text(home.path(), ".claude/paste-cache/1.txt"), "*".repeat(PASSWORD.len()));
+}
+
+#[test]
+fn every_line_of_a_key_goes_however_it_is_written() {
+    let home = tempfile::tempdir().unwrap();
+    let lines = [
+        "Qz7vK9mWp2Rt4Yb8Nc3Hd6Jf1Ls5Xg0TeQz7vK9mWp2Rt4Yb8Nc3Hd6Jf1Ls5Xg",
+        "Vw3nP8kZq1Mx6Bd9Ty2Rh7Fj4Gs0Lc5UaVw3nP8kZq1Mx6Bd9Ty2Rh7Fj4Gs0Lc5",
+        "n8Kd2+Lp5/Qs9Wx==",
+    ];
+    let (begin, end) = (format!("-----BEGIN {}KEY-----", "PRIVATE "), format!("-----END {}KEY-----", "PRIVATE "));
+    let key = format!("{begin}\n{}\n{end}\n", lines.join("\n"));
+    let numbered: String = key.lines().enumerate().map(|(n, l)| format!("{}\t{l}\n", n + 1)).collect();
+    write(home.path(), ONE, &(record("2026-03-01", &key) + &record("2026-03-01", &numbered)));
+    write(home.path(), ".claude/file-history/aaaa/1@v1", &key);
+    let done = remove_it(home.path(), &mut Cache::default());
+    assert!(!done.left, "{done:?}");
+    for file in [ONE, ".claude/file-history/aaaa/1@v1"] {
+        let after = text(home.path(), file);
+        assert!(lines.iter().all(|l| !after.contains(l)), "{file}: {after}");
+        assert!(after.contains("PRIVATE"), "{after}");
+    }
+    assert!(text(home.path(), ONE).lines().all(|l| serde_json::from_str::<serde_json::Value>(l).is_ok()));
+}
+
+#[test]
+fn a_short_password_is_only_overwritten_where_it_is_one() {
+    let home = tempfile::tempdir().unwrap();
+    let said = format!("postgres://me:{}@db.internal.io/x, and the word q7Rm2x alone", "q7Rm2x");
+    write(home.path(), ONE, &record("2026-03-01", &said));
+    let done = remove_it(home.path(), &mut Cache::default());
+    assert_eq!((done.places, done.left), (1, false));
+    assert!(text(home.path(), ONE).contains("me:******@db.internal.io/x, and the word q7Rm2x alone"));
+}
+
+#[test]
+fn a_file_that_cannot_be_written_is_told() {
+    let home = tempfile::tempdir().unwrap();
+    write(home.path(), ONE, &record("2026-03-01", &token()));
+    fs::set_permissions(home.path().join(ONE), fs::Permissions::from_mode(0o400)).unwrap();
+    let done = remove_it(home.path(), &mut Cache::default());
+    assert_eq!((done.places, done.failed.len(), done.left), (0, 1, true));
+    assert!(remove(home.path(), &[], &mut Cache::default(), "conversation-none").is_err());
+}

@@ -2,7 +2,7 @@
 
 use crate::{Finding, diff::File};
 use guardian_secrets::{
-    engine::{self, Detector, Forms, Names},
+    engine::{self, Detector, Forms, Names, Rules},
     is_env_file,
 };
 
@@ -19,7 +19,7 @@ pub fn files(files: &[File], by_name: bool) -> Vec<Finding> {
             // Where a known form has found something, the form tells it.
             let forms = Forms { locked_keys: true };
             let names = Names(&file.path);
-            let detectors: &[&dyn Detector] = if by_name { &[&forms, &names] } else { &[&forms] };
+            let detectors: &[&dyn Detector] = if by_name { &[&forms, &Rules, &names] } else { &[&forms, &Rules] };
             found.extend(
                 engine::detect(text, detectors)
                     .into_iter()

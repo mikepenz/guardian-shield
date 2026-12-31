@@ -1,5 +1,5 @@
-//! Secrets that ended up in conversations with AI agents: what an agent read, ran or was told stays on disk. Only reads
-//! files, never changes one.
+//! Secrets that ended up in conversations with AI agents: what an agent read, ran or was told stays on disk. Looking
+//! only reads files. Only [`remove`] changes them.
 //!
 //! Every agent has a file of its own here, which only declares where it keeps its conversations and where their records
 //! say what. To add one, write that file and name it in `AGENTS`. How a secret is told is the business of
@@ -13,8 +13,11 @@ mod codex;
 mod copilot;
 mod gemini;
 mod read;
+mod remove;
 #[cfg(test)]
 mod tests;
+
+pub use remove::{Removed, remove};
 
 use crate::{Kind, Severity, Unread, files, id};
 use read::{Needles, Seen};
@@ -123,6 +126,9 @@ pub struct StillIn {
 /// One secret, however often it was said.
 #[derive(Serialize, Debug, Clone)]
 pub struct Leak {
+    /// Which secret it is, for as long as the process runs.
+    #[serde(skip)]
+    identity: u64,
     /// The same on every look. Says no more about the secret than the hint does.
     pub id: String,
     pub title: String,
@@ -201,21 +207,20 @@ fn list(agent: &'static Agent, store: &'static Store, path: PathBuf, jobs: &mut 
     }
 }
 
-/// Reads the files that have to be, several at once.
-fn read_all(home: &Path, jobs: &[&Job], needles: &Needles) -> Vec<(usize, io::Result<Vec<Seen>>)> {
+/// Runs `work` on every one of them, several at once. Each comes back with where it stood.
+fn at_once<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<(usize, R)> {
     let next = AtomicUsize::new(0);
-    let threads = thread::available_parallelism().map_or(1, usize::from).min(MOST_THREADS).min(jobs.len().max(1));
-    let work = || {
+    let threads = thread::available_parallelism().map_or(1, usize::from).min(MOST_THREADS).min(all.len().max(1));
+    let run = || {
         let mut done = Vec::new();
         loop {
             let at = next.fetch_add(1, Ordering::Relaxed);
-            let Some(job) = jobs.get(at) else { return done };
-            let below = job.file.strip_prefix(home.join(job.store.path)).unwrap_or(&job.file);
-            done.push((at, read::file(&job.file, needles, |head, line| job.agent.origin(job.store, below, head, line))));
+            let Some(one) = all.get(at) else { return done };
+            done.push((at, work(one)));
         }
     };
     thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(run)).collect();
         workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
     })
 }
@@ -223,6 +228,11 @@ fn read_all(home: &Path, jobs: &[&Job], needles: &Needles) -> Vec<(usize, io::Re
 /// Looks through the conversations of every known agent below `home`, also for the secrets that the files there and in
 /// the `projects` folders hold.
 pub fn conversations(home: &Path, projects: &[PathBuf], cache: &mut Cache) -> Conversations {
+    look(home, projects, cache).0
+}
+
+/// What [`conversations`] tells, with the files that it went through and the values that it looked for.
+fn look(home: &Path, projects: &[PathBuf], cache: &mut Cache) -> (Conversations, Vec<Job>, Needles) {
     let needles = Needles::new(crate::known(home, projects));
     if needles.fingerprint != cache.needles {
         *cache = Cache { needles: needles.fingerprint, files: HashMap::new() };
@@ -239,7 +249,11 @@ pub fn conversations(home: &Path, projects: &[PathBuf], cache: &mut Cache) -> Co
     let changed: Vec<&Job> = jobs.iter().filter(|j| cache.files.get(&j.file).is_none_or(|(stamp, _)| *stamp != j.stamp)).collect();
     out.files = jobs.len();
     out.read = changed.len();
-    for (at, seen) in read_all(home, &changed, &needles) {
+    let seen = at_once(&changed, |job| {
+        let below = job.file.strip_prefix(home.join(job.store.path)).unwrap_or(&job.file);
+        read::file(&job.file, &needles, |head, line| job.agent.origin(job.store, below, head, line))
+    });
+    for (at, seen) in seen {
         let job = changed[at];
         match seen {
             Ok(seen) => {
@@ -258,7 +272,7 @@ pub fn conversations(home: &Path, projects: &[PathBuf], cache: &mut Cache) -> Co
     let there: HashSet<&Path> = jobs.iter().map(|j| j.file.as_path()).collect();
     cache.files.retain(|file, _| there.contains(file.as_path()));
     out.leaks = leaks(&jobs, cache, &needles);
-    out
+    (out, jobs, needles)
 }
 
 /// What was seen in the files, put together by secret.
@@ -274,7 +288,7 @@ fn leaks(jobs: &[Job], cache: &Cache, needles: &Needles) -> Vec<Leak> {
         .map(|(identity, mut all)| {
             all.sort_by(|a, b| b.1.origin.day.cmp(&a.1.origin.day).then_with(|| a.0.file.cmp(&b.0.file)));
             let known = needles.known(identity);
-            let (job, seen) = all[0];
+            let (_, seen) = all[0];
             // By its form if it has one, else by what the file calls it.
             let form = all.iter().find(|(_, s)| !s.form.is_empty()).map(|(_, s)| *s);
             let kind = form.map_or_else(|| known.map_or(seen.kind, |k| k.kind), |s| s.kind);
@@ -288,13 +302,15 @@ fn leaks(jobs: &[Job], cache: &Cache, needles: &Needles) -> Vec<Leak> {
             let id = match known {
                 _ if hint.chars().last().is_some_and(|c| c != '…') => id("conversation", Path::new(&hint), &title, 0),
                 Some(k) => id("conversation", Path::new(&k.id), "", 0),
-                None => id("conversation", &job.file, &title, seen.line),
+                // Where it was said first, which stays when it is said again.
+                None => all.last().map(|(j, s)| id("conversation", &j.file, &title, s.line)).unwrap_or_default(),
             };
             let conversations: HashSet<_> = all
                 .iter()
                 .map(|(j, s)| s.origin.conversation.as_deref().map_or_else(|| j.file.as_os_str().to_owned(), Into::into))
                 .collect();
             Leak {
+                identity,
                 id,
                 title,
                 kind,

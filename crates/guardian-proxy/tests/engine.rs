@@ -482,6 +482,127 @@ async fn new_go_modules_are_refused_in_a_way_that_go_does_not_go_around() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_nuget_packages_are_refused_on_every_path() {
+    let s = setup().await;
+    let (api, cdn) = ("api.nuget.org", "globalcdn.nuget.org");
+    let flat = format!("{api}/v3-flatcontainer/a.b");
+    s.registry.put(&format!("{flat}/index.json"), &[], r#"{"versions":["1.0.0","2.0.0"]}"#);
+    let registration = format!("{api}/v3/registration5-gz-semver2/a.b/index.json");
+    let leaf =
+        |v: &str, age| format!(r#"{{"catalogEntry":{{"version":"{v}","published":"{}"}}}}"#, iso(now() - age).replace('Z', "+00:00"));
+    let pages = format!(r#"{{"count":1,"items":[{{"count":2,"items":[{},{}]}}]}}"#, leaf("1.0.0", 30 * DAY), leaf("2.0.0", DAY));
+    s.registry.put(&registration, &[], pages);
+    for (v, age) in [("1.0.0", 30 * DAY), ("2.0.0", DAY)] {
+        for path in [format!("{flat}/{v}/a.b.{v}.nupkg"), format!("{api}/packages/a.b.{v}.nupkg"), format!("{cdn}/packages/a.b.{v}.nupkg")]
+        {
+            s.registry.put(&path, &[("last-modified", http_date(now() - age))], format!("nupkg {v}"));
+        }
+        s.registry.put(&format!("{cdn}/v3-flatcontainer/a.b/{v}/a.b.{v}.nupkg"), &[("last-modified", http_date(now() - age))], "");
+    }
+    assert_eq!(get(&s.client, &format!("{flat}/index.json"), &[]).await.2.unwrap(), r#"{"versions":["1.0.0"]}"#);
+    let details = String::from_utf8(get(&s.client, &registration, &[]).await.2.unwrap().to_vec()).unwrap();
+    assert!(details.contains(r#""version":"1.0.0""#) && !details.contains("2.0.0"), "{details}");
+    assert_eq!(get(&s.client, &format!("{flat}/1.0.0/a.b.1.0.0.nupkg"), &[]).await.2.unwrap(), "nupkg 1.0.0");
+    for new in
+        [format!("{flat}/2.0.0/a.b.2.0.0.nupkg"), format!("{api}/packages/a.b.2.0.0.nupkg"), format!("{cdn}/packages/a.b.2.0.0.nupkg")]
+    {
+        assert_eq!(get(&s.client, &new, &[]).await.0, StatusCode::FORBIDDEN, "{new}");
+    }
+    assert_eq!(get(&s.client, &format!("{cdn}/packages/a.b.1.0.0.nupkg"), &[]).await.0, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_dart_packages_are_refused_under_both_names() {
+    let s = setup().await;
+    let version = |v: &str, age| format!(r#"{{"version":"{v}","published":"{}"}}"#, iso(now() - age));
+    let listing = format!(r#"{{"name":"a","versions":[{},{}]}}"#, version("1.0.0", 30 * DAY), version("2.0.0", DAY));
+    s.registry.put("pub.dev/api/packages/a", &[], listing);
+    s.registry.put("pub.dev/api/archives/a-1.0.0.tar.gz", &[], "tar 1.0.0");
+    s.registry.put("pub.dev/api/archives/a-2.0.0.tar.gz", &[], "tar 2.0.0");
+    let moved = [("status", "303".to_owned()), ("location", "/api/archives/a-2.0.0.tar.gz".to_owned())];
+    s.registry.put("pub.dev/packages/a/versions/2.0.0.tar.gz", &moved, "");
+    for host in ["pub.dev", "pub.dartlang.org"] {
+        let list = String::from_utf8(get(&s.client, &format!("{host}/api/packages/a"), &[]).await.2.unwrap().to_vec()).unwrap();
+        assert!(list.contains("1.0.0") && !list.contains("2.0.0"), "{list}");
+        assert_eq!(get(&s.client, &format!("{host}/api/archives/a-1.0.0.tar.gz"), &[]).await.2.unwrap(), "tar 1.0.0");
+        for new in [format!("{host}/api/archives/a-2.0.0.tar.gz"), format!("{host}/packages/a/versions/2.0.0.tar.gz")] {
+            assert_eq!(get(&s.client, &new, &[]).await.0, StatusCode::FORBIDDEN, "{new}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_r_packages_wait_only_when_asked_to() {
+    let s = setup().await;
+    let file = |host: &str, v: &str| format!("{host}/src/contrib/a_{v}.tar.gz");
+    for host in ["cloud.r-project.org", "cran.rstudio.com"] {
+        s.registry.put(&file(host, "2.0"), &[("last-modified", http_date(now() - DAY))], "tar 2.0");
+    }
+    for host in ["cloud.r-project.org", "cran.rstudio.com"] {
+        assert_eq!(get(&s.client, &file(host, "2.0"), &[]).await.2.unwrap(), "tar 2.0", "CRAN has nothing to fall back to");
+    }
+    s.store.set("wait:cran", 1).unwrap();
+    assert_eq!(get(&s.client, &file("cloud.r-project.org", "2.0"), &[]).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_hex_archives_are_refused_and_the_signed_list_is_left_alone() {
+    let s = setup().await;
+    s.registry.put("repo.hex.pm/packages/a", &[], "signed list");
+    for (path, age) in [("tarballs/a-1.0.0", 30 * DAY), ("tarballs/a-2.0.0", DAY), ("repos/hexpm/tarballs/a-2.0.0", DAY)] {
+        s.registry.put(&format!("repo.hex.pm/{path}.tar"), &[("last-modified", http_date(now() - age))], "tar");
+    }
+    assert_eq!(get(&s.client, "repo.hex.pm/packages/a", &[]).await.2.unwrap(), "signed list");
+    assert_eq!(get(&s.client, "repo.hex.pm/tarballs/a-1.0.0.tar", &[]).await.0, StatusCode::OK);
+    for new in ["repo.hex.pm/tarballs/a-2.0.0.tar", "repo.hex.pm/repos/hexpm/tarballs/a-2.0.0.tar"] {
+        assert_eq!(get(&s.client, new, &[]).await.0, StatusCode::FORBIDDEN, "{new}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_haskell_packages_are_refused_on_every_path_and_casa_is_closed() {
+    let s = setup().await;
+    let host = "hackage.haskell.org";
+    for (id, age) in [("a-1.0", 30 * DAY), ("a-2.0", DAY)] {
+        let real = format!("/package/{id}/{id}.tar.gz");
+        for h in [host, "hackage-content.haskell.org"] {
+            s.registry.put(&format!("{h}{real}"), &[("last-modified", http_date(now() - age))], "tar");
+        }
+        let moved = [("status", "301".to_owned()), ("location", real)];
+        s.registry.put(&format!("{host}/package/{id}.tar.gz"), &moved, "");
+    }
+    assert_eq!(get(&s.client, &format!("{host}/package/a-1.0.tar.gz"), &[]).await.0, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(get(&s.client, &format!("{host}/package/a-1.0/a-1.0.tar.gz"), &[]).await.0, StatusCode::OK);
+    for new in ["package/a-2.0.tar.gz", "package/a-2.0/a-2.0.tar.gz"] {
+        assert_eq!(get(&s.client, &format!("{host}/{new}"), &[]).await.0, StatusCode::FORBIDDEN, "{new}");
+    }
+    let content = "hackage-content.haskell.org/package/a-2.0/a-2.0.tar.gz";
+    assert_eq!(get(&s.client, content, &[]).await.0, StatusCode::FORBIDDEN);
+    s.registry.put("casa.stackage.org/v1/pull", &[], "files");
+    // `stack` posts the checksums it wants, and only downloads are looked at otherwise.
+    for ask in [Request::post("https://casa.stackage.org/v1/pull"), Request::get("https://casa.stackage.org//v1/pull")] {
+        let answer = s.client.send(ask.body(Body::Empty).unwrap()).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    }
+    assert!(events(&s.store).iter().all(|(package, ..)| package == "a"), "stack goes another way, so nobody is told");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_php_versions_are_left_out_of_the_list_that_composer_reads() {
+    let s = setup().await;
+    let entry = |v: &str, age| format!(r#""version":"{v}","published-time":"{}""#, iso(now() - age).replace('Z', "+00:00"));
+    let list = format!(
+        r#"{{"minified":"composer/2.0","packages":{{"a/b":[{{"name":"a/b",{}}},{{{}}}]}}}}"#,
+        entry("2.0.0", DAY),
+        entry("1.0.0", 30 * DAY)
+    );
+    s.registry.put("repo.packagist.org/p2/a/b.json", &[], list);
+    let seen = String::from_utf8(get(&s.client, "repo.packagist.org/p2/a/b.json", &[]).await.2.unwrap().to_vec()).unwrap();
+    // The name stood in the entry that was left out, and the next one built on it.
+    assert!(seen.contains(r#""name":"a/b""#) && seen.contains("1.0.0") && !seen.contains("2.0.0"), "{seen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn maven_dates_come_from_the_pom() {
     let s = setup().await;
     let base = "repo.maven.apache.org/maven2/org/x/lib";
