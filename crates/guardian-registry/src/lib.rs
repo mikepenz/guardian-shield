@@ -7,6 +7,7 @@
 
 mod address;
 mod cargo;
+mod cran;
 mod dart;
 mod go;
 mod homebrew;
@@ -474,6 +475,7 @@ pub static ALL: &[&dyn Ecosystem] = &[
     &go::Go,
     &nuget::NuGet,
     &dart::Dart,
+    &cran::Cran,
     &homebrew::Homebrew,
     &ruby::Ruby,
     &swift::Swift,

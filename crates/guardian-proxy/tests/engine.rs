@@ -503,6 +503,20 @@ async fn new_dart_packages_are_refused_under_both_names() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_r_packages_wait_only_when_asked_to() {
+    let s = setup().await;
+    let file = |host: &str, v: &str| format!("{host}/src/contrib/a_{v}.tar.gz");
+    for host in ["cloud.r-project.org", "cran.rstudio.com"] {
+        s.registry.put(&file(host, "2.0"), &[("last-modified", http_date(now() - DAY))], "tar 2.0");
+    }
+    for host in ["cloud.r-project.org", "cran.rstudio.com"] {
+        assert_eq!(get(&s.client, &file(host, "2.0"), &[]).await.2.unwrap(), "tar 2.0", "CRAN has nothing to fall back to");
+    }
+    s.store.set("wait:cran", 1).unwrap();
+    assert_eq!(get(&s.client, &file("cloud.r-project.org", "2.0"), &[]).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn maven_dates_come_from_the_pom() {
     let s = setup().await;
     let base = "repo.maven.apache.org/maven2/org/x/lib";

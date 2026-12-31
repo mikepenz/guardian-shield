@@ -1,6 +1,6 @@
 ---
 name: guardian-shield
-description: Work with Guardian Shield, which checks every npm, PyPI, Cargo, Go, NuGet, Dart and Maven/Gradle download on this Mac. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret, and for installs inside Apple containers.
+description: Work with Guardian Shield, which checks every npm, PyPI, Cargo, Go, NuGet, Dart, R and Maven/Gradle download on this Mac. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret, and for installs inside Apple containers.
 ---
 
 # Guardian Shield
@@ -9,7 +9,7 @@ Package downloads on this Mac go through Guardian Shield. It blocks known malwar
 
 The command is `guardian`. If it is not found, use `/Library/GuardianShield/bin/guardian`. Every command that answers a question takes `--json`. If tools of an MCP server called `guardian` are available, they give the same answers.
 
-Ecosystems are `npm`, `pypi`, `cargo`, `go`, `nuget`, `pub` (Dart and Flutter) and `maven`. Gradle uses `maven`, with packages named `group:artifact`. Go modules are named by their path, and versions start with `v`.
+Ecosystems are `npm`, `pypi`, `cargo`, `go`, `nuget`, `pub` (Dart and Flutter), `cran` (R) and `maven`. Gradle uses `maven`, with packages named `group:artifact`. Go modules are named by their path, and versions start with `v`.
 
 ## An install was refused
 
