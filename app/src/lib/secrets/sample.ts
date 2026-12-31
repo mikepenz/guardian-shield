@@ -1,6 +1,6 @@
 // Invented findings for the preview build: seven mixed ones, or ?state=secrets-many, -one, -none, -unread, -error,
 // -moved (the first one is gone at the second look) and -slow (the answer takes a minute).
-import type { Secret, SecretFinding, SecretStep, Secrets, Vault } from '../api';
+import type { Conversations, Leak, Secret, SecretFinding, SecretStep, Secrets, Vault } from '../api';
 
 const HOME = '/Users/me', PROJECTS = `${HOME}/Development/`;
 
@@ -55,4 +55,20 @@ export function secrets(state: string | null): Secrets | Promise<Secrets> {
     : state === 'secrets-unread' ? MIXED.slice(3, 5) : state === 'secrets-moved' && looks++ ? MIXED.slice(1) : MIXED;
   const answer = { findings, unread, projects: state === 'secrets-many' ? 12 : 4 };
   return state === 'secrets-slow' ? new Promise((r) => setTimeout(() => r(answer), 60_000)) : answer;
+}
+
+const leak = (id: string, title: string, kind: SecretFinding['kind'], severity: SecretFinding['severity'], hint: string, conversations: number, times: number, still_in: Leak['still_in'] = null): Leak => ({
+  id, title, kind, hint, severity, conversations, times, still_in,
+  spots: Array.from({ length: Math.min(conversations, 3) }, (_, i) => ({ agent: 'Claude Code', file: `${HOME}/.claude/projects/-Users-me-Development-harbor-web/5f0c2a9e-${i}.jsonl`, line: 41 + i * 7, folder: `${PROJECTS}harbor-web`, day: `2026-12-${28 - i * 5}` })),
+});
+
+/** What ?state=secrets-none, -error and -unread say for the files holds here too. */
+export function conversations(state: string | null): Conversations {
+  if (state === 'secrets-error') throw 'the home folder could not be read';
+  const leaks = state === 'secrets-none' ? [] : [
+    leak('a', 'GitHub token', 'token', 'high', 'ghp_…x7Qa', 4, 11, { file: `${PROJECTS}harbor-web/.env`, line: 2, key: 'GITHUB_TOKEN' }),
+    leak('b', 'Anthropic key', 'token', 'high', 'sk-ant-…9fLm', 1, 2),
+    leak('c', '.env file password', 'password', 'medium', '…', 2, 3, { file: `${PROJECTS}harbor-web/.env`, line: 8, key: 'DATABASE_PASSWORD' }),
+  ];
+  return { leaks, unread: state === 'secrets-unread' ? [{ file: `${HOME}/.claude/history.jsonl`, why: 'Permission denied (os error 13)' }] : [], files: 6279, read: 6279 };
 }

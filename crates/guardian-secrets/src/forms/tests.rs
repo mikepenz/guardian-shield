@@ -352,3 +352,14 @@ fn private_keys_are_found_in_every_shape() {
         assert!(found[0].secret.starts_with(first), "{text}: {}", found[0].secret);
     }
 }
+
+#[test]
+fn encoded_data_holds_no_token() {
+    let token = format!("{}{}", concat!("1", "//"), "Qz7vK9mWp2Rt4Yb8Nc3Hd6Jf1Ls5Xg0TeVw3nP8kZ");
+    let data = "aB3+dE/f".repeat(20);
+    assert!(find(&format!("{data}/{token}")).is_empty());
+    assert!(find(&format!("{data}+{token}")).is_empty());
+    // After a path or on its own it still is one.
+    assert_eq!(find(&format!("https://a.example.org/b/{token}")).len(), 1);
+    assert_eq!(find(&format!("{data} {token}")).len(), 1);
+}

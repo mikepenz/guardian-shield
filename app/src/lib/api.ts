@@ -146,6 +146,16 @@ export interface SecretStep { text: string; copy: string | null }
 export interface Secret { finding: SecretFinding; plan: Record<Vault, SecretStep[]> }
 export interface Secrets { findings: Secret[]; unread: { file: string; why: string }[]; projects: number }
 
+/** A secret that is in conversations with AI agents, told once however often it was said. */
+export interface Leak {
+  id: string; title: string; kind: SecretFinding['kind']; hint: string; severity: SecretFinding['severity'];
+  conversations: number; times: number;
+  /** The newest first, not necessarily all. */
+  spots: { agent: string; file: string; line: number; folder: string | null; day: string | null }[];
+  still_in: { file: string; line: number; key: string } | null;
+}
+export interface Conversations { leaks: Leak[]; unread: Secrets['unread']; files: number; read: number }
+
 /** A repository that the person owns. */
 export interface GitHubRepository { name: string; private: boolean; fork: boolean; archived: boolean; pushed: string }
 /** One check of a repository. `command` changes it and is for the person to run. `manual` is what GitHub tells nothing about. */

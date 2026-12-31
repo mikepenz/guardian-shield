@@ -16,7 +16,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{
-        Mutex, OnceLock,
+        LazyLock, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::{Duration, Instant, SystemTime},
@@ -66,6 +66,7 @@ fn main() {
             open_pane,
             report,
             secrets,
+            conversation_secrets,
             github_repositories,
             github_audit,
             claude::send_to_claude,
@@ -637,13 +638,11 @@ async fn report() -> Result<String> {
     Ok(report::text(&setup_state().await?, &logs()?.join("app.log")).await)
 }
 
-/// Secrets in plain text, and how to move each into a password manager. Only when a person asks for it.
-/// Neither the service nor agents get this list: it says where to look.
-#[tauri::command]
-async fn secrets() -> Result<Value> {
+/// The folders of the known projects that are still there.
+async fn project_folders() -> Vec<PathBuf> {
     // Without the service, the usual places are still worth a look.
     let projects = service::ask(json!({ "command": "projects" })).await;
-    let folders: Vec<PathBuf> = projects
+    projects
         .as_ref()
         .ok()
         .and_then(Value::as_array)
@@ -653,7 +652,29 @@ async fn secrets() -> Result<Value> {
         .filter_map(|p| p["path"].as_str())
         .filter(|p| p.starts_with('/'))
         .map(PathBuf::from)
-        .collect();
+        .collect()
+}
+
+/// Secrets that ended up in conversations with AI agents. Like the list of secrets in files, only when a person asks,
+/// and neither the service nor agents get it. What is kept for the next look holds no secret.
+#[tauri::command]
+async fn conversation_secrets() -> Result<Value> {
+    static SEEN: LazyLock<Mutex<guardian_secrets::Cache>> = LazyLock::new(Mutex::default);
+    let folders = project_folders().await;
+    let home = home()?;
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        // A look that failed half way left nothing wrong behind.
+        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        guardian_secrets::conversations(&home, &folders, &mut seen)
+    });
+    serde_json::to_value(found.await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// Secrets in plain text, and how to move each into a password manager. Only when a person asks for it.
+/// Neither the service nor agents get this list: it says where to look.
+#[tauri::command]
+async fn secrets() -> Result<Value> {
+    let folders = project_folders().await;
     let home = home()?;
     let (count, report) = (
         folders.len(),

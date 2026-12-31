@@ -14,6 +14,14 @@ export function hidden(): string[] {
   } catch { return []; }
 }
 export const rememberHidden = (ids: string[]) => set('secrets-hidden', JSON.stringify(ids));
+/** The same for what was found in conversations. */
+export function hiddenLeaks(): string[] {
+  try {
+    const all: unknown = JSON.parse(get('secrets-hidden-leaks') ?? '[]');
+    return Array.isArray(all) ? all.filter((id) => typeof id === 'string') : [];
+  } catch { return []; }
+}
+export const rememberHiddenLeaks = (ids: string[]) => set('secrets-hidden-leaks', JSON.stringify(ids));
 /** The check before commits is offered once. */
 export const offered = () => get('commits-offer') === 'done';
 export const rememberOffer = () => set('commits-offer', 'done');

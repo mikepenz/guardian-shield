@@ -54,6 +54,8 @@ pub struct Hit {
     pub more_lines: usize,
     /// Told by the form of the secret alone.
     pub by_form: bool,
+    /// Only for finding copies of it, see [`crate::known`].
+    pub secret: Option<String>,
 }
 
 impl Hit {
@@ -65,11 +67,12 @@ impl Hit {
             hint: values::hint(secret),
             more_lines: secret.matches('\n').count(),
             by_form: false,
+            secret: Some(secret.to_owned()),
         }
     }
     /// One that no name told. It goes by the name of its form, and `prefix` is the public start of such a token.
     pub fn formed(line: usize, form: &str, kind: Kind, prefix: &str) -> Self {
-        Self { line, key: form.into(), kind, hint: format!("{prefix}…"), more_lines: 0, by_form: true }
+        Self { line, key: form.into(), kind, hint: format!("{prefix}…"), more_lines: 0, by_form: true, secret: None }
     }
 }
 

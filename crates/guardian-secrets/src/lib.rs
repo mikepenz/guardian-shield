@@ -2,12 +2,16 @@
 //! Only reads files, never changes one or runs a program.
 //!
 //! Every kind of place has a file of its own in `sources`. To add one, write that file and name it in `ALL`.
-//! A secret never leaves the function that found it: what is kept of it is a masked hint.
+//! Nothing that comes out of this crate holds a secret: what is kept of one is a masked hint. Only the look through
+//! `conversations` with AI agents holds the values found in files, in memory, to find their copies.
 
+mod conversations;
+pub mod engine;
 mod files;
 mod formed;
 pub mod forms;
 mod keys;
+mod known;
 pub mod named;
 mod parse;
 mod plan;
@@ -16,9 +20,11 @@ mod sources;
 mod tests;
 mod values;
 
+pub use conversations::{Cache, Conversations, Leak, Spot, StillIn, conversations};
 pub use plan::{Plan, Step, plan};
 pub use sources::is_env_file;
 
+use known::Known;
 use serde::Serialize;
 use sources::{ALL, Place, Source};
 use std::{
@@ -114,6 +120,7 @@ pub fn read_any(text: &str) {
         hits.extend(formed::hits(text, &hits));
         source.includes(Path::new("/home"), text);
     }
+    conversations::read_any(text);
 }
 
 /// Files that others load, per place that names them.
@@ -121,6 +128,17 @@ const MOST_INCLUDED: usize = 64;
 
 /// Looks through the known places below `home` and in the `projects` folders.
 pub fn scan(home: &Path, projects: &[PathBuf]) -> Report {
+    look_through(home, projects, &mut Vec::new())
+}
+
+/// The secrets of those places, values and all.
+fn known(home: &Path, projects: &[PathBuf]) -> Vec<Known> {
+    let mut known = Vec::new();
+    look_through(home, projects, &mut known);
+    known
+}
+
+fn look_through(home: &Path, projects: &[PathBuf], known: &mut Vec<Known>) -> Report {
     let mut report = Report::default();
     let in_projects = |name: &str| ALL.iter().flat_map(|s| s.places()).any(|p| matches!(p, Place::InProjects(wanted) if wanted(name)));
     let walked = files::walk(projects, in_projects, &mut report.unread);
@@ -146,7 +164,7 @@ pub fn scan(home: &Path, projects: &[PathBuf]) -> Report {
             if !read.insert(file.clone()) {
                 continue;
             }
-            for next in look(source, home, file, in_project, &mut report) {
+            for next in look(source, home, file, in_project, &mut report, known) {
                 if included < MOST_INCLUDED {
                     included += 1;
                     open.push_back((next, in_project));
@@ -159,7 +177,7 @@ pub fn scan(home: &Path, projects: &[PathBuf]) -> Report {
 }
 
 /// What a file holds, and the files that it loads.
-fn look(source: &dyn Source, home: &Path, file: PathBuf, in_project: bool, report: &mut Report) -> Vec<PathBuf> {
+fn look(source: &dyn Source, home: &Path, file: PathBuf, in_project: bool, report: &mut Report, known: &mut Vec<Known>) -> Vec<PathBuf> {
     let read = match files::read(&file, source.limit()) {
         Ok(None) => return Vec::new(),
         Ok(Some(read)) => read,
@@ -194,6 +212,9 @@ fn look(source: &dyn Source, home: &Path, file: PathBuf, in_project: bool, repor
             in_project,
             by_form: hit.by_form,
         });
+        if let (Some(value), Some(finding)) = (hit.secret, report.findings.last()) {
+            known.push(Known::new(finding, value));
+        }
     }
     source.includes(home, &read.text)
 }

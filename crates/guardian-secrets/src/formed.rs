@@ -2,41 +2,31 @@
 //! in an alias, a command, a header or a comment.
 
 use crate::{
-    Finding, Kind, forms, keys,
+    Finding,
+    engine::{self, Forms},
     plan::{Step, Vault},
     sources::Hit,
 };
 use std::collections::HashSet;
-
-fn kind(form: &str) -> Kind {
-    match form {
-        "private key" | "age secret key" => Kind::PrivateKey,
-        "password in an address" => Kind::Password,
-        "signed web token" => Kind::SessionToken,
-        form if form.ends_with("access key") => Kind::AccessKey,
-        _ => Kind::Token,
-    }
-}
 
 /// Those on lines that `told` does not cover. A secret that stands in the file twice is told once.
 pub fn hits(text: &str, told: &[Hit]) -> Vec<Hit> {
     let covered: HashSet<usize> = told.iter().flat_map(|h| h.line..=h.line + h.more_lines).collect();
     let mut matches = Vec::new();
     let (mut line, mut at) = (1, 0);
-    for m in forms::find(text) {
-        line += text.get(at..m.at).map_or(0, |t| t.bytes().filter(|&b| b == b'\n').count());
-        at = m.at;
-        if m.kind == "private key" && !text.get(m.at..).is_some_and(keys::is_open_in) {
-            continue;
-        }
-        matches.push((line, m));
+    for found in engine::detect(text, &[&Forms { locked_keys: false }]) {
+        line += text.get(at..found.at).map_or(0, |t| t.bytes().filter(|&b| b == b'\n').count());
+        at = found.at;
+        matches.push((line, found));
     }
     // What the source told, also where it stands a second time.
-    let mut seen: HashSet<&str> = matches.iter().filter(|(line, _)| covered.contains(line)).map(|(_, m)| m.secret.as_str()).collect();
+    let mut seen: HashSet<&str> = matches.iter().filter(|(line, _)| covered.contains(line)).map(|(_, d)| d.secret.as_str()).collect();
     let mut hits = Vec::new();
-    for (line, m) in &matches {
-        if !covered.contains(line) && seen.insert(&m.secret) {
-            hits.push(Hit::formed(*line, m.kind, kind(m.kind), m.prefix));
+    for (line, found) in &matches {
+        if !covered.contains(line) && seen.insert(&found.secret) {
+            // Only the public start of the token: these lie in files, where the line says which one it is.
+            let prefix = found.hint.split('…').next().unwrap_or_default();
+            hits.push(Hit { secret: Some(found.secret.clone()), ..Hit::formed(*line, found.label, found.kind, prefix) });
         }
     }
     hits
