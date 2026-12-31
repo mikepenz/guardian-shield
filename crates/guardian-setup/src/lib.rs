@@ -48,6 +48,12 @@ pub(crate) const JAVA_BLOCK: block::Block = block::Block {
     start: "# Guardian Shield Java: start (added so every Java program trusts the local certificate)",
     end: "# Guardian Shield Java: end",
 };
+/// The one of the Hex client of Elixir, in the same shell profile too.
+pub(crate) const HEX_BLOCK: block::Block =
+    block::Block { start: "# Guardian Shield Hex: start (added so mix trusts the local certificate)", end: "# Guardian Shield Hex: end" };
+/// Erlang files take another mark for comments.
+const ERLANG_BLOCK: block::Block =
+    block::Block { start: "% Guardian Shield: start (added so this tool trusts the local certificate)", end: "% Guardian Shield: end" };
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
@@ -196,6 +202,41 @@ fn rules(shell: &str) -> Vec<Rule> {
             others: &[],
             lines: |_, _| vec!["system-certs = true".into()],
         },
+        // Elixir's Hex brings its own list of certificates and reads no other one, so this is the list with the public ones.
+        Rule {
+            name: "Elixir",
+            block: &HEX_BLOCK,
+            signs: &[".hex", ".mix", ".asdf/installs/elixir", ".local/share/mise/installs/elixir"],
+            file: profile,
+            instead: None,
+            elsewhere: None,
+            unmarked: &[],
+            section: None,
+            top: false,
+            conflicts: &["HEX_CACERTS_PATH", "cacerts_path"],
+            others: &[".hex/hex.config", ".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"],
+            lines: |dir, _| {
+                let list = dir.join(TRUST).join(BUNDLE);
+                let list = list.display();
+                // Never a list that is not there.
+                vec![format!("if [ -f \"{list}\" ]; then export HEX_CACERTS_PATH=\"{list}\"; fi")]
+            },
+        },
+        // Before Erlang 28, `rebar3` sees only the certificates that Apple ships.
+        Rule {
+            name: "rebar3",
+            block: &ERLANG_BLOCK,
+            signs: &[".config/rebar3", ".cache/rebar3"],
+            file: ".config/rebar3/rebar.config",
+            instead: None,
+            elsewhere: None,
+            unmarked: &[],
+            section: None,
+            top: false,
+            conflicts: &["ssl_cacerts_path"],
+            others: &[],
+            lines: |dir, _| vec![format!("{{ssl_cacerts_path, \"{}\"}}.", dir.join(TRUST).join(BUNDLE).display())],
+        },
         // RubyGems reads this, and Bundler does too unless it has a setting of its own. RubyGems adds the file to its
         // certificates, Bundler reads nothing else, so it is the list with the public ones.
         Rule {
@@ -239,6 +280,7 @@ pub fn container_arguments(folder: &Path, args: &[String]) -> Vec<String> {
         ("CARGO_HTTP_CAINFO", bundle.clone()),
         ("SSL_CERT_FILE", bundle.clone()),
         ("PIP_CERT", bundle.clone()),
+        ("HEX_CACERTS_PATH", bundle.clone()),
         ("REQUESTS_CA_BUNDLE", bundle),
     ] {
         out.extend(["-e".into(), format!("{name}={value}")]);
@@ -321,7 +363,7 @@ fn without_block(r: &Rule, text: &str) -> Option<String> {
 fn conflict(r: &Rule, text: &str) -> Option<String> {
     let sets =
         |line: &str| r.conflicts.iter().any(|c| c.strip_prefix('^').map_or_else(|| line.contains(c), |start| line.starts_with(start)));
-    text.lines().map(str::trim).filter(|l| !l.starts_with(['#', ';'])).find(|l| sets(l)).map(str::to_owned)
+    text.lines().map(str::trim).filter(|l| !l.starts_with(['#', ';', '%'])).find(|l| sets(l)).map(str::to_owned)
 }
 
 /// Makes the change that was shown. Fails if the file is different by now.
@@ -467,6 +509,32 @@ mod tests {
         assert!(run.ends_with(&["--rm", "node:lts", "npm", "ci"].map(String::from)));
         assert_eq!(args(&["ls", "-a"]), ["ls", "-a"]);
         assert_eq!(args(&[]), [""; 0]);
+    }
+
+    #[test]
+    fn elixir_and_erlang_tools_are_told_where_the_certificates_are() {
+        const REBAR: &str = ".config/rebar3/rebar.config";
+        let dir = home(&[(REBAR, "% mine\n{plugins, []}.\n"), (".hex/hex.config", "")]);
+        connect(dir.path(), "/bin/zsh", Path::new("/t"), None, None).unwrap();
+        let rebar = fs::read_to_string(dir.path().join(REBAR)).unwrap();
+        assert!(
+            rebar.starts_with("% mine\n{plugins, []}.\n%") && rebar.contains("\n{ssl_cacerts_path, \"/t/trust/bundle.pem\"}.\n%"),
+            "{rebar}"
+        );
+        let profile = fs::read_to_string(dir.path().join(".zshenv")).unwrap();
+        assert!(profile.contains("export HEX_CACERTS_PATH=\"/t/trust/bundle.pem\""), "{profile}");
+        assert!(setup(dir.path()).iter().filter(|t| ["Elixir", "rebar3"].contains(&t.name)).all(|t| t.state == State::Ready));
+        undo(dir.path(), None).unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join(REBAR)).unwrap(), "% mine\n{plugins, []}.\n");
+
+        let own = home(&[
+            (REBAR, "{ssl_cacerts_path, \"/company.pem\"}.\n"),
+            (".zshrc", "export HEX_CACERTS_PATH=/company.pem\n"),
+            (".mix/x", ""),
+        ]);
+        for tool in setup(own.path()).iter().filter(|t| ["Elixir", "rebar3"].contains(&t.name)) {
+            assert!(matches!(tool.state, State::Conflict(_)), "{tool:?}");
+        }
     }
 
     #[test]

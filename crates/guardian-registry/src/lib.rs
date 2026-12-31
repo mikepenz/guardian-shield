@@ -10,6 +10,7 @@ mod cargo;
 mod cran;
 mod dart;
 mod go;
+mod hex;
 mod homebrew;
 mod json;
 mod maven;
@@ -476,6 +477,7 @@ pub static ALL: &[&dyn Ecosystem] = &[
     &nuget::NuGet,
     &dart::Dart,
     &cran::Cran,
+    &hex::Hex,
     &homebrew::Homebrew,
     &ruby::Ruby,
     &swift::Swift,

@@ -1,10 +1,12 @@
-//! The certificate for Node and Java programs that are started from the Dock or by another app, such as editors. They do
+//! The certificate for Node, Java and Elixir programs that are started from the Dock or by another app, such as editors. They do
 //! not read the shell profile, so macOS gives them the variables. They go away with the login session, so the app sets
 //! them each time.
 
-use super::{BLOCK, CERTIFICATE, JAVA, JAVA_BLOCK, TRUST_STORE, block::Block, read};
+use super::{BLOCK, CERTIFICATE, HEX_BLOCK, JAVA, JAVA_BLOCK, TRUST_STORE, block::Block, read};
 use std::{io, path::Path, process::Command};
 
+/// The list with all certificates, below the folder of the service.
+const BUNDLE_IN_FOLDER: &str = "trust/bundle.pem";
 const PROFILES: [&str; 2] = [".zshenv", ".bash_profile"];
 
 /// One variable, which is there while its block is in the shell profile.
@@ -16,9 +18,10 @@ struct Variable {
     value: fn(&str) -> String,
 }
 
-const VARIABLES: [Variable; 2] = [
+const VARIABLES: [Variable; 3] = [
     Variable { name: "NODE_EXTRA_CA_CERTS", block: &BLOCK, file: CERTIFICATE, value: str::to_owned },
     Variable { name: "JAVA_TOOL_OPTIONS", block: &JAVA_BLOCK, file: JAVA, value: |list| format!("-D{TRUST_STORE}={list}") },
+    Variable { name: "HEX_CACERTS_PATH", block: &HEX_BLOCK, file: BUNDLE_IN_FOLDER, value: str::to_owned },
 ];
 
 /// Asks macOS for the variables of the login session.
@@ -99,5 +102,14 @@ mod tests {
         assert_eq!(run(), company);
         connect();
         assert_eq!(run(), company);
+
+        // Elixir's tools get the list with all certificates.
+        fs::create_dir(home.path().join(".hex")).unwrap();
+        let bundle = folder.path().join(BUNDLE_IN_FOLDER);
+        fs::create_dir(bundle.parent().unwrap()).unwrap();
+        fs::write(&bundle, "").unwrap();
+        connect();
+        run();
+        assert_eq!(set.borrow().get("HEX_CACERTS_PATH"), Some(&bundle.display().to_string()));
     }
 }

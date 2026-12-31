@@ -15,6 +15,7 @@ enum Registries {
         "api.nuget.org", "globalcdn.nuget.org",
         "pub.dev", "pub.dartlang.org",
         "cloud.r-project.org", "cran.r-project.org", "cran.rstudio.com",
+        "repo.hex.pm",
     ]
     static let socketPath = "/Library/GuardianShield/extension.sock"
     static let daemonIdentifier = "com.mikepenz.guardianshield.daemon"

@@ -517,6 +517,20 @@ async fn new_r_packages_wait_only_when_asked_to() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_hex_archives_are_refused_and_the_signed_list_is_left_alone() {
+    let s = setup().await;
+    s.registry.put("repo.hex.pm/packages/a", &[], "signed list");
+    for (path, age) in [("tarballs/a-1.0.0", 30 * DAY), ("tarballs/a-2.0.0", DAY), ("repos/hexpm/tarballs/a-2.0.0", DAY)] {
+        s.registry.put(&format!("repo.hex.pm/{path}.tar"), &[("last-modified", http_date(now() - age))], "tar");
+    }
+    assert_eq!(get(&s.client, "repo.hex.pm/packages/a", &[]).await.2.unwrap(), "signed list");
+    assert_eq!(get(&s.client, "repo.hex.pm/tarballs/a-1.0.0.tar", &[]).await.0, StatusCode::OK);
+    for new in ["repo.hex.pm/tarballs/a-2.0.0.tar", "repo.hex.pm/repos/hexpm/tarballs/a-2.0.0.tar"] {
+        assert_eq!(get(&s.client, new, &[]).await.0, StatusCode::FORBIDDEN, "{new}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn maven_dates_come_from_the_pom() {
     let s = setup().await;
     let base = "repo.maven.apache.org/maven2/org/x/lib";
