@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-format"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "guardian-fuzz"
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-github"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "guardian-posture",
@@ -274,7 +274,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-pgp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-posture"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "guardian-format",
  "serde",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-registry"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "guardian-format",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "guardian-secrets"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aho-corasick",
  "base64",
