@@ -1,5 +1,6 @@
 //! Secrets lying in plain text in a home folder, and how to move them into a password manager.
-//! Only reads files, never changes one or runs a program.
+//! Only reads files and runs no program. The one thing that changes files is taking a secret out of conversations with
+//! AI agents, which a person asks for.
 //!
 //! Every kind of place has a file of its own in `sources`. To add one, write that file and name it in `ALL`.
 //! Nothing that comes out of this crate holds a secret: what is kept of one is a masked hint. Only the look through
@@ -20,7 +21,7 @@ mod sources;
 mod tests;
 mod values;
 
-pub use conversations::{Cache, Conversations, Leak, Spot, StillIn, conversations};
+pub use conversations::{Cache, Conversations, Leak, Removed, Spot, StillIn, conversations, remove as remove_from_conversations};
 pub use plan::{Plan, Step, plan};
 pub use sources::is_env_file;
 

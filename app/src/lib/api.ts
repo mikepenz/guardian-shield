@@ -155,6 +155,8 @@ export interface Leak {
   still_in: { file: string; line: number; key: string } | null;
 }
 export interface Conversations { leaks: Leak[]; unread: Secrets['unread']; files: number; read: number }
+/** What taking a secret out of the conversations did. `left` says that it is still found somewhere. */
+export interface Removed { places: number; files: number; failed: Secrets['unread']; left: boolean }
 
 /** A repository that the person owns. */
 export interface GitHubRepository { name: string; private: boolean; fork: boolean; archived: boolean; pushed: string }
