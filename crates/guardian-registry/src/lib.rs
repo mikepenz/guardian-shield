@@ -10,6 +10,7 @@ mod cargo;
 mod composer;
 mod cran;
 mod dart;
+pub mod exploited;
 mod go;
 mod hackage;
 mod hex;

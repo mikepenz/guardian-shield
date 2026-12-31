@@ -5,15 +5,23 @@
 //! only on a Mac that uses the ecosystem, since it is large.
 //!
 //! OSV states no limit for these files but marks them as valid for an hour, so we never ask more often than that.
+//!
+//! The list of problems that are exploited right now comes from CISA, asked once a day.
 
 use crate::{Error, Upstream, body::Body, now};
 use bytes::Bytes;
+use flate2::read::GzDecoder;
 use guardian_core::{Store, advisory, advisory::Parsed, store::Alert};
-use guardian_registry::{ALL, Ecosystem};
+use guardian_registry::{ALL, Ecosystem, exploited};
 use http::{Request, StatusCode, header};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
-use std::{io::Write, path::Path, sync::Arc, time::Duration};
+use std::{
+    io::{Read, Write},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 pub const HOST: &str = "osv-vulnerabilities.storage.googleapis.com";
 /// Setting with the seconds between updates.
@@ -94,6 +102,10 @@ impl Sync {
             if let Err(e) = self.checksums(*eco).await {
                 failed = Some(format!("{}: {e}", eco.name()));
             }
+        }
+        // It only changes the order, so its failure does not hold up the rest.
+        if let Err(e) = self.exploited().await {
+            guardian_log::warn!("the list of exploited problems could not be updated: {e}");
         }
         let alerts = tokio::task::block_in_place(|| self.store.find_alerts(now()))?;
         match failed {
@@ -189,31 +201,56 @@ impl Sync {
         Ok(())
     }
 
+    /// Replaces the list of exploited problems, if it changed.
+    async fn exploited(&self) -> Result<(), Error> {
+        let keys = ["exploited_seen".to_owned(), "exploited_etag".to_owned()];
+        let known = !self.store.exploited()?.is_empty();
+        let Some(r) = self.ask_daily(exploited::URL, &keys, known).await? else { return Ok(()) };
+        if r.status() != StatusCode::NOT_MODIFIED {
+            if r.status() != StatusCode::OK {
+                return Err(format!("the list answered {}", r.status()).into());
+            }
+            let tag = etag(&r);
+            let packed = r.headers().get(header::CONTENT_ENCODING).is_some_and(|e| e == "gzip");
+            let body = Limited::new(r.into_body(), 32 << 20).collect().await?.to_bytes();
+            let all = exploited::parse(&unpack(&body, packed)?).ok_or("the list could not be read")?;
+            tokio::task::block_in_place(|| self.store.set_exploited(&all))?;
+            self.store.set_state(&keys[1], &tag)?;
+        }
+        self.store.set_state(&keys[0], &now().to_string())?;
+        Ok(())
+    }
+
     /// Asks at most once a day for a file that replaces what is known, and loads it if it changed. `keys` keep when it
     /// was asked for and which one is known. `complete` is false when it has to be read again anyway.
     async fn daily(&self, kind: Kind, eco: &dyn Ecosystem, url: &str, keys: &[String; 2], complete: bool) -> Result<Update, Error> {
+        let Some(r) = self.ask_daily(url, keys, complete).await? else { return Ok(Update::Unchanged) };
+        let update = if r.status() == StatusCode::NOT_MODIFIED {
+            Update::Unchanged
+        } else {
+            let tag = etag(&r);
+            self.replace(kind, eco, r).await?;
+            self.store.set_state(&keys[1], &tag)?;
+            Update::Complete
+        };
+        self.store.set_state(&keys[0], &now().to_string())?;
+        Ok(update)
+    }
+
+    /// The answer to such a question, or `None` if it was asked for less than a day ago.
+    async fn ask_daily(&self, url: &str, keys: &[String; 2], complete: bool) -> Result<Option<http::Response<Incoming>>, Error> {
         let [at_key, tag_key] = keys;
         let mut request = Request::get(url).header(header::ACCEPT_ENCODING, "gzip");
         if complete {
             let at = self.store.state(at_key)?.and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
             if (at..at + LIST_INTERVAL).contains(&now()) {
-                return Ok(Update::Unchanged);
+                return Ok(None);
             }
             if let Some(tag) = self.store.state(tag_key)?.filter(|t| !t.is_empty()) {
                 request = request.header(header::IF_NONE_MATCH, tag);
             }
         }
-        let r = self.upstream.send(request.body(Body::Empty)?).await?;
-        let update = if r.status() == StatusCode::NOT_MODIFIED {
-            Update::Unchanged
-        } else {
-            let tag = r.headers().get(header::ETAG).and_then(|e| e.to_str().ok()).unwrap_or_default().to_owned();
-            self.replace(kind, eco, r).await?;
-            self.store.set_state(tag_key, &tag)?;
-            Update::Complete
-        };
-        self.store.set_state(at_key, &now().to_string())?;
-        Ok(update)
+        Ok(Some(self.upstream.send(request.body(Body::Empty)?).await?))
     }
 
     async fn archive(&self, eco: &dyn Ecosystem) -> Result<(), Error> {
@@ -260,6 +297,20 @@ impl Sync {
         }
         Ok(())
     }
+}
+
+fn etag<B>(r: &http::Response<B>) -> String {
+    r.headers().get(header::ETAG).and_then(|e| e.to_str().ok()).unwrap_or_default().to_owned()
+}
+
+/// What the list says, within a limit, as a small packed file can stand for a huge one.
+fn unpack(body: &[u8], packed: bool) -> std::io::Result<Vec<u8>> {
+    if !packed {
+        return Ok(body.to_vec());
+    }
+    let mut out = Vec::new();
+    GzDecoder::new(body).take(64 << 20).read_to_end(&mut out)?;
+    Ok(out)
 }
 
 async fn record(upstream: &Upstream, url: &str, id: String) -> Result<Parsed, Error> {

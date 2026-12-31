@@ -14,17 +14,17 @@ use guardian_core::hold::{LONGEST, MINUTES};
 use guardian_core::store::PINNED;
 use guardian_core::{
     DAY, Reason, Store,
-    advisory::{Problem, problems, update_to},
+    advisory::{Problem, Severity, problems, update_to},
     policy::{Approval, Date, Trust},
     store::{ARCHIVED, RULES_FOR},
     store::{Download, Finding, Moved, Stamped, Waiting, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
-use guardian_registry::by_id;
+use guardian_registry::{by_id, exploited};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -967,23 +967,28 @@ fn packages(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
     };
     let mut rows = Vec::new();
     if state == "all" || state == "problem" {
-        // One row per version, with its worst problem, which comes first.
-        let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
+        // One row per version, with its most urgent problem, which comes first, and its highest rating.
+        let mut seen: HashMap<(&str, &str, &str), (usize, Severity)> = HashMap::new();
         let findings = findings(store, None)?;
         // Malware may have run already, wherever that was.
         for f in findings
             .iter()
             .filter(|f| if f.malware { fits(f.ecosystem, &f.package, &[]) } else { fits(f.ecosystem, &f.package, &f.projects) })
         {
-            if let Some(row) = seen.get(&(f.ecosystem, f.package.as_str(), f.version.as_str())) {
+            if let Some((row, worst)) = seen.get_mut(&(f.ecosystem, f.package.as_str(), f.version.as_str())) {
                 let row: &mut Value = &mut rows[*row];
                 row["problems"] = (row["problems"].as_i64().unwrap_or(1) + 1).into();
+                // An exploited one comes first, even when another is rated worse.
+                if f.severity > *worst {
+                    *worst = f.severity;
+                    row["severity"] = json!(f.severity);
+                }
                 continue;
             }
             let eco = by_id(f.ecosystem).ok_or("unknown ecosystem")?;
-            seen.insert((f.ecosystem, &f.package, &f.version), rows.len());
+            seen.insert((f.ecosystem, &f.package, &f.version), (rows.len(), f.severity));
             rows.push(json!({ "ecosystem": f.ecosystem, "name": eco.name(), "package": f.package, "version": f.version, "projects": f.projects, "state": "problem", "problems": 1,
-                "malware": f.malware, "severity": f.severity, "fixed_in": update_to(eco, &store.advisories(eco, &f.package)?, &f.version) }));
+                "malware": f.malware, "exploited": f.exploited, "severity": f.severity, "fixed_in": update_to(eco, &store.advisories(eco, &f.package)?, &f.version) }));
         }
     }
     if state == "waiting" {
@@ -1074,10 +1079,16 @@ fn packages(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
         "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n, "archived": archived.contains(&path) })).collect::<Vec<_>>() }))
 }
 
+/// Attackers use it right now.
+fn is_exploited(p: &Problem, exploited: &HashSet<String>) -> bool {
+    p.names().iter().any(|name| exploited.contains(*name))
+}
+
 /// What is said about one problem. `also` are the other records about it.
-fn report(eco: &dyn guardian_registry::Ecosystem, p: &Problem, fixed_in: Option<&str>) -> Value {
+fn report(eco: &dyn guardian_registry::Ecosystem, p: &Problem, fixed_in: Option<&str>, exploited: &HashSet<String>) -> Value {
+    let exploited = is_exploited(p, exploited);
     let also: Vec<_> = p.ids().filter(|&id| id != p.id()).collect();
-    json!({ "id": p.id(), "also": also, "summary": p.summary(), "cves": p.cves(), "malware": p.malware(), "severity": p.severity(), "fixed_in": fixed_in, "url": eco.advisory_page(p.id()) })
+    json!({ "id": p.id(), "also": also, "summary": p.summary(), "cves": p.cves(), "malware": p.malware(), "exploited": exploited, "severity": p.severity(), "fixed_in": fixed_in, "url": eco.advisory_page(p.id()) })
 }
 
 fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Value, Error> {
@@ -1087,7 +1098,8 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     let all = store.advisories(eco, &package)?;
     let update = update_to(eco, &all, version).filter(|_| !version.is_empty());
     let mut found = problems(eco, &all, version);
-    found.sort_by_key(|p| std::cmp::Reverse((p.malware(), p.severity())));
+    let exploited = store.exploited()?;
+    found.sort_by_key(|p| std::cmp::Reverse((p.malware(), is_exploited(p, &exploited), p.severity())));
     let uses = store.query(
         "SELECT project, version, MIN(first), MAX(last) FROM used WHERE eco=?1 AND package=?2 AND gone = 0 AND (?3 = '' OR version = ?3) GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 50",
         (eco.id(), &package, version),
@@ -1120,14 +1132,14 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     let versioned = version.is_empty() || eco.is_version(version);
     Ok(
         json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "moved": moved, "versioned": versioned, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
-        "reports": found.iter().take(if version.is_empty() { 50 } else { 500 }).map(|p| report(eco, p, p.fixed_in(eco, version).filter(|_| !version.is_empty()).as_deref())).collect::<Vec<_>>() }),
+        "reports": found.iter().take(if version.is_empty() { 50 } else { 500 }).map(|p| report(eco, p, p.fixed_in(eco, version).filter(|_| !version.is_empty()).as_deref(), &exploited)).collect::<Vec<_>>() }),
     )
 }
 
 fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, Error> {
     // One letter fits almost everything.
     if search.chars().count() < 2 {
-        return Ok(json!({ "found": [], "more": false }));
+        return Ok(json!({ "found": [], "more": false, "exploited": [] }));
     }
     // Several records can be about one problem, so more are asked for than are shown.
     let records = store.search_advisories(search, eco, 301)?;
@@ -1141,6 +1153,7 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
         }
         packages[i].1.push(a.id);
     }
+    let exploited = store.exploited()?;
     let mut rows = Vec::new();
     for ((id, package), matched) in packages {
         let Some(eco) = by_id(&id) else { continue };
@@ -1148,7 +1161,7 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
             store.query("SELECT DISTINCT version FROM used WHERE eco=?1 AND package=?2", (&id, &package), |r| r.get::<_, String>(0))?;
         let all = store.advisories(eco, &package)?;
         for p in problems(eco, &all, "").iter().filter(|p| p.ids().any(|id| matched.iter().any(|m| m == id))) {
-            let mut row = report(eco, p, None);
+            let mut row = report(eco, p, None, &exploited);
             row["ecosystem"] = id.clone().into();
             row["name"] = eco.name().into();
             row["package"] = package.clone().into();
@@ -1162,7 +1175,14 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
     }
     let more = cut || rows.len() > 100;
     rows.truncate(100);
-    Ok(json!({ "found": rows, "more": more }))
+    // Most of the list is about no package, so it has no row above. It has no ecosystem to choose either.
+    let shown: HashSet<&str> = rows.iter().filter_map(|r| r["cves"].as_array()).flatten().filter_map(Value::as_str).collect();
+    let others: Vec<_> = if eco.is_some() { Vec::new() } else { store.search_exploited(search, 50)? }
+        .into_iter()
+        .filter(|e| !shown.contains(e.cve.as_str()))
+        .map(|e| json!({ "url": exploited::page(&e.cve), "cve": e.cve, "added": e.added, "vendor": e.vendor, "product": e.product, "name": e.name }))
+        .collect();
+    Ok(json!({ "found": rows, "more": more, "exploited": others }))
 }
 
 fn projects(store: &Store) -> Result<Value, Error> {
@@ -1840,6 +1860,41 @@ mod tests {
         assert_eq!(details()["not_relevant"], json!([{ "project": *SHOP, "advisory": "GHSA-1", "reason": "Only used while building" }]));
         mark("GHSA-1", None);
         assert_eq!((findings(&store, None).unwrap().len(), details()["not_relevant"].as_array().unwrap().len()), (1, 0));
+    }
+
+    #[test]
+    fn what_attackers_use_comes_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        store.record(event("a", "1.0.0", "ok", None));
+        store.flush();
+        store.update_advisories(&[("GHSA-bad", "CVE-2026-1001", "CRITICAL"), ("GHSA-used", "CVE-2026-1002", "LOW")].map(|(id, cve, severity)| guardian_core::advisory::parse(json!({ "id": id, "aliases": [cve], "summary": "Reads too much", "database_specific": { "severity": severity },
+            "affected": [{ "package": { "ecosystem": "npm", "name": "a" }, "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.2.0" }] }] }] }).to_string().as_bytes()).unwrap())).unwrap();
+        let listed = |cve: &str| guardian_registry::exploited::Exploited {
+            cve: cve.into(),
+            added: "2026-12-30".into(),
+            vendor: "Acme".into(),
+            product: "Server".into(),
+            name: "Reads files".into(),
+        };
+        store.set_exploited(&[listed("CVE-2026-1002"), listed("CVE-2026-2000")]).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+
+        assert_eq!(
+            findings(&store, None).unwrap().iter().map(|f| (f.advisory.as_str(), f.exploited)).collect::<Vec<_>>(),
+            [("GHSA-used", true), ("GHSA-bad", false)]
+        );
+        let d = run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "1.0.0" }));
+        assert_eq!((&d["reports"][0]["id"], &d["reports"][0]["exploited"]), (&json!("GHSA-used"), &json!(true)));
+        // The row keeps the higher rating of the other problem.
+        let row =
+            &run(json!({ "command": "packages", "search": "", "ecosystem": null, "project": null, "state": "problem" }))["packages"][0];
+        assert_eq!((&row["exploited"], &row["severity"]), (&json!(true), &json!("Critical")));
+        // What has a row for a package is not listed once more.
+        let found = run(json!({ "command": "advisories", "search": "CVE-2026" }));
+        assert_eq!(found["exploited"].as_array().unwrap().len(), 1);
+        assert_eq!(found["exploited"][0]["url"], "https://nvd.nist.gov/vuln/detail/CVE-2026-2000");
+        assert_eq!(run(json!({ "command": "advisories", "search": "acme", "ecosystem": "npm" }))["exploited"], json!([]));
     }
 
     #[test]

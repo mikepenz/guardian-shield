@@ -54,16 +54,19 @@ export function chain(tool: string): string[] {
 export const LEVELS = ['malware', 'critical', 'high', 'medium', 'low', 'unrated'] as const;
 export type Level = (typeof LEVELS)[number];
 export const WORD: Record<Level, string> = { malware: 'Malware', critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', unrated: 'Not rated' };
-type Rated = { malware?: boolean; severity?: string };
+type Rated = { malware?: boolean; severity?: string; exploited?: boolean };
 export const level = (p: Rated): Level => (p.malware ? 'malware' : LEVELS.find((l) => l === p.severity?.toLowerCase()) ?? 'unrated');
 const tally = (all: Rated[]) => LEVELS.map((l) => all.filter((p) => level(p) === l).length);
 /** Such as “1 critical, 3 high, 12 medium”. */
 export const split = (all: Rated[]) => tally(all).flatMap((n, i) => (n ? [`${n} ${WORD[LEVELS[i]].toLowerCase()}`] : [])).join(', ');
 export const worst = (all: Rated[]) => LEVELS[Math.min(...all.map((p) => LEVELS.indexOf(level(p))))] ?? 'unrated';
-export const byLevel = (a: Rated, b: Rated) => LEVELS.indexOf(level(a)) - LEVELS.indexOf(level(b));
-/** Below zero if the first list is worse: more malware, then more critical ones, and so on down. */
+/** Malware first, then what attackers use right now, however it is rated. */
+const urgency = (p: Rated) => (p.malware ? 0 : p.exploited ? 1 : 2);
+export const byLevel = (a: Rated, b: Rated) => urgency(a) - urgency(b) || LEVELS.indexOf(level(a)) - LEVELS.indexOf(level(b));
+/** Below zero if the first list is worse: more malware, then more exploited ones, then more critical ones, and so on down. */
 export function compare(a: Rated[], b: Rated[]) {
-  const x = tally(a), y = tally(b), i = x.findIndex((n, at) => n !== y[at]);
+  const ranks = (all: Rated[]) => { const [malware, ...rest] = tally(all); return [malware, all.filter((p) => urgency(p) === 1).length, ...rest]; };
+  const x = ranks(a), y = ranks(b), i = x.findIndex((n, at) => n !== y[at]);
   return i < 0 ? 0 : y[i] - x[i];
 }
 export const names = (paths: string[]) => paths.map(folder).filter(Boolean).join(', ') || 'No project known';

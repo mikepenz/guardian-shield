@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { Details, Report } from '../api';
+  import Exploited from '../Exploited.svelte';
   import Icon from '../Icon.svelte';
   import { act, link } from '../state.svelte';
   import Level from '../Level.svelte';
@@ -83,6 +84,7 @@
             <button class="id" title="Read the report" onclick={() => link(r.url)}><span class="vh">Read the report </span>{r.id}<Icon name="open" size={12} /></button>
             {#if r.cves.length}<span title={r.cves.join(', ')}>{r.cves[0]}{r.cves.length > 1 ? ` and ${r.cves.length - 1} more` : ''}</span>{/if}
             {#if fix(r)}<span class="fix">{fix(r)}</span>{/if}
+            {#if r.exploited}<Exploited />{/if}
           </div>
             {#if open.length}<button class="quiet ask" data-ask aria-expanded={asking === r.id} onclick={() => (asking = asking === r.id ? '' : r.id)}>Not relevant…<span class="vh"> {r.id}</span></button>{/if}
           </div>
