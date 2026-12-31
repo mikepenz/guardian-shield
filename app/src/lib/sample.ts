@@ -7,6 +7,7 @@ import { conversations, removeLeak, secrets } from './secrets/sample';
 import * as github from './github/sample';
 import * as commitCheck from './secrets/commits-sample';
 const now = Math.floor(Date.now() / 1000), H = 3600, D = 24 * H, base = '/Users/me/Development/';
+const day = (i: number) => new Date((now - i * D) * 1000).toLocaleDateString('sv-SE');
 const held = (ecosystem: string, name: string, version: string, age: number, project: string, more = {}) => ({
   ecosystem, package: name, version, project: base + project, tool: 'zsh > node', at: now - H, published: now - age, allowed_at: now - age + 7 * D,
   asked: true, quiet: false, note: '', used: null, fixes: [], publisher: name.includes(':') ? name.split(':')[0] + ':*' : name, ...more });
@@ -38,6 +39,17 @@ function judged<T extends { ecosystem: string; package: string; advisory: string
   const mark = (v: T) => (v.malware ? undefined : marks.find((m) => owners.includes(m.project) && m.ecosystem === v.ecosystem && m.package === v.package && m.advisory === v.advisory));
   return { problems: all.filter((v) => !mark(v)), not_relevant: all.flatMap((v) => { const m = mark(v); return m ? [{ ...v, reason: m.reason, from: m.project }] : []; }) };
 }
+const alerting = { feeds: [{ id: 'pwnwatch', name: 'pwn.watch', what: 'Attacks, breaches and problems in software people run. Asked for every hour.', on: true, checked: now - 720 }, { id: 'hibp', name: 'Have I Been Pwned', what: 'Services whose accounts were leaked. Asked for once a day.', on: true, checked: now - 3 * H }], words: ['Quietfold', 'npm'], list_min: 3, rest_min: 0 };
+const piece = (kind: string, i: number, severity: string, subject: string, title: string, listed: string | null = null) => ({ feed: kind === 'accounts' ? 'hibp' : 'pwnwatch', source: kind === 'accounts' ? 'Have I Been Pwned' : 'pwn.watch', kind, key: `${i} ${subject}`, day: day(i), severity, subject, title, summary: 'Made up for this preview. What happened, and who it matters to, in two sentences.', url: 'https://example.com', listed });
+const sampleNews = [
+  piece('supply-chain', 0, 'Critical', 'tide-kit on npm', 'A hijacked release reads tokens during install', 'npm'),
+  piece('breach', 0, 'High', 'Saltmarsh Bank', 'Online banking paused after data access'),
+  piece('software', 0, 'High', 'Quietfold Print Server', 'Anyone who can reach the server can run programs on it', 'Quietfold'),
+  piece('software', 0, 'Critical', 'Relay Proxy', 'A login check can be skipped'),
+  piece('accounts', 1, 'Unknown', 'Inkwell Forum', '327,296 accounts leaked'),
+  piece('supply-chain', 1, 'High', 'fjord-colors on PyPI', 'Releases run a hidden program'),
+  piece('software', 1, 'High', 'Harbor Wiki', 'Reads files outside its folder'),
+];
 /** What the last days brought. `all` adds an ecosystem that nothing here is from, `every` the lower ratings. */
 function sampleFeed(c: Record<string, any>) {
   const row = (ecosystem: string, name: string, severity: string, summary: string, more = 0) =>
@@ -49,9 +61,11 @@ function sampleFeed(c: Record<string, any>) {
   const you = problems.filter((p) => !c.ecosystem || p.ecosystem === c.ecosystem).slice(0, 2)
     .map((p) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, version: p.version, advisory: p.advisory, projects: p.projects }));
   const keep = (rows: ReturnType<typeof row>[]) => rows.filter((r) => !c.ecosystem || r.ecosystem === c.ecosystem);
-  return { today: day(0), yesterday: day(1), all: !!c.all, checked: now - 720, older: 2, you, days: [
-    { day: day(0), rows: keep(today), not_shown: 0, hidden: c.every ? 0 : 3, malware: [{ ecosystem: 'npm', name: 'npm', n: 9, some: ['mapgrld', 'tide-markupp', 'quietfold-cli-tool'] }], exploited: [] },
-    { day: day(1), rows: keep(before), not_shown: 0, hidden: c.every ? 0 : 6, malware: [], exploited: c.ecosystem ? [] : [{ cve: 'CVE-0000-0001', vendor: 'Quietfold', product: 'Print Server', name: 'Anyone who can reach the server can run programs on it', url: 'https://example.com' }] },
+  const on = (n: (typeof sampleNews)[number]) => (c.every || n.kind === 'accounts' || n.severity !== 'Low');
+  const of = (i: number) => sampleNews.filter((n) => n.day === day(i) && on(n));
+  return { today: day(0), yesterday: day(1), all: !!c.all, checked: now - 720, older: 2, you, listed: sampleNews.filter((n) => n.listed), words: alerting.words, feeds: alerting.feeds.filter((f) => f.on), days: [
+    { day: day(0), news: of(0), rows: keep(today), not_shown: 0, hidden: c.every ? 0 : 3, malware: [{ ecosystem: 'npm', name: 'npm', n: 9, some: ['mapgrld', 'tide-markupp', 'quietfold-cli-tool'] }], exploited: [] },
+    { day: day(1), news: of(1), rows: keep(before), not_shown: 0, hidden: c.every ? 0 : 6, malware: [], exploited: c.ecosystem ? [] : [{ cve: 'CVE-0000-0001', vendor: 'Quietfold', product: 'Print Server', name: 'Anyone who can reach the server can run programs on it', url: 'https://example.com' }] },
   ] };
 }
 const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com', exploited: 'exploited' in p, text: '## Impact\n\nA document can name files **outside** the folder it is in, and the parser reads them.\n\n## Patches\n\nUpdate to the fixed version.' });
@@ -103,7 +117,6 @@ const overview: Overview = {
   moved: moves(),
   folders: [{ path: base + 'harbor-web-cart', name: '', part_of: base + 'harbor-web', kind: 'worktree' }, { path: '/private/tmp/agent/app', name: 'Upload test', part_of: base + 'harbor-web', kind: 'scratch' }],
 };
-const day = (i: number) => new Date((now - i * D) * 1000).toLocaleDateString('sv-SE');
 /** More states of the details panel: ?details=many, malware, nofix, clean, whole, long or commit. */
 function sampleDetails(state: string, c: Record<string, any>) {
   const levels = ['Medium', 'High', 'Unknown', 'Critical', 'Medium', 'High', 'Low', 'Medium', 'High', 'Medium', 'Low', 'Medium'];
@@ -221,6 +234,8 @@ export function answer(name: string, args: Record<string, any>): unknown {
       return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version: c.version, page: 'https://example.com', not_relevant, update_to: c.version ? (all[0]?.fixed_in ?? null) : null, reports: all, uses: [{ project: base + 'lantern-android', version: '2.14.0', first: now - 9 * D, last: now - H }, { project: base + 'ferry-api', version: '2.14.0', first: now - 9 * D, last: now - 3 * D }] };
     }
     case 'feed': return sampleFeed(c);
+    case 'alerts': return { ...alerting, feeds: alerting.feeds.map((f) => ({ ...f })), total: alerting.words.length || alerting.rest_min ? sampleNews.filter((n) => n.listed).length : 0, examples: alerting.words.length || alerting.rest_min ? sampleNews.filter((n) => n.listed).slice(0, 7) : [] };
+    case 'alert-words': alerting.words = c.words; return { ok: true };
     case 'advisories': return { more: false, found: problems.filter((p) => p.package.includes(c.search)).map((p, i) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, affected: i ? [] : [p.version], used: true })), exploited: [{ cve: 'CVE-0000-0001', added: day(2), vendor: 'Quietfold', product: 'Print Server', name: 'Anyone who can reach the server can run programs on it', url: 'https://example.com' }] };
     case 'projects': return { projects: [...['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })),
       { path: base + 'lantern-ios', ecosystems: ['Swift'], packages: 26, last: now - 4 * H, problems: problems.filter((v) => v.ecosystem === 'swift'), moved: moves() },
@@ -251,6 +266,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
       { id: 3, at: now - 900, actor: 'a person, with a fingerprint', action: 'allow', detail: 'npm mapgrid 3.0.1' },
       { id: 2, at: now - H, actor: 'zsh > claude > guardian', action: 'request', detail: 'cargo lattice-serde 0.9.3: Clears the advisory' },
       { id: 1, at: now - D, actor: 'the service', action: 'start', detail: 'version 0.0.1' }] };
+    case 'set': if (String(c.key).startsWith('feed:')) alerting.feeds.find((f) => `feed:${f.id}` === c.key)!.on = !!c.value; else if (c.key === 'alert_list') alerting.list_min = c.value; else if (c.key === 'alert_rest') alerting.rest_min = c.value; return { ok: true };
     case 'settings': return { direct: how.directKinds(), detailed_log: false, fingerprints: null, min_age: 7, block_critical: true, block_high: false, require_https: flag !== 'plain', old_signatures: flag === 'strict' ? false : null, signed: [{ ecosystem: 'maven', name: 'Maven', on: false, text: 'Publishers sign with their own key, which has to stay the same. Most of Maven Central has it. Many Gradle plugins and some of Google’s libraries don’t.' }, { ecosystem: 'npm', name: 'npm', on: flag === 'strict', text: 'The public registry signs every version. Copies from elsewhere often lack it.' }], waits: PASSING.map(([ecosystem, name]) => ({ ecosystem, name, on: ecosystem !== 'homebrew', usual: ecosystem !== 'homebrew' })), off: false, interval: 3600, keep_deleted: 14, hold_minutes: flag === 'hold' ? 1 : 0, advisories_checked: now - 720, trusted: [{ ecosystem: 'npm', name: 'npm', pattern: '@harbor/*' }, ...['androidx.*', 'com.google.*'].map((pattern) => ({ ecosystem: 'maven', name: NAMES.maven, pattern }))], denied: [{ ecosystem: 'npm', name: 'npm', pattern: 'mapgrid-legacy' }], unsigned: flag === 'strict' ? [{ ecosystem: 'maven', name: 'Maven', pattern: 'org.lantern:*' }] : [], approvals: [{ id: 1, ecosystem: 'npm', name: 'npm', package: 'mapgrid', version: '3.0.1', expires: null, old_enough_at: now + 5 * D }, { id: 2, ecosystem: 'maven', name: NAMES.maven, package: 'org.lantern.ui:ui', version: '1.11.0', expires: null }], registries: [], version: '0.0.1' };
   }
   return { ok: true };

@@ -7,6 +7,9 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|body: &[u8]| {
     let text = String::from_utf8_lossy(body);
     guardian_registry::exploited::parse(body);
+    for feed in guardian_registry::news::ALL {
+        feed.parse(body);
+    }
     for eco in ALL {
         // Through the functions that the proxy asks, which refuse odd paths before an ecosystem sees them.
         for host in eco.hosts() {

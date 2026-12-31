@@ -13,9 +13,10 @@
   const top = $derived((data?.days ?? []).flatMap((d) => d.rows.map((r) => ({ ...r, day: d.day }))).sort((a, b) => worst(a) - worst(b)).slice(0, 3));
   const malware = $derived((data?.days ?? []).flatMap((d) => d.malware).reduce((a, m) => a + m.n, 0));
   const others = $derived((data?.days ?? []).reduce((a, d) => a + d.exploited.length, 0));
+  const listed = $derived(data?.listed?.length ?? 0);
 </script>
 
-{#if data && (top.length || malware || others)}
+{#if data && (top.length || malware || others || listed)}
   <section class="sec">
     <header><h3>New this week</h3><span>{data.all ? 'All ecosystems' : 'My ecosystems'}</span></header>
     <div class="card">
@@ -25,8 +26,8 @@
           <Level level={level({ ...r, malware: false })} />
         </button>
       {/each}
-      <button class="row" onclick={() => go('advisories')}>
-        <span class="m"><b class="all">See everything new</b><small>{[malware && plural(malware, 'malicious package'), others && `${others} exploited in other software`].filter(Boolean).join(', ')}</small></span>
+      <button class="row" onclick={() => go('news')}>
+        <span class="m"><b class="all">See everything new</b><small>{[listed && `${listed} on your list`, malware && plural(malware, 'malicious package'), others && `${others} exploited in other software`].filter(Boolean).join(', ')}</small></span>
       </button>
     </div>
   </section>

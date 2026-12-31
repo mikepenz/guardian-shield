@@ -20,7 +20,7 @@ use guardian_core::{
     store::{Download, Finding, Moved, Stamped, Waiting, acting},
 };
 use guardian_proxy::{Error, now, sync::INTERVAL};
-use guardian_registry::{by_id, exploited};
+use guardian_registry::{by_id, exploited, news};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -72,6 +72,12 @@ enum Command {
         /// Also what is rated lower than high, or not at all.
         #[serde(default)]
         every: bool,
+    },
+    /// The feeds, what a person wants to be told about, and what that would have been lately.
+    Alerts,
+    /// The words of that list, all of them.
+    AlertWords {
+        words: Vec<String>,
     },
     /// Searches the whole advisory database.
     Advisories {
@@ -429,6 +435,11 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             done
         }
         Command::Details { ecosystem, package, version } => details(store, &ecosystem, &package, &version),
+        Command::Alerts => alerts::alerts(store, now),
+        Command::AlertWords { words } => {
+            store.set_alert_words(&alerts::tidy(&words)?)?;
+            done
+        }
         Command::Feed { ecosystem, all, every } => feed::feed(store, &feed::Ask { eco: ecosystem.as_deref(), all, every }, now),
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
         Command::Projects => projects(store),
@@ -567,10 +578,17 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
                 INTERVAL => value.clamp(3600, DAY),
                 KEEP_DELETED => value.clamp(0, 365),
                 MINUTES => value.clamp(0, LONGEST),
+                key if key.strip_prefix("feed:").is_some_and(|f| news::by_id(f).is_some()) => i64::from(value != 0),
+                // Any rating, high or critical for the list. Never, high or critical for the rest.
+                "alert_list" | "alert_rest" if matches!(value, 0 | 3 | 4) => value,
                 key if known(key) => i64::from(value != 0),
                 _ => return Err("unknown setting".into()),
             };
             store.set(&key, value)?;
+            // What a feed brought goes with it.
+            if let Some(feed) = key.strip_prefix("feed:").and_then(news::by_id).filter(|_| value == 0) {
+                store.clear_news(feed)?;
+            }
             if key == DETAILED {
                 guardian_log::detailed(value != 0);
             }
@@ -931,7 +949,7 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
         |r| Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? })),
     )?;
     Ok(
-        json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
+        json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "news": alerts::since(store, since, now)?, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
         "changed_outside": store.changed_outside()?.is_some_and(|t| t > since),
         // Not if a person turned it off here.
@@ -1468,6 +1486,7 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     )
 }
 
+mod alerts;
 mod feed;
 #[cfg(test)]
 mod same;
@@ -1932,6 +1951,75 @@ mod tests {
 
         let details = run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "" }));
         assert_eq!(details["reports"][0]["text"], "All of it");
+    }
+
+    #[test]
+    fn feeds_bring_news_that_is_told_by_the_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let now = now();
+        let today = store.day(now, 0).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let item = |key: &str, subject: &str, severity| news::Item {
+            key: key.into(),
+            kind: news::Kind::Breach,
+            day: today.clone(),
+            severity,
+            subject: subject.into(),
+            title: "Taken".into(),
+            summary: String::new(),
+            cves: vec![],
+        };
+        let feed = news::by_id("pwnwatch").unwrap();
+
+        run(json!({ "command": "set", "key": "feed:pwnwatch", "value": 1 }));
+        store.set_news(feed, &[item("old", "Apache", 4)], "v", now).unwrap();
+        run(json!({ "command": "alert-words", "words": ["apache"] }));
+        store
+            .set_news(feed, &[item("old", "Apache", 4), item("new", "Apache Foundation", 3), item("quiet", "Relay", 2)], "v", now)
+            .unwrap();
+
+        // Only what came after the feed was turned on is news, and only by the rules.
+        let told = run(json!({ "command": "notices", "since": now - 10 }));
+        assert_eq!(told["news"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            (&told["news"][0]["subject"], &told["news"][0]["severity"], &told["news"][0]["url"]),
+            (&json!("Apache Foundation"), &json!("High"), &json!("https://pwn.watch/i/new"))
+        );
+        let alerts = run(json!({ "command": "alerts" }));
+        assert_eq!((&alerts["total"], &alerts["list_min"], &alerts["rest_min"]), (&json!(2), &json!(3), &json!(0)));
+
+        // What a feed says about an exploited problem does not take CISA's word for it away, shown or not.
+        store
+            .set_exploited(&[guardian_registry::exploited::Exploited {
+                cve: "CVE-2026-1".into(),
+                added: today.clone(),
+                vendor: "V".into(),
+                product: "Relay".into(),
+                name: "N".into(),
+            }])
+            .unwrap();
+        store
+            .set_news(
+                feed,
+                &[
+                    item("old", "Apache", 4),
+                    item("new", "Apache Foundation", 3),
+                    news::Item { cves: vec!["CVE-2026-1".into()], ..item("quiet", "Relay", 2) },
+                ],
+                "v",
+                now,
+            )
+            .unwrap();
+
+        let shown = run(json!({ "command": "feed" }));
+        assert_eq!(shown["days"][0]["exploited"].as_array().unwrap().len(), 1);
+        assert_eq!(shown["listed"].as_array().unwrap().len(), 2);
+        assert_eq!((shown["days"][0]["news"].as_array().unwrap().len(), &shown["days"][0]["hidden"]), (2, &json!(1)));
+
+        // Turned off, what it brought is gone.
+        run(json!({ "command": "set", "key": "feed:pwnwatch", "value": 0 }));
+        assert_eq!(run(json!({ "command": "alerts" }))["total"], 0);
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod hold;
 pub mod java;
 pub mod local;
 pub mod mirror;
+pub mod news;
 pub mod server;
 mod signers;
 pub mod site;

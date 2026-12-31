@@ -456,9 +456,23 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
             "In packages your projects use.".into(),
         ));
     }
+    // What a person asked to be told about of what the feeds bring.
+    let news = list("news");
+    for i in news.iter().take(3) {
+        let title = text(i, "subject");
+        // Two items about one product have the same title, and neither may replace the other.
+        let about = json!({ "screen": "news", "id": format!("{} {}", text(i, "feed"), text(i, "key")) });
+        out.push(("news", about, title, format!("{} ({})", text(i, "title"), text(i, "source"))));
+    }
+    if news.len() > 3 {
+        let title = format!("{} more for your alerts", news.len() - 3);
+        out.push(("news", json!({ "screen": "news" }), title, "Open News to read them.".into()));
+    }
     for (kind, about, title, body) in out {
-        // What opens a screen is told apart by its title.
-        let id = if about["screen"].is_string() {
+        // What opens a screen is told apart by its title, unless it names itself.
+        let id = if let Some(id) = about["id"].as_str() {
+            id.to_owned()
+        } else if about["screen"].is_string() {
             title.clone()
         } else {
             format!("{}{}{}", text(&about, "ecosystem"), text(&about, "package"), text(&about, "version"))

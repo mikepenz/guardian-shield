@@ -70,3 +70,5 @@ export function compare(a: Rated[], b: Rated[]) {
   return i < 0 ? 0 : y[i] - x[i];
 }
 export const names = (paths: string[]) => paths.map(folder).filter(Boolean).join(', ') || 'No project known';
+
+export const KINDS = { software: 'Software', breach: 'Breach', 'supply-chain': 'Supply chain', accounts: 'Accounts' } as const;

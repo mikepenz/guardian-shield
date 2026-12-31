@@ -301,12 +301,12 @@ impl Sync {
     }
 }
 
-fn etag<B>(r: &http::Response<B>) -> String {
+pub(crate) fn etag<B>(r: &http::Response<B>) -> String {
     r.headers().get(header::ETAG).and_then(|e| e.to_str().ok()).unwrap_or_default().to_owned()
 }
 
 /// What the list says, within a limit, as a small packed file can stand for a huge one.
-fn unpack(body: &[u8], packed: bool) -> std::io::Result<Vec<u8>> {
+pub(crate) fn unpack(body: &[u8], packed: bool) -> std::io::Result<Vec<u8>> {
     if !packed {
         return Ok(body.to_vec());
     }

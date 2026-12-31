@@ -1,13 +1,14 @@
 //! What was reported in the last days, a day at a time: what concerns this Mac first, then the reports about packages,
-//! how many malicious packages there were, and what was put on the list of exploited problems.
+//! how many malicious packages there were, what was put on the list of exploited problems, and what the feeds that are
+//! turned on brought.
 
-use super::{concerns, findings, is_exploited};
+use super::{alerts, concerns, findings, is_exploited};
 use guardian_core::{
     DAY, Store,
     advisory::{Problem, Severity, problems},
 };
 use guardian_proxy::Error;
-use guardian_registry::{ALL, Ecosystem, by_id, exploited};
+use guardian_registry::{ALL, Ecosystem, by_id, exploited, news, news::Kind};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -48,6 +49,7 @@ struct Day {
     /// Reports that are rated too low to be shown.
     hidden: usize,
     malware: BTreeMap<&'static str, Vec<String>>,
+    news: Vec<Value>,
 }
 
 pub fn feed(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
@@ -103,6 +105,24 @@ pub fn feed(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
         }
     }
 
+    // What the feeds brought belongs to no ecosystem either. What names a word of the list is shown whatever its rating,
+    // as are leaked accounts, which have none.
+    let rules = store.alert_rules()?;
+    let mut listed_news = Vec::new();
+    if ask.eco.is_none() {
+        for n in store.news_since(&since)? {
+            if alerts::named(&rules, &n).is_some() {
+                listed_news.push(alerts::item(&rules, &n));
+            }
+            let day = days.entry(n.item.day.clone()).or_default();
+            if ask.every || n.item.severity >= 3 || n.item.kind == Kind::Accounts {
+                day.news.push(alerts::item(&rules, &n));
+            } else {
+                day.hidden += 1;
+            }
+        }
+    }
+
     // What is on the list and has no row above. It has no ecosystem, so it is left out when one is chosen.
     let mut others: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     if ask.eco.is_none() {
@@ -142,11 +162,12 @@ pub fn feed(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
                     json!({ "ecosystem": id, "name": by_id(id).map(|e| e.name()), "n": n, "some": names })
                 })
                 .collect();
-            json!({ "day": date, "rows": rows, "not_shown": more_rows, "hidden": day.hidden, "malware": malware, "exploited": others.remove(&date).unwrap_or_default() })
+            json!({ "day": date, "rows": rows, "not_shown": more_rows, "hidden": day.hidden, "malware": malware, "news": day.news, "exploited": others.remove(&date).unwrap_or_default() })
         })
         .collect();
 
     Ok(json!({
+        "listed": listed_news, "words": rules.words, "feeds": news::ALL.iter().filter(|f| store.feed_on(**f).unwrap_or(false)).map(|f| json!({ "id": f.id(), "name": f.name() })).collect::<Vec<_>>(),
         "today": store.day(now, 0)?, "yesterday": store.day(now - DAY, 0)?, "all": all, "you": you, "older": older, "days": out,
         "checked": store.state("osv_checked")?.and_then(|t| t.parse::<i64>().ok()),
     }))

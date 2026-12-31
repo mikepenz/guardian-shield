@@ -1,7 +1,7 @@
 import { ask, call, explain, on, type Blocked, type Early, type Overview, type Setup, type Waiting } from './api';
 import { plural } from './text';
 
-export type Screen = 'overview' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'github' | 'agents' | 'settings' | 'setup' | 'history' | 'repositories';
+export type Screen = 'overview' | 'news' | 'alerts' | 'approvals' | 'packages' | 'advisories' | 'projects' | 'statistics' | 'mac' | 'secrets' | 'github' | 'agents' | 'settings' | 'setup' | 'history' | 'repositories';
 export interface Sheet {
   title: string; text: string; word?: string; button: string; bad?: boolean; days?: number; lines?: { file: string; remove?: string[]; add: string[] }[]; done: (days: number) => unknown;
   /** What a person does, in order, and a command for it. */

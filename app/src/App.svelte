@@ -12,6 +12,8 @@
   import { clock } from './lib/text';
   import Agents from './screens/Agents.svelte';
   import Advisories from './screens/Advisories.svelte';
+  import Alerts from './screens/Alerts.svelte';
+  import News from './screens/News.svelte';
   import Approvals from './screens/Approvals.svelte';
   import GitHub from './screens/GitHub.svelte';
   import History from './screens/History.svelte';
@@ -29,8 +31,15 @@
   import Statistics from './screens/Statistics.svelte';
   import ThisMac from './screens/ThisMac.svelte';
 
-  const NAV: [Screen & keyof typeof ICONS, string][] = [['overview', 'Overview'], ['mac', 'This Mac'], ['approvals', 'Approvals'], ['packages', 'Packages'], ['advisories', 'Advisories'], ['projects', 'Projects'], ['secrets', 'Secrets'], ['github', 'GitHub'], ['agents', 'Agents'], ['statistics', 'Statistics']];
-  const SCREENS = { overview: Overview, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, secrets: Secrets, github: GitHub, agents: Agents, settings: Settings, setup: Setup, history: History, repositories: Repositories };
+  type Item = [Screen & keyof typeof ICONS, string];
+  // What happens and what needs a person first, then what is about their code, then what is about the Mac.
+  const NAV: [group: string, items: Item[]][] = [
+    ['', [['overview', 'Overview'], ['news', 'News'], ['approvals', 'Approvals']]],
+    ['Your code', [['projects', 'Projects'], ['packages', 'Packages'], ['advisories', 'Look up']]],
+    ['This Mac', [['mac', 'This Mac'], ['secrets', 'Secrets'], ['github', 'GitHub'], ['agents', 'Agents']]],
+    ['More', [['statistics', 'Statistics']]],
+  ];
+  const SCREENS = { overview: Overview, news: News, alerts: Alerts, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, secrets: Secrets, github: GitHub, agents: Agents, settings: Settings, setup: Setup, history: History, repositories: Repositories };
   const BELOW_SETTINGS: Screen[] = ['history', 'setup', 'repositories'];
   const open = (hash: string) => { const [screen, chosen] = hash.split(':'); if (screen in SCREENS) go(screen as Screen, chosen && decodeURIComponent(chosen)); };
   open(location.hash.slice(1));
@@ -41,6 +50,8 @@
   const WITHOUT_SERVICE: Screen[] = ['setup', 'agents', 'github'];
   const screen = $derived(app.running || WITHOUT_SERVICE.includes(app.screen) ? app.screen : 'setup');
   const Current = $derived(SCREENS[screen]);
+  // What the sidebar marks on a screen that is not in it.
+  const above = $derived(BELOW_SETTINGS.includes(screen) ? 'settings' : screen === 'alerts' ? (app.chosen === 'news' ? 'news' : 'settings') : undefined);
   // A screen below another one (the history under Settings) is left by the way back, which finds the screen above as it was.
   let main: HTMLElement | undefined = $state();
   const left = new Map<Screen, number>();
@@ -64,7 +75,7 @@
 </script>
 
 {#snippet item(id: Screen & keyof typeof ICONS, name: string, n = 0)}
-  <button class="nav" title={name} aria-current={screen === id || (id === 'settings' && BELOW_SETTINGS.includes(screen)) ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}{#key n}<i class="badge">{n}</i>{/key}{/if}</button>
+  <button class="nav" title={name} aria-current={screen === id || above === id ? 'page' : undefined} onclick={() => go(id)}><Icon name={id} /><span>{name}</span>{#if n}{#key n}<i class="badge">{n}</i>{/key}{/if}</button>
 {/snippet}
 
 <div class="drag" data-tauri-drag-region></div>
@@ -75,7 +86,10 @@
 <div class="win">
   <nav class="side" aria-label="Main" use:glide={'[aria-current]'}>
     <span class="thumb" aria-hidden="true" hidden></span>
-    {#each NAV as [id, name]}{@render item(id, name, id === 'approvals' ? asking().length : 0)}{/each}
+    {#each NAV as [group, items] (group)}
+      {#if group}<p class="side-group">{group}</p>{/if}
+      {#each items as [id, name] (id)}{@render item(id, name, id === 'approvals' ? asking().length : 0)}{/each}
+    {/each}
     <span class="sp"></span>
     {@render item('settings', 'Settings')}
     {#if !app.running}

@@ -190,6 +190,10 @@
     </div>
   </section>
   <section class="sec">
+    <header><h3>News</h3></header>
+    <div class="card"><button class="row" onclick={() => go('alerts')}><span class="m"><b>Alerts and feeds</b><small>Attacks and breaches to see, and which of them to be told about</small></span><Icon name="chev" size={15} tone="dim" /></button></div>
+  </section>
+  <section class="sec">
     <header><h3>Existing projects</h3><span>Repeats every 6 hours</span></header>
     <Import />
     <div class="card" style="margin-top:10px"><div class="row">
