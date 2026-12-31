@@ -44,6 +44,7 @@
 <tr><td>npm, PyPI, Cargo, Maven and Gradle</td><td>Checked while downloading: wait, malware, known problems, checksums.</td></tr>
 <tr><td>Go</td><td>Modules taken from <code>proxy.golang.org</code> are checked while downloading: wait, malware, known problems. Go itself compares each one with <code>sum.golang.org</code>. What Go takes straight from a server (<code>GOPRIVATE</code>, <code>GOPROXY=direct</code>, or a module that the mirror does not have) is not checked.</td></tr>
 <tr><td>NuGet</td><td>Checked while downloading from <code>api.nuget.org</code>: wait, malware, known problems. Versions that may not be used are left out of the lists. Other feeds are not checked.</td></tr>
+<tr><td>Dart</td><td>Checked while downloading from <code>pub.dev</code>: wait, malware, known problems. Versions that may not be used are left out of the lists. Git and path packages and other servers are not checked.</td></tr>
 <tr><td>Homebrew</td><td>Bottles are compared with their checksum and recorded. New versions wait only if you turn that on, since Homebrew cannot install an older one. Apps (casks) are compared after the download, never blocked.</td></tr>
 <tr><td>RubyGems</td><td>Connected by a change to the gem settings (<code>~/.gemrc</code>) once you agree.</td></tr>
 <tr><td>Swift</td><td>Checked afterwards from <code>Package.resolved</code> in your project folders.</td></tr>

@@ -483,6 +483,26 @@ async fn new_nuget_packages_are_refused_on_every_path() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_dart_packages_are_refused_under_both_names() {
+    let s = setup().await;
+    let version = |v: &str, age| format!(r#"{{"version":"{v}","published":"{}"}}"#, iso(now() - age));
+    let listing = format!(r#"{{"name":"a","versions":[{},{}]}}"#, version("1.0.0", 30 * DAY), version("2.0.0", DAY));
+    s.registry.put("pub.dev/api/packages/a", &[], listing);
+    s.registry.put("pub.dev/api/archives/a-1.0.0.tar.gz", &[], "tar 1.0.0");
+    s.registry.put("pub.dev/api/archives/a-2.0.0.tar.gz", &[], "tar 2.0.0");
+    let moved = [("status", "303".to_owned()), ("location", "/api/archives/a-2.0.0.tar.gz".to_owned())];
+    s.registry.put("pub.dev/packages/a/versions/2.0.0.tar.gz", &moved, "");
+    for host in ["pub.dev", "pub.dartlang.org"] {
+        let list = String::from_utf8(get(&s.client, &format!("{host}/api/packages/a"), &[]).await.2.unwrap().to_vec()).unwrap();
+        assert!(list.contains("1.0.0") && !list.contains("2.0.0"), "{list}");
+        assert_eq!(get(&s.client, &format!("{host}/api/archives/a-1.0.0.tar.gz"), &[]).await.2.unwrap(), "tar 1.0.0");
+        for new in [format!("{host}/api/archives/a-2.0.0.tar.gz"), format!("{host}/packages/a/versions/2.0.0.tar.gz")] {
+            assert_eq!(get(&s.client, &new, &[]).await.0, StatusCode::FORBIDDEN, "{new}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn maven_dates_come_from_the_pom() {
     let s = setup().await;
     let base = "repo.maven.apache.org/maven2/org/x/lib";

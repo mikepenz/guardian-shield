@@ -7,6 +7,7 @@
 
 mod address;
 mod cargo;
+mod dart;
 mod go;
 mod homebrew;
 mod json;
@@ -465,8 +466,18 @@ pub struct SigningKey {
 }
 
 /// Every supported ecosystem. This is the only list.
-pub static ALL: &[&dyn Ecosystem] =
-    &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &go::Go, &nuget::NuGet, &homebrew::Homebrew, &ruby::Ruby, &swift::Swift];
+pub static ALL: &[&dyn Ecosystem] = &[
+    &maven::Maven,
+    &npm::Npm,
+    &cargo::Cargo,
+    &pypi::PyPi,
+    &go::Go,
+    &nuget::NuGet,
+    &dart::Dart,
+    &homebrew::Homebrew,
+    &ruby::Ruby,
+    &swift::Swift,
+];
 
 /// Whose registry a host name belongs to, and the usual name of that host.
 pub fn for_host(host: &str) -> Option<(&'static dyn Ecosystem, &'static str)> {

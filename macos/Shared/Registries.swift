@@ -13,6 +13,7 @@ enum Registries {
         "ghcr.io",
         "proxy.golang.org",
         "api.nuget.org", "globalcdn.nuget.org",
+        "pub.dev", "pub.dartlang.org",
     ]
     static let socketPath = "/Library/GuardianShield/extension.sock"
     static let daemonIdentifier = "com.mikepenz.guardianshield.daemon"
