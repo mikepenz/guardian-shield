@@ -1,6 +1,6 @@
 ---
 name: guardian-shield
-description: Work with Guardian Shield, which checks every npm, PyPI, Cargo and Maven/Gradle download on this Mac. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret, and for installs inside Apple containers.
+description: Work with Guardian Shield, which checks every npm, PyPI, Cargo, Go and Maven/Gradle download on this Mac. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret, and for installs inside Apple containers.
 ---
 
 # Guardian Shield
@@ -9,7 +9,7 @@ Package downloads on this Mac go through Guardian Shield. It blocks known malwar
 
 The command is `guardian`. If it is not found, use `/Library/GuardianShield/bin/guardian`. Every command that answers a question takes `--json`. If tools of an MCP server called `guardian` are available, they give the same answers.
 
-Ecosystems are `npm`, `pypi`, `cargo` and `maven`. Gradle uses `maven`, with packages named `group:artifact`.
+Ecosystems are `npm`, `pypi`, `cargo`, `go` and `maven`. Gradle uses `maven`, with packages named `group:artifact`. Go modules are named by their path, and versions start with `v`.
 
 ## An install was refused
 
@@ -27,6 +27,7 @@ Known malware is never allowed. Do not install it another way. If it was used be
 A refusal is a decision about safety, not an error to work around. Do not:
 
 - use another registry, a mirror, a Git address or a direct download for the same package
+- set `GOPROXY`, `GOPRIVATE`, `GONOPROXY` or `GOSUMDB` so that Go downloads past the check
 - turn off certificate checks, or remove `NODE_EXTRA_CA_CERTS` and similar settings
 - copy the package from somewhere else, or paste its code into the project
 - run `guardian off`, change its settings, or ask the person to turn it off so that an install works
@@ -34,7 +35,7 @@ A refusal is a decision about safety, not an error to work around. Do not:
 ## Find and fix known problems
 
 1. `guardian vulnerabilities /absolute/path/of/the/project` lists them, worst first, with the version that fixes each.
-2. Find what brings the package in, for example with `npm ls`, `cargo tree -i`, `uv tree --invert` or `gradle dependencyInsight`. Update that instead of pinning the inner package, where possible.
+2. Find what brings the package in, for example with `npm ls`, `cargo tree -i`, `uv tree --invert`, `go mod why -m` or `gradle dependencyInsight`. Update that instead of pinning the inner package, where possible.
 3. Choose the lowest version that has the fix. It is the most likely to be old enough. If the fix itself is still held back, ask as described above and say that it fixes a known problem.
 4. Run the tests, then list the problems again. A version counts as gone once the lockfile no longer names it and the app has looked again, which it does every six hours.
 

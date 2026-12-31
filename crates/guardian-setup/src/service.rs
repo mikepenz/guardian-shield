@@ -67,7 +67,7 @@ pub const REMOVE: &[&str] = &[
 pub const WITHOUT_CERTIFICATE: &[&str] = &[
     "start a server for npm, pip, Cargo, Maven and Gradle on this Mac only, on a port that is kept",
     "no longer let macOS trust our certificate",
-    "send your npm, pip, Cargo, Maven and Gradle to that server, and close their own connections to the registries",
+    "send your npm, pip, Cargo, Maven and Gradle (without HTTPS also Go) to that server, and close their own connections to the registries",
     "close the connections of other tools to registries until you let them download directly",
     "stop checking repositories that you added",
 ];

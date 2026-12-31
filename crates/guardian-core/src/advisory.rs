@@ -204,7 +204,17 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
         let Some(package) = a.package else { continue };
         let Some(eco) = ALL.iter().copied().find(|e| !e.osv().is_empty() && e.osv() == package.ecosystem) else { continue };
         let name = eco.normalize(&package.name);
-        let ranges = a.ranges.into_iter().filter(|r| r.kind != "GIT").flat_map(|r| ranges(r.events)).collect::<Vec<_>>();
+        let spelled = |v: String| if v.is_empty() { v } else { eco.advisory_version(v) };
+        let ranges = a.ranges.into_iter().filter(|r| r.kind != "GIT").flat_map(|r| ranges(r.events));
+        let ranges = ranges.map(|(from, end)| {
+            let end = match end {
+                End::Fixed(v) => End::Fixed(spelled(v)),
+                End::Last(v) => End::Last(spelled(v)),
+                End::Open => End::Open,
+            };
+            (spelled(from), end)
+        });
+        let ranges = ranges.collect::<Vec<_>>();
         // The version list repeats what the ranges say, so keep it only when there are none.
         let versions = if ranges.is_empty() { a.versions } else { Vec::new() };
         match entries.iter_mut().find(|e| e.eco.id() == eco.id() && e.package == name) {
@@ -403,7 +413,7 @@ mod tests {
 
     #[test]
     fn ranges_and_fixes() {
-        let p = parse(br#"{"id":"GHSA-1","details":"x","affected":[{"package":{"ecosystem":"npm","name":"a"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.2.3"},{"introduced":"2.0.0"},{"last_affected":"2.1.0"}]}],"versions":["9.9.9"]},{"package":{"ecosystem":"Go","name":"b"}}],"database_specific":{"severity":"HIGH","cwe_ids":["CWE-79"]}}"#).unwrap();
+        let p = parse(br#"{"id":"GHSA-1","details":"x","affected":[{"package":{"ecosystem":"npm","name":"a"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.2.3"},{"introduced":"2.0.0"},{"last_affected":"2.1.0"}]}],"versions":["9.9.9"]},{"package":{"ecosystem":"Linux","name":"b"}}],"database_specific":{"severity":"HIGH","cwe_ids":["CWE-79"]}}"#).unwrap();
         assert_eq!(p.entries.len(), 1);
         let (a, npm) = (&p.entries[0].advisory, by_id("npm").unwrap());
         assert!(!a.malware && a.severity == Severity::High);
@@ -414,6 +424,16 @@ mod tests {
         assert_eq!(a.fixed_in(npm, "2.0.0"), None);
         let json = serde_json::to_string(a).unwrap();
         assert_eq!(Advisory { id: "GHSA-1".into(), ..serde_json::from_str(&json).unwrap() }, *a);
+    }
+
+    #[test]
+    fn go_versions_get_the_v_that_go_writes() {
+        let p = parse(br#"{"id":"GO-1","affected":[{"package":{"ecosystem":"Go","name":"github.com/A/b"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.2.3"},{"introduced":"2.0.0"},{"last_affected":"2.1.0"}]}]}]}"#).unwrap();
+        let (entry, go) = (&p.entries[0], by_id("go").unwrap());
+        assert_eq!(entry.package, "github.com/A/b", "case counts");
+        assert!(entry.advisory.affects(go, "v1.0.0") && entry.advisory.affects(go, "v2.1.0") && !entry.advisory.affects(go, "v1.2.3"));
+        assert_eq!(entry.advisory.fixed_in(go, "v1.0.0"), Some("v1.2.3"));
+        assert_eq!(update_to(go, std::slice::from_ref(&entry.advisory), "v1.0.0").as_deref(), Some("v1.2.3"));
     }
 
     #[test]

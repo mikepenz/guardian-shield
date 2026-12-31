@@ -7,6 +7,7 @@
 
 mod address;
 mod cargo;
+mod go;
 mod homebrew;
 mod json;
 mod maven;
@@ -79,6 +80,11 @@ pub trait Ecosystem: Sync {
     /// Whether what a lockfile pins names a release. What does not, such as a branch, cannot be matched with known problems.
     fn is_version(&self, _version: &str) -> bool {
         true
+    }
+
+    /// A version as advisories write it, in the form that the tools use.
+    fn advisory_version(&self, version: String) -> String {
+        version
     }
 
     /// Versions that people get only when they ask for them.
@@ -459,7 +465,7 @@ pub struct SigningKey {
 
 /// Every supported ecosystem. This is the only list.
 pub static ALL: &[&dyn Ecosystem] =
-    &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &homebrew::Homebrew, &ruby::Ruby, &swift::Swift];
+    &[&maven::Maven, &npm::Npm, &cargo::Cargo, &pypi::PyPi, &go::Go, &homebrew::Homebrew, &ruby::Ruby, &swift::Swift];
 
 /// Whose registry a host name belongs to, and the usual name of that host.
 pub fn for_host(host: &str) -> Option<(&'static dyn Ecosystem, &'static str)> {
