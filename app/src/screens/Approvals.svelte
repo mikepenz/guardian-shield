@@ -23,7 +23,7 @@
     'bad-signature': 'This file does not match what its registry signed or listed. It was stopped, and it can’t be approved.',
     insecure: 'It was asked for over http, without encryption. Anyone between you and the server could have changed it. Use the https address of the repository, or see Repositories in Settings.',
     denied: 'You never want this package, so it was stopped. It is on your list in Settings, under Never allow.',
-    vulnerable: 'This version has a critical known problem, and your settings block those. You can still allow it, if you know that the problem doesn’t affect you.',
+    vulnerable: 'This version has a serious known problem, and your settings block those. You can still allow it, if you know that the problem doesn’t affect you.',
   };
   const how = (b: Blocked) => (b.reason === 'insecure' ? 'Change the address of the repository to https, or use another repository.' : 'Find out what requires it, remove or replace it, and update the lockfile.');
   const prompt = (b: Blocked) => `Guardian Shield blocked ${b.package} ${b.version} (${b.ecosystem}), reason: ${b.reason}${b.advisory ? ` (${b.advisory})` : ''}. ${b.project ? `The project is ${b.project}. ` : ''}${how(b)} Do not try to get around the block.`;

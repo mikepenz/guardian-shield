@@ -14,7 +14,7 @@ The app itself is the design reference: run the preview (`npm run dev -- --mode 
 | "Keep waiting" ends the reminder, not the wait | The package stays listed under Approvals |
 | Trusting and allowing everything ask twice | They have no end or cover everything, so a warning comes before the confirmation |
 | Filters are lists, not rows of buttons | They still fit with twenty ecosystems or a hundred projects |
-| Pause stops only the age wait, for 15 minutes | Known malware stays blocked, and critical problems too if you block those |
+| Pause stops only the age wait, for 15 minutes | Known malware stays blocked, and serious problems too if you block those |
 | Turning off all protection is in Settings, under Danger | Needs typed words and a confirmation, and shows everywhere while off |
 | A registry mirror is set once per registry in Settings | Applies to every project and container, without changing them |
 | Agents can ask for approval, never give it | Same limit in the CLI and MCP |

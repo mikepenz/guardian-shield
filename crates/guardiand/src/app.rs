@@ -548,7 +548,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             let value = match key.as_str() {
                 "min_age" if value == 0 => 0,
                 "min_age" => value.clamp(DAY, 90 * DAY),
-                "block_critical" | "require_https" | "old_signatures" | DETAILED => i64::from(value != 0),
+                "block_critical" | "block_high" | "require_https" | "old_signatures" | DETAILED => i64::from(value != 0),
                 INTERVAL => value.clamp(3600, DAY),
                 KEEP_DELETED => value.clamp(0, 365),
                 MINUTES => value.clamp(0, LONGEST),
@@ -1302,6 +1302,7 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
     Ok(json!({
         "min_age": policy.min_age / DAY,
         "block_critical": policy.block_critical,
+        "block_high": policy.block_high,
         "off": policy.off,
         "require_https": policy.require_https,
         // Only where publishers sign with keys of their own, and someone insists on that, does it change anything.

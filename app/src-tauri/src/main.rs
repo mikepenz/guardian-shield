@@ -385,7 +385,7 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
     for b in list("blocked").iter().take(3) {
         let why = match text(b, "reason").as_str() {
             "malware" => "It is known malware.",
-            "vulnerable" => "It has a critical known problem.",
+            "vulnerable" => "It has a serious known problem.",
             "insecure" => "It was asked for without encryption.",
             "denied" => "It is on your Never allow list.",
             _ => "It was changed after it was published.",

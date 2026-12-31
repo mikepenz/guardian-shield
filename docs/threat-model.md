@@ -13,7 +13,7 @@ It protects package downloads from npm, PyPI, crates.io and Maven repositories o
 Repositories you add in Settings are checked too. The app finds candidates in your settings, projects and lockfiles, but checks none until you agree.
 
 - A version that is younger than the waiting time (7 days by default) is refused.
-- A version that a public advisory lists as malware is refused. So is a version with a critical vulnerability, unless you turn that off.
+- A version that a public advisory lists as malware is refused. So is a version with a critical vulnerability, unless you turn that off, and one with a high vulnerability if you turn that on.
 - A package asked for over `http://` is refused, unless you turn that off or allow one server.
 - Checksums and signatures are compared where the registry publishes them (with the exceptions below).
 
@@ -58,7 +58,7 @@ While containers run, the service compares the packet filter with its rules ever
 ### A malicious new package version
 
 - **Stops it:** the waiting time, and refusal of versions listed as malware, which no approval overrides (`crates/guardian-core/src/policy.rs`, `advisory.rs`). A version without a known date is refused.
-- **Remains:** malware that stays unreported longer than the wait passes. Packages you trust skip the wait. A pause skips the wait for all packages. An approval of a package skips both the wait and the critical vulnerability block. Approvals apply to all projects. One that was given because a version was too new is removed once the version is old enough, unless another check would then stop it.
+- **Remains:** malware that stays unreported longer than the wait passes. Packages you trust skip the wait. A pause skips the wait for all packages. An approval of a package skips both the wait and the vulnerability block. Approvals apply to all projects. One that was given because a version was too new is removed once the version is old enough, unless another check would then stop it.
 
 ### A changed or replaced file
 
@@ -213,7 +213,7 @@ The code contains no telemetry, crash reporting or update check. These are the c
 
 - Only the listed hosts and the repositories you added are checked. Requests to them that the service does not recognize as a listing or package file may be passed on unchecked. For Maven that includes paths outside the repository folders it knows. `maven.google.com` only redirects to a host that is checked.
 - The confirmation is enforced by the app, not by the service.
-- Rules are global to the Mac. Approvals of a package also lift the critical vulnerability block.
+- Rules are global to the Mac. Approvals of a package also lift the vulnerability block.
 - Maven downloads are not verified unless you allow only signed ones, and their dates rest on file dates that the server reports.
 - One exception is built in: the Android emulator, identified by its code signature, reaches `dl.google.com` unchecked (`crates/guardiand/src/exceptions`). Google signs it in a way that lets other programs of the same user load code into it, so such a program can use this exception too. It leads to Google's server only.
 - A connection to a registry that names another server in its greeting, or none, is refused. If macOS tells us only an address, that is not possible, since other sites can share it with a registry. HTTP/3 to a registry is refused, so tools go on with TCP. Containers can still use it.

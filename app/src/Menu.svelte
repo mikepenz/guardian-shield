@@ -18,7 +18,7 @@
   const refused = $derived(stopped());
   const view = $derived(!app.running ? 'gone' : isOff() ? 'off' : bad ? 'bad' : refused ? 'stopped' : first ? 'held' : 'ok');
   const REFUSED: Record<string, string> = {
-    vulnerable: 'has a critical known problem', insecure: 'was asked for without encryption', denied: 'is on your Never allow list',
+    vulnerable: 'has a serious known problem', insecure: 'was asked for without encryption', denied: 'is on your Never allow list',
     'bad-signature': 'doesn’t match what its registry signed',
   };
   /** Nothing left to ask, so the window goes. */
