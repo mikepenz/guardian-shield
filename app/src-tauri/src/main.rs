@@ -59,7 +59,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             ask,
             ask_together,
-            can_tell,
+            notification_permission,
+            allow_notifications,
             checks,
             apply_fix,
             early,
@@ -538,8 +539,22 @@ async fn ask(command: Value) -> Result<Value> {
     Ok(answer)
 }
 
-/// Whether a notification would reach the person now.
+/// What macOS allows: `allowed`, `ask`, `denied` or `silent`. Asking this shows no question.
 #[tauri::command]
+async fn notification_permission() -> Result<String> {
+    bridge::call("notification-permission", "").await
+}
+
+/// Has macOS ask, or opens its settings where only the person can change the answer.
+#[tauri::command]
+async fn allow_notifications() -> Result<String> {
+    let now = bridge::call("allow-notifications", "").await?;
+    // The next download is held without waiting for the next look.
+    tell_whether_we_can_tell().await;
+    Ok(now)
+}
+
+/// Whether a notification would reach the person now.
 async fn can_tell() -> bool {
     bridge::call("can-tell", "").await.is_ok_and(|a| a == "on")
 }

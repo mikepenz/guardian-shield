@@ -34,6 +34,8 @@ private struct Call {
         case "trash-app": NSWorkspace.shared.recycle([Bundle.main.bundleURL]) { _, error in call(error == nil, error?.localizedDescription ?? "") }
         case "notify": notify(argument, call)
         case "can-tell": canTell(call)
+        case "notification-permission": permission(call)
+        case "allow-notifications": allowNotifications(call)
         case "open": call(URL(string: argument).map(NSWorkspace.shared.open) ?? false)
         case "login": login(argument, call)
         case "choose-folder": chooseFolder(call)
@@ -299,7 +301,6 @@ private final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     ])
 }
 
-/// Takes `id`, `title`, `body`, `kind` and `about`. The same id replaces an earlier notification.
 /// Whether a notification would be seen now. Asking for the permission shows a question only the first time.
 private func canTell(_ call: Call) {
     let center = UNUserNotificationCenter.current()
@@ -312,6 +313,32 @@ private func canTell(_ call: Call) {
     }
 }
 
+/// `ask` while the person has not been asked, `silent` while notifications only go to the list. Shows no question.
+private func permission(_ call: Call) {
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+        switch settings.authorizationStatus {
+        case .notDetermined: call(true, "ask")
+        case .denied: call(true, "denied")
+        default: call(true, settings.alertStyle == .none ? "silent" : "allowed")
+        }
+    }
+}
+
+private func allowNotifications(_ call: Call) {
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+        if settings.authorizationStatus == .notDetermined {
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in permission(call) }
+            return
+        }
+        // macOS asks only once. After that, only its settings change the answer.
+        let page = "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "")"
+        if let url = URL(string: page) { DispatchQueue.main.async { NSWorkspace.shared.open(url) } }
+        permission(call)
+    }
+}
+
+/// Takes `id`, `title`, `body`, `kind` and `about`. The same id replaces an earlier notification.
 private func notify(_ json: String, _ call: Call) {
     guard let n = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String] else { return call(false, "unreadable") }
     let center = UNUserNotificationCenter.current()
