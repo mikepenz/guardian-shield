@@ -22,7 +22,7 @@ fn stricter(c: &Value, now: &Value) -> bool {
         "detailed_log" | "keep_deleted" | "hold_minutes" => true,
         // The service tells the wait in days, and takes it in seconds.
         "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
-        "block_critical" | "block_high" | "require_https" | "signed" => new != 0,
+        "block_critical" | "block_high" | "require_https" | "require_pinned" | "signed" => new != 0,
         "old_signatures" => new == 0,
         key if key.starts_with("direct:") => new == 0,
         key if key.starts_with("signed:") || key.starts_with("wait:") => new != 0,
@@ -52,9 +52,9 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
         // It only warns, but it is one more thing that is then looked for.
         "commit-check" if c["named"] == true => Some("stop warning about passwords by name".into()),
         "commit-check" if c["skipped"] == true => Some("let commits that skip hooks through unchecked".into()),
-        "commit-check" => Some("stop checking commits for secrets".into()),
-        "allow-secret" if c["everywhere"] == true => Some("let a string that looks like a secret through in every commit".into()),
-        "allow-secret" => Some("let a file be committed with what looks like a secret".into()),
+        "commit-check" => Some("stop checking commits".into()),
+        "allow-secret" if c["everywhere"] == true => Some("let what stopped a commit, such as a secret, through in every commit".into()),
+        "allow-secret" => Some("let a file be committed with what stopped it, such as a secret".into()),
         // Only makes a certificate that nobody trusts yet.
         "prepare-repositories" => None,
         "cover-repositories" if covers_more(c, now) => None,
@@ -85,6 +85,7 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
             None => format!("fetch packages from {} again, without the mirror", text("registry")),
         }),
         "set" if stricter(c, now) => None,
+        "set" if text("key") == "require_pinned" => Some("let commits add versions that are not pinned".into()),
         "set" if text("key").starts_with("direct:") => {
             Some(format!("let tools for {} download straight from the registry, unchecked", &text("key")["direct:".len()..]))
         }
@@ -155,6 +156,7 @@ mod tests {
             json!({ "command": "set", "key": "block_critical", "value": 0 }),
             json!({ "command": "set", "key": "block_high", "value": 0 }),
             json!({ "command": "set", "key": "require_https", "value": 0 }),
+            json!({ "command": "set", "key": "require_pinned", "value": 0 }),
             json!({ "command": "set", "key": "old_signatures", "value": 1 }),
             json!({ "command": "set", "key": "signed:npm", "value": 0 }),
             json!({ "command": "set", "key": "signed", "value": 0 }),
@@ -191,6 +193,7 @@ mod tests {
             json!({ "command": "set", "key": "min_age", "value": 14 * 86400 }),
             json!({ "command": "set", "key": "block_critical", "value": 1 }),
             json!({ "command": "set", "key": "block_high", "value": 1 }),
+            json!({ "command": "set", "key": "require_pinned", "value": 1 }),
             json!({ "command": "set", "key": "old_signatures", "value": 0 }),
             json!({ "command": "set", "key": "advisory_interval", "value": 3600 }),
             json!({ "command": "set", "key": "detailed_log", "value": 0 }),

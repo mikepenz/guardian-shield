@@ -7,7 +7,7 @@ pub mod live;
 mod repositories;
 mod stamps;
 
-pub use commits::{Passed, Stopped};
+pub use commits::{PINNED, Passed, Stopped};
 pub use downloads::{Compared, Download};
 pub use repositories::{Decision, Repository};
 pub use stamps::{Moved, Sight, Stamped};

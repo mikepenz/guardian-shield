@@ -6,7 +6,8 @@
 //! A download is dated by the `Last-Modified` of the archive, which Hex sets and does not document. It changes when a
 //! version is published anew, which Hex allows for a short time.
 
-use crate::{Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Request, address, text};
+mod pins;
+use crate::{Cache, Dates, Ecosystem, Listing, Open, Pin, Read, Registry, Request, address, text};
 use std::cmp::Ordering;
 
 pub struct Hex;
@@ -82,6 +83,12 @@ impl Ecosystem for Hex {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["mix.exs", "rebar.config"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(path, text)
     }
 
     fn classify(&self, _host: &str, path: &str) -> Request {

@@ -8,8 +8,9 @@
 //! a few minutes later, and which is later still where nuget.org wrote a file again, as it did when it signed everything
 //! in 2018. Nobody promises that header.
 
+mod pins;
 use crate::{
-    Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Release, Request, address,
+    Cache, Dates, Ecosystem, Listing, Open, Pin, Read, Registry, Release, Request, address,
     json::{self, Entries, Writer},
     text::{self, Dotted},
 };
@@ -182,6 +183,12 @@ impl Ecosystem for NuGet {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["packages.lock.json", "packages.config", "Directory.Packages.props", "global.json", "nuget.config"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, _path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(text)
     }
 
     fn classify(&self, _host: &str, path: &str) -> Request {

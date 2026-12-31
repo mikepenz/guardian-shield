@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Whether commits are checked for secrets, what that stopped, and what a person let through.
+  // Whether commits are checked for secrets and pinned versions, what that stopped, and what a person let through.
   import { ask, call, explain, type CommitCheck, type Commits, type Stopped } from '../api';
   type Extras = Pick<CommitCheck, 'strict' | 'named'>;
   import { act, app, fail, toast } from '../state.svelte';
@@ -29,7 +29,7 @@
   function turnOn(title: string, p: CommitCheck['preview'], change: Partial<Extras>, said: string) {
     app.sheet = {
       title, button: 'Turn on',
-      text: 'These lines are added to your Git settings. No repository is changed. Turning it off takes them out again and leaves the rest as it was.',
+      text: `These lines are added to your Git settings. No repository is changed. Turning it off takes them out again and leaves the rest as it was.${data?.pinned ? ' The check also stops commits that add versions that are not pinned, which you can turn off.' : ''}`,
       lines: [{ file: home(p.file), add: p.lines }], done: () => set(true, change, said),
     };
   }
@@ -38,12 +38,16 @@
   const uncovered = $derived(check?.gits.filter((g) => !g.covered) ?? []);
   const gitName = (path: string) => path.includes('CommandLineTools') ? 'Apple’s Git' : path.includes('Xcode') ? 'Xcode’s Git' : path.startsWith('/opt/homebrew') ? 'Homebrew’s Git' : path;
   const asked = $derived(data?.stopped.filter((s) => s.note).length ?? 0);
+  const isPin = (s: { kind: string }) => s.kind.startsWith('unpinned ');
+  const pins = $derived(data?.stopped.filter(isPin).length ?? 0);
+  const secrets = $derived((data?.stopped.length ?? 0) - pins);
+  const counted = $derived([secrets ? plural(secrets, 'secret') : '', pins ? plural(pins, 'open version') : ''].filter(Boolean).join(' and '));
   const head = $derived<[string, string]>(
     !check ? ['Commits', '']
     : !check.on ? ['Commits are not checked.', 'A token or key that is committed stays in the history, also after you delete the line.']
-    : [data?.stopped.length ? `${plural(data.stopped.length, 'secret')} stopped.${asked ? ` ${asked} ${asked === 1 ? 'needs' : 'need'} you.` : ''}` : 'Commits are checked for secrets.', 'A commit that would add a secret is stopped before it is made. Nothing leaves your Mac.']);
+    : [data?.stopped.length ? `${counted} stopped.${asked ? ` ${asked} ${asked === 1 ? 'needs' : 'need'} you.` : ''}` : 'Commits are checked for secrets.', `A commit that would add a secret${data?.pinned ? ' or a version that is not pinned' : ''} is stopped before it is made. Nothing leaves your Mac.`]);
   // As Git's message has it, but at the start of a line. npm keeps its own spelling.
-  const capital = (kind: string) => kind.replace(/^(private|secret)/, (w) => w[0].toUpperCase() + w.slice(1));
+  const capital = (kind: string) => kind.replace(/^(private|secret|unpinned)/, (w) => w[0].toUpperCase() + w.slice(1));
   // The services come from the check itself, the best known first.
   const stops = $derived(check?.services.filter((s) => s.stops).map((s) => s.name) ?? []);
   const warns = $derived(check?.services.filter((s) => !s.stops).map((s) => s.name) ?? []);
@@ -74,6 +78,12 @@
           ? set(true, { named: false }, 'Passwords by name are no longer warned about')
           : turnOn('Also warn about passwords by name?', check!.named_preview, { named: true }, 'Passwords by name are warned about')))}
       </div>
+      {#if data?.pinned !== undefined}
+        <div class="row">
+          <span class="m"><b>Require pinned versions</b><small>Stops a commit that adds a range, a “latest” or a branch instead of one version, a GitHub action without the full hash of a commit, or a container image without a digest. What is already there stays.</small></span>
+          {@render toggle(data.pinned, 'Require pinned versions', !check.on, () => act(data!.pinned ? 'Versions no longer have to be pinned' : 'Versions have to be pinned', 'set', { key: 'require_pinned', value: data!.pinned ? 0 : 1 }))}
+        </div>
+      {/if}
     </div>
     {#if check.problem}<div class="callout held">{check.problem}</div>{/if}
     {#if check.on && !check.current}<div class="callout held"><span class="m">The lines in your Git settings are from another version.</span><button class="btn sm" onclick={() => set(true, {}, 'Commits are checked')}>Update them</button></div>{/if}
@@ -99,7 +109,7 @@
         </div>
       {/each}
     </div>
-    <p class="hint">Take a real secret out of the file. If it was ever pushed, replace it where you got it.</p>
+    <p class="hint">{#if secrets}Take a real secret out of the file. If it was ever pushed, replace it where you got it. {/if}{#if pins}Name one exact version, the full hash of a commit for a GitHub action or a Git address, or the digest of a container image.{/if}</p>
   </section>
 {/if}
 
@@ -122,6 +132,7 @@
     <header><h3>What it catches</h3></header>
     <div class="card">
       <div class="row"><span class="m"><b>Stops a commit</b><small>Private keys, and tokens of {stops.length} services, among them {few(stops.slice(0, 5))}</small></span></div>
+      {#if data?.pinned}<div class="row"><span class="m"><b>Stops a commit that adds open versions</b><small>In the manifests of npm, Python, Cargo, Gradle, Maven, NuGet, Dart, Composer, Ruby, Elixir, Erlang and Swift, and Git repositories named for Haskell and R; actions in GitHub workflows without a commit hash; container images without a digest in Dockerfiles, Compose files and workflows; and @latest in workflows, scripts and Dockerfiles</small></span></div>{/if}
       <div class="row"><span class="m"><b>Only warns</b><small>{check.named ? 'Passwords, tokens and keys that only their name gives away, passwords' : 'Passwords'} in connection addresses, signed web tokens, Google API keys, Stripe test keys, added .env files, and tokens of {warns.length} more services, among them {few(warns.slice(0, 3))}</small></span></div>
       <div class="row"><span class="m"><b>What it can’t do</b><small>It prevents accidents, not intent: a program that runs as you can get around it. Some apps bring their own Git and may never call it. Changes made on the web are not checked. {check.named ? 'A secret without a form of its own is only guessed at from its name, so some are missed.' : 'A secret without a form of its own, such as a password in a setting, is only looked for if you turn on the warning by name.'} Only what a commit adds is looked at, and no provider is asked whether a token is real.</small></span></div>
       <details>

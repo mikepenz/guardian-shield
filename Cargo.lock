@@ -511,6 +511,8 @@ version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "guardian-bench",
+ "guardian-github",
+ "guardian-registry",
  "guardian-secrets",
  "serde",
  "serde_json",

@@ -180,7 +180,8 @@ export interface CommitCheck {
 export interface Stopped { id: string; repository: string; file: string; line: number; kind: string; hint: string; at: number; note: string }
 /** What a person let through, in its file or everywhere. */
 export interface Passed { id: string; everywhere: boolean; repository: string; file: string; kind: string; hint: string; at: number }
-export interface Commits { now: number; stopped: Stopped[]; allowed: Passed[] }
+/** `pinned`: commits may not add versions that are not pinned. An older service does not say. */
+export interface Commits { now: number; stopped: Stopped[]; allowed: Passed[]; pinned?: boolean }
 
 /** A separate build with sample data, to look at every screen in a browser. */
 const preview = import.meta.env.MODE === 'preview';

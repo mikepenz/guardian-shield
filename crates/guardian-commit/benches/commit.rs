@@ -50,7 +50,7 @@ fn main() {
     let mut s = Suite::new("guardian-commit");
     let hook = |dir: &Path| {
         let g = Git::new(dir);
-        move || staged(black_box(&g), false).unwrap()
+        move || staged(black_box(&g), false, true).unwrap()
     };
 
     if s.wants("staged/1 file") {
@@ -59,7 +59,7 @@ fn main() {
         git(repo.path(), &["add", "-A"]);
         s.bench("staged/1 file, 20 lines (the usual commit)", hook(repo.path()));
         let g = Git::new(repo.path());
-        s.bench("staged/1 file, 20 lines, with names", || staged(black_box(&g), true).unwrap());
+        s.bench("staged/1 file, 20 lines, with names", || staged(black_box(&g), true, true).unwrap());
     }
 
     if s.wants("staged/nothing") {
@@ -83,6 +83,21 @@ fn main() {
         s.bench("staged/lockfile with 6000 packages (1.5 MB)", hook(repo.path()));
     }
 
+    // A manifest is read whole, as it is and as it was.
+    if s.wants("staged/manifest") {
+        let repo = repository(10, 0);
+        let manifest = |more: &str| {
+            let all: String = (0..150).map(|i| format!("    \"package-{i}\": \"1.0.{i}\",\n")).collect();
+            format!("{{\n  \"dependencies\": {{\n{all}    \"last\": \"{more}\"\n  }}\n}}\n")
+        };
+        write(repo.path(), "package.json", &manifest("1.0.0"));
+        git(repo.path(), &["add", "-A"]);
+        git(repo.path(), &["commit", "-q", "-m", "manifest"]);
+        write(repo.path(), "package.json", &manifest("2.0.0"));
+        git(repo.path(), &["add", "-A"]);
+        s.bench("staged/manifest with 150 dependencies changed", hook(repo.path()));
+    }
+
     if s.wants("staged/30 binary") {
         let repo = repository(10, 0);
         for i in 0..30 {
@@ -102,7 +117,7 @@ fn main() {
         write(repo.path(), "src/m0/f0.rs", &format!("{}const T: &str = \"{token}\";\n", data::source_code(3_000, 0)));
         git(repo.path(), &["add", "-A"]);
         let g = Git::new(repo.path());
-        s.bench("staged/secret found, history of 300 commits", || staged(black_box(&g), false).unwrap());
+        s.bench("staged/secret found, history of 300 commits", || staged(black_box(&g), false, true).unwrap());
 
         // The list of what a person let through, as the service writes it.
         let allowed = repo.path().join("allowed.json");
@@ -110,7 +125,7 @@ fn main() {
         fs::write(&allowed, format!("{{\"salt\":\"{}\",\"allowed\":{}}}", "s".repeat(64), serde_json::to_string(&ids).unwrap())).unwrap();
         s.bench("allowed/read a list of 2000", || Allowed::read(black_box(&allowed)).unwrap());
         let list = Allowed::read(&allowed).unwrap();
-        let found = staged(&g, false).unwrap().findings;
+        let found = staged(&g, false, true).unwrap().findings;
         s.bench("allowed/fingerprints of a finding, and the lookup", || {
             for f in &found {
                 black_box(list.has(&list.ids("/repo", f)));
@@ -125,7 +140,7 @@ fn main() {
         let (old, new) = (git(repo.path(), &["rev-parse", "HEAD~1"]), git(repo.path(), &["rev-parse", "HEAD"]));
         let now = i64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_secs()).unwrap();
         // Everything is known already, which is what a push of old commits looks like.
-        s.bench("updates/branch moved, commit is reachable", || updates(black_box(&g), &format!("{old} {new} HEAD\n"), now).unwrap());
+        s.bench("updates/branch moved, commit is reachable", || updates(black_box(&g), &format!("{old} {new} HEAD\n"), now, true).unwrap());
     }
     s.finish();
 }

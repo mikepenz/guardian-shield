@@ -8,7 +8,8 @@ mod local;
 mod repositories;
 mod version;
 
-use crate::{Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, text};
+mod pins;
+use crate::{Address, Algorithm, Cache, Ecosystem, Listing, Open, Pin, Proof, Registry, Release, Request, text};
 use std::cmp::Ordering;
 
 pub struct Ruby;
@@ -151,6 +152,12 @@ impl Ecosystem for Ruby {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["Gemfile", "gems.rb"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, _path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(text)
     }
     fn compare(&self, a: &str, b: &str) -> Ordering {
         version::compare(a, b)

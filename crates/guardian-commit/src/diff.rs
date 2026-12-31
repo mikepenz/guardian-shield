@@ -16,7 +16,9 @@ pub struct File {
     pub path: String,
     pub new: bool,
     binary: bool,
-    blob: String,
+    pub blob: String,
+    /// What the file was before. Only zeros for a new one.
+    pub before: String,
     /// Added lines that stand together, and the number of the first one.
     pub added: Vec<(usize, String)>,
 }
@@ -170,7 +172,9 @@ fn parse(patch: &[u8]) -> Vec<File> {
         } else if line.starts_with("new file mode") {
             file.new = true;
         } else if let Some(ids) = line.strip_prefix("index ") {
-            file.blob = ids.split(['.', ' ']).filter(|p| !p.is_empty()).nth(1).unwrap_or_default().to_owned();
+            let mut ids = ids.split(['.', ' ']).filter(|p| !p.is_empty());
+            file.before = ids.next().unwrap_or_default().to_owned();
+            file.blob = ids.next().unwrap_or_default().to_owned();
         } else if let Some(after) = line.strip_prefix("+++ ").filter(|a| *a != "/dev/null") {
             file.path = name(after);
         } else if line.starts_with("Binary files ") {

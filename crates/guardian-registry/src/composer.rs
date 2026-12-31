@@ -8,8 +8,9 @@
 //! The date of a version is `published-time`, which Packagist sets and which Composer names as the one that the author
 //! of a package cannot choose. Branches (`dev-…`) have a list of their own, which passes as it is.
 
+mod pins;
 use crate::{
-    Ecosystem, Listing, Pin, Registry, Release, Request, address,
+    Ecosystem, Listing, Open, Pin, Registry, Release, Request, address,
     json::{self, Entries, Writer},
     text,
 };
@@ -182,6 +183,12 @@ impl Ecosystem for Composer {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["composer.json"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, _path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(text)
     }
 
     fn classify(&self, _host: &str, path: &str) -> Request {

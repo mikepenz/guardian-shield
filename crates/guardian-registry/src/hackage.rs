@@ -10,7 +10,8 @@
 //! A download is dated by the `Last-Modified` of the archive, which Hackage sets and does not document. It is the time
 //! of the upload, and a later change of the package description leaves it alone.
 
-use crate::{Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Request, address, text};
+mod pins;
+use crate::{Cache, Dates, Ecosystem, Listing, Open, Pin, Read, Registry, Request, address, text};
 use std::cmp::Ordering;
 
 pub struct Hackage;
@@ -73,6 +74,12 @@ impl Ecosystem for Hackage {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["cabal.project", "stack.yaml", "package.yaml"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(path, text)
     }
 
     // Its API, which is asked with `POST`. However a path is written, it is closed.

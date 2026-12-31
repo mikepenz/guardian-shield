@@ -87,7 +87,7 @@
 
 {#if offer && part === 'files'}
   <div class="callout">
-    <span class="m"><b>Stop secrets before they are committed?</b> Commits that would add a token or private key are stopped on this Mac.</span>
+    <span class="m"><b>Stop secrets before they are committed?</b> Commits that would add a token, a private key or a version that is not pinned are stopped on this Mac.</span>
     <button class="btn sm primary" onclick={() => answer(true)}>Show me</button>
     <button class="btn sm ghost" onclick={() => answer(false)}>No thanks</button>
   </div>

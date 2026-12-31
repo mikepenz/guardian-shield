@@ -8,7 +8,8 @@
 //! keeps it when it moves to the archive. Built packages are dated when they were built, which can be days later, and
 //! again whenever they are built anew.
 
-use crate::{Cache, Dates, Ecosystem, Installed, Listing, Pin, Read, Registry, Request, address, text};
+mod pins;
+use crate::{Cache, Dates, Ecosystem, Installed, Listing, Open, Pin, Read, Registry, Request, address, text};
 use serde::Deserialize;
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -94,6 +95,12 @@ impl Ecosystem for Cran {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["DESCRIPTION", "renv.lock"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, _path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(text)
     }
 
     fn classify(&self, _host: &str, path: &str) -> Request {

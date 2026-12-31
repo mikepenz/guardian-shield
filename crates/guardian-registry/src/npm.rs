@@ -3,8 +3,9 @@
 mod import;
 mod repositories;
 
+mod pins;
 use crate::{
-    Address, Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Proof, Registry, Release, Request, Signature, SigningKey,
+    Address, Algorithm, Cache, Dates, Ecosystem, Listing, Open, Pin, Proof, Registry, Release, Request, Signature, SigningKey,
     json::{self, Entries, Writer},
     text,
 };
@@ -42,6 +43,12 @@ impl Ecosystem for Npm {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["package.json"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, _path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(text)
     }
     fn compare(&self, a: &str, b: &str) -> Ordering {
         text::semver(a, b)

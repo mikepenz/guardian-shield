@@ -1,10 +1,12 @@
-//! Checks what a commit adds for secrets, before it is made or as Git records it. Nothing leaves the Mac, and a secret
-//! never leaves this program: what is told is where it is and what sort it is.
+//! Checks what a commit adds, before it is made or as Git records it: secrets, and definitions that do not pin one
+//! version. Nothing leaves the Mac, and a secret never leaves this program: what is told is where it is and what sort it
+//! is.
 
 mod allow;
 mod diff;
 mod git;
 mod history;
+mod pins;
 mod scan;
 
 pub use allow::{Allowed, Ids};
@@ -42,8 +44,9 @@ pub struct Check {
 /// While these exist, a commit takes over what others made.
 const COMING_IN: [&str; 3] = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"];
 
-/// What is staged for the next commit. `by_name` also warns about what only the name of a setting gives away.
-pub fn staged(git: &Git, by_name: bool) -> io::Result<Check> {
+/// What is staged for the next commit. `by_name` also warns about what only the name of a setting gives away, and
+/// `pinned` stops what does not pin one version.
+pub fn staged(git: &Git, by_name: bool, pinned: bool) -> io::Result<Check> {
     let change = diff::read(git, &["diff", "--cached"])?;
     let mut findings = scan::files(&change.files, by_name);
     if findings.iter().any(|f| f.stop) {
@@ -53,7 +56,12 @@ pub fn staged(git: &Git, by_name: bool) -> io::Result<Check> {
             finding.stop &= !known;
         }
     }
-    Ok(Check { findings, notes: change.notes })
+    let mut notes = change.notes;
+    if pinned {
+        // What the other side of a merge brings in is not new here either.
+        pins::check(git, &change.files, &COMING_IN, &mut findings, &mut notes);
+    }
+    Ok(Check { findings, notes })
 }
 
 /// A commit of this person made more than this many seconds ago is not one that is being made now.
@@ -64,7 +72,7 @@ const MOST: usize = 50;
 /// The stricter check, as Git is about to move a branch: `updates` are its lines of old value, new value and name.
 /// Only commits are checked that this person just made and that exist nowhere yet, on the branch that is checked out.
 /// Where that is in doubt, nothing is stopped.
-pub fn updates(git: &Git, updates: &str, now: i64) -> io::Result<Check> {
+pub fn updates(git: &Git, updates: &str, now: i64, pinned: bool) -> io::Result<Check> {
     let is_id = |id: &str| id.len() >= 40 && id.bytes().all(|b| b.is_ascii_hexdigit()) && id.bytes().any(|b| b != b'0');
     let moves: Vec<(&str, &str, &str)> = updates
         .lines()
@@ -110,13 +118,19 @@ pub fn updates(git: &Git, updates: &str, now: i64) -> io::Result<Check> {
         };
         let mut findings = scan::files(&change.files, false);
         findings.retain(|f| f.stop);
+        // What a rebase, a merge or an amended commit takes over was there before.
+        let mut before = vec!["ORIG_HEAD", "FETCH_HEAD"];
+        before.extend(COMING_IN);
+        before.extend(&parents);
+        before.extend(moves.iter().map(|m| m.0).filter(|old| is_id(old)));
         if !findings.is_empty() {
-            let mut from = vec!["--all", "--reflog", "ORIG_HEAD", "FETCH_HEAD"];
-            from.extend(COMING_IN);
-            from.extend(&parents);
-            from.extend(moves.iter().map(|m| m.0).filter(|old| is_id(old)));
+            let mut from = vec!["--all", "--reflog"];
+            from.extend(&before);
             let known = history::holds(git, &from, &findings)?;
             check.findings.extend(findings.into_iter().zip(known).filter(|(_, known)| !known).map(|(f, _)| f));
+        }
+        if pinned {
+            pins::check(git, &change.files, &before, &mut check.findings, &mut check.notes);
         }
     }
     Ok(check)

@@ -11,6 +11,7 @@ use crate::{
     shown::shown,
 };
 use guardian_core::hold::{LONGEST, MINUTES};
+use guardian_core::store::PINNED;
 use guardian_core::{
     DAY, Reason, Store,
     advisory::{Problem, problems, update_to},
@@ -550,7 +551,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             let value = match key.as_str() {
                 "min_age" if value == 0 => 0,
                 "min_age" => value.clamp(DAY, 90 * DAY),
-                "block_critical" | "block_high" | "require_https" | "old_signatures" | DETAILED => i64::from(value != 0),
+                "block_critical" | "block_high" | "require_https" | "old_signatures" | PINNED | DETAILED => i64::from(value != 0),
                 INTERVAL => value.clamp(3600, DAY),
                 KEEP_DELETED => value.clamp(0, 365),
                 MINUTES => value.clamp(0, LONGEST),
@@ -560,6 +561,10 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             store.set(&key, value)?;
             if key == DETAILED {
                 guardian_log::detailed(value != 0);
+            }
+            // The check before commits reads it from the file.
+            if key == PINNED {
+                commits::publish(store)?;
             }
             done
         }
@@ -1334,6 +1339,7 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         "block_high": policy.block_high,
         "off": policy.off,
         "require_https": policy.require_https,
+        "require_pinned": store.requires_pinned()?,
         // Only where publishers sign with keys of their own, and someone insists on that, does it change anything.
         "old_signatures": kinds.iter().any(|e| e.signed_by().is_some() && e.signing_keys().is_empty() && policy.looks_at_signatures(e.id())).then_some(policy.old_signatures),
         "signed": kinds.iter().filter_map(|e| Some((e, e.signed_by()?))).map(|(e, by)| json!({ "ecosystem": e.id(), "name": e.name(), "text": by, "on": policy.signed.iter().any(|s| s == e.id()) })).collect::<Vec<_>>(),
@@ -2103,6 +2109,21 @@ mod tests {
         reset_confirmation(&store).unwrap();
         assert_eq!(fingerprints(), Value::Null);
         assert_eq!(run(json!({ "command": "notices", "since": 1 })).unwrap()["confirmation_reset"], true, "the person hears about it");
+    }
+
+    #[test]
+    fn the_check_before_commits_reads_whether_versions_have_to_be_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let published = || {
+            let text = std::fs::read(dir.path().join(guardian_setup::COMMITS)).unwrap();
+            serde_json::from_slice::<Value>(&text).unwrap()["pinned"].clone()
+        };
+        commits::publish(&store).unwrap();
+        assert_eq!((published(), run(json!({ "command": "settings" }))["require_pinned"].clone()), (json!(true), json!(true)));
+        run(json!({ "command": "set", "key": "require_pinned", "value": 0 }));
+        assert_eq!((published(), run(json!({ "command": "settings" }))["require_pinned"].clone()), (json!(false), json!(false)));
     }
 
     #[test]

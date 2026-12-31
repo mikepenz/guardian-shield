@@ -23,10 +23,12 @@ export const check = (): CommitCheck => ({
 });
 export const set = (to: { on: boolean; strict: boolean; named: boolean }) => { on = to.on; strict = to.on && to.strict; named = to.on && to.named; };
 
-const data: Commits = flag === 'empty' || flag === 'off' ? { now, stopped: [], allowed: [] } : {
+const data: Commits = flag === 'empty' || flag === 'off' ? { now, stopped: [], allowed: [], pinned: true } : {
   now,
+  pinned: true,
   stopped: [
     { id: 'a1', repository: base + 'harbor-web', file: 'scripts/release.sh', line: 14, kind: 'GitHub token', hint: 'ghp_…7Qd2', at: now - H, note: '' },
+    { id: 'a3', repository: base + 'harbor-web', file: '.github/workflows/ci.yml', line: 9, kind: 'unpinned action', hint: 'actions/checkout v4', at: now - 3 * H, note: '' },
     { id: 'a2', repository: base + 'ferry-api', file: 'src/test/resources/keys/test.pem', line: 1, kind: 'private key', hint: '', at: now - 2 * D, note: 'A key made for the tests. It opens nothing.' },
   ],
   allowed: [

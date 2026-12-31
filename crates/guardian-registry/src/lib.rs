@@ -18,12 +18,16 @@ mod json;
 mod maven;
 mod npm;
 mod nuget;
+pub mod pins;
 mod pypi;
 mod ruby;
 mod swift;
 mod text;
+mod toml;
+pub mod yaml;
 
 pub use address::{Address, authority};
+pub use pins::Open;
 use std::{borrow::Cow, cmp::Ordering, path::Path};
 
 /// What the rest of the app needs to know about an ecosystem.
@@ -75,6 +79,15 @@ pub trait Ecosystem: Sync {
     }
     /// Files that mark a project root.
     fn manifests(&self) -> &'static [&'static str];
+    /// Whether [`Self::unpinned`] reads this file, which states which versions a project takes. `path` is its place in
+    /// the project.
+    fn declares(&self, _path: &str) -> bool {
+        false
+    }
+    /// What such a file leaves open: ranges, moving names such as `latest`, and Git addresses without a full commit.
+    fn unpinned(&self, _path: &str, _text: &str) -> Vec<Open> {
+        Vec::new()
+    }
 
     /// What a GET asks for. `path` is decoded and has no query. Use [`classify`], which also rejects odd paths.
     fn classify(&self, host: &str, path: &str) -> Request;

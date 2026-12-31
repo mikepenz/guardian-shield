@@ -57,6 +57,11 @@ The check before commits is in place (`docs/threat-model.md` says what it covers
 - Run the same check on a build server.
 - Look at pushes too, so commits from tools without hooks are seen before they leave.
 
+### Pinned versions
+The check before commits stops new open versions. Left:
+- `pnpm-workspace.yaml`.
+- Container images outside Dockerfiles, Compose files and workflows: Kubernetes and Helm files, `devcontainer.json`, commands such as `docker run`.
+
 ### Allowed strings
 Commits can be let through per file or everywhere, stored as fingerprints. Left:
 - Per project, and part of the policy export.

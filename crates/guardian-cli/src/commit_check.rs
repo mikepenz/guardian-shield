@@ -48,13 +48,17 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
     let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| !matches!(*a, "--json" | "--named")).collect();
     let folder = folder();
     let git = Git::new(std::env::current_dir()?);
+    // What the service published: what a person let through, and whether versions have to be pinned. Without it
+    // nothing is stopped, so the default is good enough to warn with.
+    let allowed = Allowed::read(&folder.join(guardian_setup::COMMITS));
+    let pinned = allowed.as_ref().is_none_or(|a| a.pinned);
     let check = match args[..] {
-        [] => guardian_commit::staged(&git, by_name)?,
+        [] => guardian_commit::staged(&git, by_name, pinned)?,
         ["refs"] => {
             let mut updates = String::new();
             io::stdin().take(1 << 20).read_to_string(&mut updates)?;
             let now = std::time::UNIX_EPOCH.elapsed()?.as_secs();
-            guardian_commit::updates(&git, &updates, i64::try_from(now)?)?
+            guardian_commit::updates(&git, &updates, i64::try_from(now)?, pinned)?
         }
         ["ask", code, ref reason @ ..] if !reason.is_empty() => {
             ask(&folder, &json!({ "command": "ask-commit", "id": code, "reason": reason.join(" ") }))?;
@@ -63,17 +67,21 @@ pub fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         }
         _ => return Err("guardian commit-check [--named] | refs | ask <code> <reason>".into()),
     };
-    if report(&git, &folder, check, json)? {
+    if report(&git, &folder, allowed, check, json)? {
         std::process::exit(STOP);
     }
     Ok(())
 }
 
+/// Whether it is about a version rather than a secret.
+fn is_pin(finding: &Finding) -> bool {
+    finding.kind.starts_with("unpinned ")
+}
+
 /// Tells what was found, and whether the commit has to stop.
-fn report(git: &Git, folder: &Path, check: Check, json: bool) -> Result<bool, Box<dyn Error>> {
+fn report(git: &Git, folder: &Path, allowed: Option<Allowed>, check: Check, json: bool) -> Result<bool, Box<dyn Error>> {
     let mut found: Vec<(Finding, Option<Ids>)> = Vec::new();
-    let allowed = (!check.findings.is_empty()).then(|| Allowed::read(&folder.join(guardian_setup::COMMITS))).flatten();
-    let repository = if allowed.is_some() { git.repository()? } else { String::new() };
+    let repository = if allowed.is_some() && !check.findings.is_empty() { git.repository()? } else { String::new() };
     for finding in check.findings {
         let ids = allowed.as_ref().map(|a| a.ids(&repository, &finding));
         if !allowed.as_ref().zip(ids.as_ref()).is_some_and(|(a, ids)| a.has(ids)) {
@@ -81,8 +89,9 @@ fn report(git: &Git, folder: &Path, check: Check, json: bool) -> Result<bool, Bo
         }
     }
     found.sort_by_key(|(f, _)| !f.stop);
-    let secrets = found.iter().any(|(f, _)| f.stop);
-    let enforced = secrets && allowed.is_some() && is_up(folder);
+    let unpinned = found.iter().any(|(f, _)| f.stop && is_pin(f));
+    let secrets = found.iter().any(|(f, _)| f.stop && !is_pin(f));
+    let enforced = (secrets || unpinned) && allowed.is_some() && is_up(folder);
     let listed = enforced
         && {
             let findings: Vec<Value> = found
@@ -100,16 +109,18 @@ fn report(git: &Git, folder: &Path, check: Check, json: bool) -> Result<bool, Bo
         return Ok(enforced);
     }
     if !found.is_empty() {
-        eprintln!(
-            "{}",
-            if enforced {
-                "Guardian Shield stopped this commit: it would add secrets."
-            } else if secrets {
-                "Guardian Shield cannot reach its service, so it did not stop this commit. Look at these before you share it:"
-            } else {
-                "Guardian Shield: look at these before you share this commit."
-            }
-        );
+        let adds = match (secrets, unpinned) {
+            (true, true) => "secrets, and definitions that do not pin one version",
+            (false, true) => "definitions that do not pin one version",
+            _ => "secrets",
+        };
+        if enforced {
+            eprintln!("Guardian Shield stopped this commit: it would add {adds}.");
+        } else if secrets || unpinned {
+            eprintln!("Guardian Shield cannot reach its service, so it did not stop this commit. Look at these before you share it:");
+        } else {
+            eprintln!("Guardian Shield: look at these before you share this commit.");
+        }
     }
     for (f, ids) in found.iter().take(20) {
         let file: String = f.file.chars().filter(|c| !c.is_control()).collect();
@@ -129,7 +140,14 @@ fn report(git: &Git, folder: &Path, check: Check, json: bool) -> Result<bool, Bo
     check.notes.iter().for_each(|n| eprintln!("Guardian Shield: {n}"));
     if enforced {
         let guardian = folder.join("bin/guardian");
-        eprintln!("Take them out and keep them in a password manager. If one was ever pushed, replace it.");
+        if secrets {
+            eprintln!("Take secrets out and keep them in a password manager. If one was ever pushed, replace it.");
+        }
+        if unpinned {
+            eprintln!(
+                "Name one exact version, the full hash of a commit for a GitHub action or a Git address, or the digest of a container image."
+            );
+        }
         eprintln!("Only a person can let one through: in Guardian Shield, under Secrets > Commits.");
         eprintln!("An agent can ask the person: {} commit-check ask <code> \"why it is harmless\"", guardian.display());
         if !listed {
