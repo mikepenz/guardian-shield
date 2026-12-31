@@ -669,6 +669,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "guardian-watch"
+version = "0.2.0"
+dependencies = [
+ "guardian-secrets",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "guardiand"
 version = "0.2.0"
 dependencies = [
@@ -682,7 +691,11 @@ dependencies = [
  "guardian-posture",
  "guardian-proxy",
  "guardian-registry",
+ "guardian-secrets",
  "guardian-setup",
+ "guardian-watch",
+ "http",
+ "http-body-util",
  "libc",
  "rustls",
  "security-framework",

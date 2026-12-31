@@ -40,6 +40,12 @@ pub enum Login {
 #[serde(transparent)]
 pub struct Hidden(String);
 
+impl Hidden {
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
 impl fmt::Debug for Hidden {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("(hidden)")
@@ -69,15 +75,18 @@ pub trait Secrets: Send + Sync {
     fn delete(&self, registry: &str) -> Result<(), Error>;
 }
 
-/// The keychain of the Mac itself. The one of a person is closed for a background service.
-pub struct Keychain(pub PathBuf);
+/// The keychain of the Mac itself. The one of a person is closed for a background service. Entries go by a name of ours.
+pub struct Keychain(pub PathBuf, pub &'static str);
 
 impl Keychain {
-    const NAME: &str = guardian_setup::service::MIRROR_LOGIN;
     const NOT_FOUND: i32 = -25300;
 
     pub fn system() -> Self {
-        Self("/Library/Keychains/System.keychain".into())
+        Self::named(guardian_setup::service::MIRROR_LOGIN)
+    }
+
+    pub fn named(name: &'static str) -> Self {
+        Self("/Library/Keychains/System.keychain".into(), name)
     }
 
     fn with<T>(&self, f: impl FnOnce(&SecKeychain) -> security_framework::base::Result<T>) -> Result<Option<T>, Error> {
@@ -93,15 +102,15 @@ impl Keychain {
 
 impl Secrets for Keychain {
     fn get(&self, registry: &str) -> Result<Option<Vec<u8>>, Error> {
-        self.with(|k| k.find_generic_password(Self::NAME, registry).map(|(secret, _)| secret.to_vec()))
+        self.with(|k| k.find_generic_password(self.1, registry).map(|(secret, _)| secret.to_vec()))
     }
     fn set(&self, registry: &str, secret: &[u8]) -> Result<(), Error> {
         // A new entry belongs to this program, whoever made the one before.
         self.delete(registry)?;
-        self.with(|k| k.add_generic_password(Self::NAME, registry, secret)).map(drop)
+        self.with(|k| k.add_generic_password(self.1, registry, secret)).map(drop)
     }
     fn delete(&self, registry: &str) -> Result<(), Error> {
-        self.with(|k| k.find_generic_password(Self::NAME, registry).map(|(_, item)| item.delete())).map(drop)
+        self.with(|k| k.find_generic_password(self.1, registry).map(|(_, item)| item.delete())).map(drop)
     }
 }
 
@@ -341,7 +350,7 @@ mod tests {
     #[test]
     #[ignore = "needs a keychain of its own"]
     fn the_keychain_keeps_changes_and_forgets() {
-        let k = Keychain(std::env::var_os("TEST_KEYCHAIN").unwrap().into());
+        let k = Keychain(std::env::var_os("TEST_KEYCHAIN").unwrap().into(), "Guardian Shield test");
         assert!(k.get(NPM).unwrap().is_none());
         k.delete(NPM).unwrap();
         k.set(NPM, b"one").unwrap();

@@ -2,28 +2,32 @@
   // Nothing is read until a person asks, once for each start of the app. What is found stays until it quits.
   import { tick } from 'svelte';
   import { call, explain, type CommitCheck, type Vault } from '../lib/api';
-  import Icon from '../lib/Icon.svelte';
+  import Find from '../lib/Find.svelte';
+  import NoMatch from '../lib/NoMatch.svelte';
+  import Pick from '../lib/Pick.svelte';
   import Aside from '../lib/secrets/Aside.svelte';
   import Commits from '../lib/secrets/Commits.svelte';
   import Conversations from '../lib/secrets/Conversations.svelte';
   import Detail from '../lib/secrets/Detail.svelte';
   import FirstLook from '../lib/secrets/FirstLook.svelte';
   import List from '../lib/secrets/List.svelte';
+  import Reads from '../lib/secrets/Reads.svelte';
   import { groups, matches, verdict } from '../lib/secrets/list';
   import { found, look, lost, session, settle } from '../lib/secrets/session.svelte';
   import * as store from '../lib/secrets/store';
   import Seg from '../lib/Seg.svelte';
   import { app, toast } from '../lib/state.svelte';
-  import { clock, split } from '../lib/text';
+  import { choices, clock, level, LEVELS, split, WORD, type Level } from '../lib/text';
 
   const data = $derived(found()), gone = $derived(lost());
   const error = $derived(session.error), busy = $derived(session.busy);
   let search = $state('');
   let vault = $state(store.vault()), hidden = $state.raw(store.hidden());
   let offer = $state(false);
-  // The other parts of this screen. They show none of the files here.
-  const part = $derived(app.chosen === 'commits' || app.chosen === 'conversations' ? app.chosen : 'files');
+  // The other parts of this screen. They read none of the files here.
+  const part = $derived(app.chosen === 'commits' || app.chosen === 'conversations' || app.chosen === 'reads' ? app.chosen : 'files');
   const commits = $derived(part === 'commits');
+  const reads = $derived(part === 'reads');
   if (!store.offered()) call<CommitCheck>('commit_check').then((c) => { offer = !c.on && !c.problem && c.gits.some((g) => g.covered); }).catch(() => {});
   function answer(show: boolean) {
     store.rememberOffer();
@@ -36,9 +40,16 @@
   const all = $derived(data?.findings ?? []);
   const open = $derived(all.filter((s) => !hidden.includes(s.finding.id)));
   const goneIds = $derived(new Set(gone.map((s) => s.finding.id)));
+  let kind = $state('all'), severity = $state('all');
+  const fitting = (s: (typeof all)[number]) => matches(s, search) && (kind === 'all' || s.finding.title === kind) && (severity === 'all' || level(s.finding) === severity);
+  function reset() { search = ''; kind = severity = 'all'; }
+  const listed = $derived([...open, ...gone]);
+  const kinds = $derived(choices(listed.map((s) => s.finding.title)));
+  // The worst first, not by name.
+  const severities = $derived(choices(listed.map((s) => level(s.finding)), (id) => WORD[id as Level]).sort((a, b) => LEVELS.indexOf(a.id as Level) - LEVELS.indexOf(b.id as Level)));
   const shown = $derived([
-    ...groups(open.filter((s) => matches(s, search))),
-    ...(gone.length ? [{ id: 'gone', title: 'Not found at the last look', note: '', of: gone.filter((s) => matches(s, search)) }].filter((g) => g.of.length) : []),
+    ...groups(open.filter(fitting)),
+    ...(gone.length ? [{ id: 'gone', title: 'Not found at the last look', note: '', of: gone.filter(fitting) }].filter((g) => g.of.length) : []),
   ]);
   const rows = $derived(shown.flatMap((g) => g.of));
   const current = $derived(rows.find((s) => s.finding.id === app.chosen) ?? rows[0]);
@@ -83,7 +94,7 @@
   }
 </script>
 
-<div class="which"><Seg label="What to look at" value={part} options={[['files', 'In files'], ['conversations', 'Conversations'], ['commits', 'Commits']]} pick={(to) => (app.chosen = to === 'files' ? '' : to)} /></div>
+<div class="which"><Seg label="What to look at" value={part} options={[['files', 'In files'], ['conversations', 'Conversations'], ['commits', 'Commits'], ['reads', 'Reads']]} pick={(to) => (app.chosen = to === 'files' ? '' : to)} /></div>
 
 {#if offer && part === 'files'}
   <div class="callout">
@@ -93,7 +104,9 @@
   </div>
 {/if}
 
-{#if commits}
+{#if reads}
+  <Reads />
+{:else if commits}
   <Commits />
 {:else if part === 'conversations'}
   <Conversations />
@@ -106,9 +119,11 @@
     <button class="btn sm" bind:this={button} aria-busy={busy} onclick={() => busy || again()}>{busy ? 'Looking…' : error ? 'Try again' : 'Look again'}</button>
   </div>
   {#if data}
-    {#if open.length + gone.length > 8}
+    {#if listed.length > 1}
       <div class="bar">
-        <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Find a file or key" aria-label="Find a file or key" bind:value={search} /></label>
+        <Find label="Find a file or key" bind:value={search} />
+        <Pick label="Kind" all="All kinds" value={kind} options={kinds} pick={(id) => (kind = id)} />
+        <Pick label="Severity" all="Any severity" value={severity} options={severities} pick={(id) => (severity = id)} />
         <span class="sp"></span>
         <span class="tag">{split(open.map((s) => s.finding))}</span>
       </div>
@@ -120,8 +135,8 @@
           <Detail secret={current} gone={goneIds.has(current.finding.id)} {vault} pick={choose} hide={() => hide(current.finding.id)} done={() => done(current.finding.id)} />
         </div>{/key}
       </div>
-    {:else if search && (open.length || gone.length)}
-      <div class="card"><p class="empty">No finding fits.</p></div>
+    {:else if listed.length}
+      <NoMatch what="findings" clear={reset} />
     {/if}
     <Aside hidden={all.filter((s) => hidden.includes(s.finding.id))} unread={data.unread} {undo} />
   {/if}

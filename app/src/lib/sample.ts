@@ -1,4 +1,5 @@
 // Invented data for the preview build. None of it describes a real package.
+import { reads } from './secrets/reads-sample';
 import type { Overview } from './api';
 import * as how from './mode/sample';
 import { start } from './start/sample';
@@ -174,6 +175,10 @@ function setMirror({ registry, url, login }: Record<string, any>) {
   return { ok: true, warning: url?.includes('offline') ? 'the mirror did not answer' : url?.includes('locked') ? 'the mirror refused access (401 Unauthorized)' : null };
 }
 export function answer(name: string, args: Record<string, any>): unknown {
+  if (name === 'ask' && args.command.command === 'watch-list') {
+    if (flag === 'old') throw 'not-confirmed';
+    return reads;
+  }
   const first = start(name, args) ?? how.answer(name, args);
   if (first !== undefined) return first;
   if (name === 'setup_state') return { service: flag !== 'old', installed: true, trusted: true, ...how.setup(), extension: flag === 'off' ? 'off' : 'on', login: true, extension_old: false, command: false, container: false, fingerprint: flag !== 'no-touch', tools: [

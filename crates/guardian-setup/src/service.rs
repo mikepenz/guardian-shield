@@ -19,6 +19,12 @@ use std::{
 const LABEL: &str = "com.mikepenz.guardianshield.daemon";
 /// The name of the entries in the System keychain that hold the logins of mirrors.
 pub const MIRROR_LOGIN: &str = "Guardian Shield mirror";
+/// The name of the entry with the person's key for the model that looks at unusual file openings.
+pub const MODEL_KEY: &str = "Guardian Shield model key";
+/// The program that says which program opens a file. It is a bundle of its own, since only such a one can carry the
+/// permission of Apple for it. Only builds with that permission have it.
+pub const WATCHER: &str = "Guardian Watch.app";
+const WATCHER_ID: &str = "com.mikepenz.guardianshield.security";
 const KEYCHAIN: &str = "/Library/Keychains/System.keychain";
 pub const APP: &str = "/Applications/Guardian Shield.app";
 /// Our programs, and the names they are signed with. The network extension has the same rule for the service, and lets
@@ -41,8 +47,12 @@ pub fn run_checked() -> String {
             format!("/bin/cp \"$from/{name}\" \"$d/{name}\"\n/usr/bin/codesign --verify --strict -R '{}' \"$d/{name}\" 2>/dev/null || {{ echo '{name} is not signed by us. Nothing was changed.' >&2; exit 1; }}\n", signed(id))
         })
         .collect();
+    let watcher = format!(
+        "w=\"$from/../Helpers/{WATCHER}\"\nif [ -d \"$w\" ]; then\n/bin/cp -R \"$w\" \"$d/\"\n/usr/bin/codesign --verify --deep --strict -R '{}' \"$d/{WATCHER}\" 2>/dev/null || {{ echo '{WATCHER} is not signed by us. Nothing was changed.' >&2; exit 1; }}\nfi\n",
+        signed(WATCHER_ID)
+    );
     format!(
-        "set -e\nd=$(/usr/bin/mktemp -d \"$1/guardian.XXXXXXXX\")\ntrap '/bin/rm -rf \"$d\"' EXIT\nfrom=$2\nshift 2\n{each}\"$d/guardian\" \"$@\"\n"
+        "set -e\nd=$(/usr/bin/mktemp -d \"$1/guardian.XXXXXXXX\")\ntrap '/bin/rm -rf \"$d\"' EXIT\nfrom=$2\nshift 2\n{each}{watcher}\"$d/guardian\" \"$@\"\n"
     )
 }
 
@@ -517,6 +527,7 @@ fn set_up(trust: bool, served: Option<Served>) -> Result<()> {
             return Err(format!("{name} is not signed by us. Nothing was changed.").into());
         }
     }
+    let watcher = new_watcher(source, &bin)?;
     let before = certificate();
     let old = fs::read(&before).ok().zip(fingerprint(&before));
     let description = plist(served);
@@ -530,6 +541,11 @@ fn set_up(trust: bool, served: Option<Served>) -> Result<()> {
     }
     for name in ["guardiand", "guardian"] {
         fs::rename(new(name), bin.join(name))?;
+    }
+    // The old one goes also when this build has none, so that a service never starts a watcher it did not come with.
+    let _ = fs::remove_dir_all(bin.join(WATCHER));
+    if let Some(copy) = watcher {
+        fs::rename(copy, bin.join(WATCHER))?;
     }
     // Nobody gets to it before a person puts this folder into the search path.
     let commands = Path::new(FOLDER).join(stand_in::COMMANDS);
@@ -570,6 +586,25 @@ fn set_up(trust: bool, served: Option<Served>) -> Result<()> {
     Ok(())
 }
 
+/// Copies the watcher of this build beside the old one and checks the copy, if the build has one: next to the program
+/// (the checked copy of [`run_checked`]) or where it lies in the app.
+fn new_watcher(source: &Path, bin: &Path) -> Result<Option<PathBuf>> {
+    let found = [source.join(WATCHER), source.join("../Helpers").join(WATCHER)].into_iter().find(|w| w.is_dir());
+    let Some(from) = found else { return Ok(None) };
+    let copy = bin.join(format!("{WATCHER}.new"));
+    let _ = fs::remove_dir_all(&copy);
+    run("/bin/cp", &["-R".as_ref(), from.as_os_str(), copy.as_os_str()])?;
+    run("/usr/sbin/chown", &["-R".as_ref(), "root:wheel".as_ref(), copy.as_os_str()])?;
+    run("/bin/chmod", &["-R".as_ref(), "go-w".as_ref(), copy.as_os_str()])?;
+    let requirement = signed(WATCHER_ID);
+    let check = ["--verify", "--deep", "--strict", "-R"].map(OsStr::new);
+    if let Err(e) = run("/usr/bin/codesign", &[&check[..], &[requirement.as_ref(), copy.as_os_str()]].concat()) {
+        let _ = fs::remove_dir_all(&copy);
+        return Err(format!("{WATCHER} is not signed by us. Nothing was changed: {e}").into());
+    }
+    Ok(Some(copy))
+}
+
 fn fingerprint(certificate: &Path) -> Option<String> {
     let args = ["x509".as_ref(), "-noout".as_ref(), "-fingerprint".as_ref(), "-sha1".as_ref(), "-in".as_ref(), certificate.as_os_str()];
     Some(run("/usr/bin/openssl", &args).ok()?.trim().rsplit('=').next()?.replace(':', ""))
@@ -607,9 +642,11 @@ pub fn remove_system() -> Result<()> {
     stop()?;
     link(false)?;
     // One for each mirror with a login. Without one left, this fails.
-    for _ in 0..100 {
-        if run("/usr/bin/security", &["delete-generic-password", "-s", MIRROR_LOGIN, KEYCHAIN]).is_err() {
-            break;
+    for name in [MIRROR_LOGIN, MODEL_KEY] {
+        for _ in 0..100 {
+            if run("/usr/bin/security", &["delete-generic-password", "-s", name, KEYCHAIN]).is_err() {
+                break;
+            }
         }
     }
     untrust();

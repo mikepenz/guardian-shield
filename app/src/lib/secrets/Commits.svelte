@@ -2,8 +2,11 @@
   // Whether commits are checked for secrets and pinned versions, what that stopped, and what a person let through.
   import { ask, call, explain, type CommitCheck, type Commits, type Stopped } from '../api';
   type Extras = Pick<CommitCheck, 'strict' | 'named'>;
+  import Find from '../Find.svelte';
+  import NoMatch from '../NoMatch.svelte';
+  import Picker from '../Pick.svelte';
   import { act, app, fail, toast } from '../state.svelte';
-  import { ago, folder, home, plural } from '../text';
+  import { ago, choices, fits, folder, home, plural } from '../text';
   import * as store from './store';
 
   let check = $state.raw<CommitCheck | null>(null), data = $state.raw<Commits | null>(null);
@@ -52,6 +55,12 @@
   const stops = $derived(check?.services.filter((s) => s.stops).map((s) => s.name) ?? []);
   const warns = $derived(check?.services.filter((s) => !s.stops).map((s) => s.name) ?? []);
   const few = (names: string[]) => [names.slice(0, -1).join(', '), ...names.slice(-1)].filter(Boolean).join(' and ');
+  let search = $state(''), repository = $state('all');
+  function reset() { search = ''; repository = 'all'; }
+  const entries = $derived([...(data?.stopped ?? []), ...(data?.allowed ?? [])]);
+  const stopped = $derived((data?.stopped ?? []).filter((s) => (repository === 'all' || s.repository === repository) && fits(search, s.kind, s.hint, s.file, folder(s.repository), s.note)));
+  // What is allowed everywhere belongs to no repository, so it stays with every one.
+  const allowed = $derived((data?.allowed ?? []).filter((p) => (repository === 'all' || p.everywhere || p.repository === repository) && fits(search, p.kind, p.hint, p.file, p.everywhere ? 'everywhere' : folder(p.repository))));
   const where = (s: Stopped) => `${s.file}${s.line ? `, line ${s.line}` : ''} · ${folder(s.repository)}`;
 </script>
 
@@ -94,13 +103,21 @@
 
 {#if error}<div class="callout held">{error}</div>{/if}
 
-{#if data?.stopped.length}
+{#if entries.length > 1}
+  <div class="bar">
+    <Find label="Find a secret" bind:value={search} />
+    <Picker label="Repository" all="All repositories" value={repository} options={choices(entries.map((e) => e.repository), folder)} pick={(id) => (repository = id)} />
+  </div>
+  {#if !stopped.length && !allowed.length}<NoMatch what="secrets" clear={reset} />{/if}
+{/if}
+
+{#if stopped.length}
   <section class="sec">
     <header><h3>Stopped</h3><span>Kept for 30 days</span></header>
     <div class="card">
-      {#each data.stopped as s (s.id)}
+      {#each stopped as s (s.id)}
         <div class="row stopped">
-          <span class="m"><b>{capital(s.kind)} {s.hint}</b><small>{where(s)} · {ago(s.at, data.now)}</small>{#if s.note}<small class="note">An agent asks to let it through: “{s.note}”</small>{/if}</span>
+          <span class="m"><b>{capital(s.kind)} {s.hint}</b><small>{where(s)} · {ago(s.at, data!.now)}</small>{#if s.note}<small class="note">An agent asks to let it through: “{s.note}”</small>{/if}</span>
           <span class="buttons">
             <button class="btn sm" onclick={() => act('Allowed. Commit again.', 'allow-secret', { id: s.id, everywhere: false })}>Allow in this file</button>
             <button class="btn sm ghost" onclick={() => act('Allowed everywhere. Commit again.', 'allow-secret', { id: s.id, everywhere: true })}>Everywhere</button>
@@ -113,13 +130,13 @@
   </section>
 {/if}
 
-{#if data?.allowed.length}
+{#if allowed.length}
   <section class="sec">
     <header><h3>Allowed strings</h3><span>Only a fingerprint is kept, never the text itself</span></header>
     <div class="card">
-      {#each data.allowed as p (p.id)}
+      {#each allowed as p (p.id)}
         <div class="row">
-          <span class="m"><b>{capital(p.kind)} {p.hint}</b><small>{p.everywhere ? 'Everywhere' : `${p.file} · ${folder(p.repository)}`} · {ago(p.at, data.now)}</small></span>
+          <span class="m"><b>{capital(p.kind)} {p.hint}</b><small>{p.everywhere ? 'Everywhere' : `${p.file} · ${folder(p.repository)}`} · {ago(p.at, data!.now)}</small></span>
           <button class="btn sm" aria-label="Remove {p.kind} {p.hint}" onclick={() => act('Removed. It stops commits again.', 'disallow-secret', { id: p.id })}>Remove</button>
         </div>
       {/each}

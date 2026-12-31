@@ -137,6 +137,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | `crates/guardiand`, `crates/guardian-proxy` | The root service and the checking proxy. |
 | `crates/guardian-core`, `-registry`, `-pgp`, `-import` | Rules and storage, the readers of each ecosystem, signatures, import of what is on the Mac. |
 | `crates/guardian-secrets`, `-commit` | Detection of secrets, and the check before commits. |
+| `crates/guardian-watch`, `macos/Watch` | The optional watch on who opens secret files. Not in releases yet, see [ai-attack-detection.md](docs/ai-attack-detection.md). |
 | `crates/guardian-github` | The read-only audit of your GitHub repositories. |
 | `crates/guardian-posture`, `-setup`, `-consent` | Checks of the Mac and of tool settings, installation, confirmations. |
 | `crates/guardian-cli` | The `guardian` command and the MCP server. |

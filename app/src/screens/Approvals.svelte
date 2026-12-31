@@ -3,18 +3,33 @@
   import { ask, type Blocked, type Details } from '../lib/api';
   import Age from '../lib/Age.svelte';
   import Countdown from '../lib/Countdown.svelte';
+  import Find from '../lib/Find.svelte';
+  import NoMatch from '../lib/NoMatch.svelte';
+  import Pick from '../lib/Pick.svelte';
+  import Seg from '../lib/Seg.svelte';
   import Icon from '../lib/Icon.svelte';
   import SendToClaude from '../lib/SendToClaude.svelte';
   import { allow, allowAll, allowUnsigned, app, clearWaiting, copy, deny, fail, go, held, link, pause, trust, wait, type Held } from '../lib/state.svelte';
-  import { ago, chain, folder, home, moment, names, pluginId, quiet, span, tail } from '../lib/text';
+  import { ago, chain, choices, fits, folder, home, moment, names, pluginId, quiet, span, tail } from '../lib/text';
 
   const d = $derived(app.data!);
   const all = $derived(held(d.waiting));
-  const asked = $derived(all.filter((w) => w.asked));
-  const newer = $derived(all.filter((w) => !w.asked));
-  const blocked = $derived(d.blocked.filter((b) => b.at > (d.cleared ?? 0)));
+  const refused = $derived(d.blocked.filter((b) => b.at > (d.cleared ?? 0)));
+  // Kept to this screen: a filter from elsewhere must not hide something that waits for an answer.
+  let search = $state(''), project = $state('all'), ecosystem = $state('all'), kind = $state('all');
+  function reset() { search = ''; project = ecosystem = kind = 'all'; }
+  const shown = (e: string, projects: string[], ...texts: (string | null | undefined)[]) =>
+    (ecosystem === 'all' || e === ecosystem) && (project === 'all' || projects.includes(project)) && fits(search, ...texts, ...projects.map(folder));
+  const of = (k: string) => kind === 'all' || kind === k;
+  const fitting = (w: Held) => shown(w.ecosystem, w.projects, w.package, w.version, w.tool, lane(w.ecosystem));
+  const asked = $derived(of('asked') ? all.filter((w) => w.asked && fitting(w)) : []);
+  const newer = $derived(of('newer') ? all.filter((w) => !w.asked && fitting(w)) : []);
+  const blocked = $derived(of('blocked') ? refused.filter((b) => shown(b.ecosystem, b.project ? [b.project] : [], b.package, b.version, b.tool, b.advisory, lane(b.ecosystem))) : []);
+  const total = $derived(all.length + refused.length);
+  const projects = $derived(choices([...all.flatMap((w) => w.projects), ...refused.map((b) => b.project)], folder));
+  const ecosystems = $derived(choices([...all.map((w) => w.ecosystem), ...refused.map((b) => b.ecosystem)], (id) => lane(id)));
   const key = (b: Blocked) => `${b.ecosystem} ${b.package} ${b.version} ${b.project}`;
-  const current = $derived(all.find((w) => w.id === app.chosen) ?? blocked.find((b) => key(b) === app.chosen) ?? asked[0] ?? blocked[0] ?? newer[0]);
+  const current = $derived([...asked, ...newer].find((w) => w.id === app.chosen) ?? blocked.find((b) => key(b) === app.chosen) ?? asked[0] ?? blocked[0] ?? newer[0]);
   const chosen = $derived(current && ('reason' in current ? key(current as Blocked) : (current as Held).id));
   const lane = (id: string) => d.lanes.find((l) => l.id === id)?.name ?? id;
   const page = (ecosystem: string, name: string, version: string) => ask<Details>('details', { ecosystem, package: name, version }).then((a) => link(a.page)).catch((e) => fail(e));
@@ -50,10 +65,21 @@
 
 <div class="head"><div><h1>Approvals</h1><p class="lead">{d.status.wait_days ? `New versions wait ${d.status.wait_days === 1 ? '1 day' : `${d.status.wait_days} days`}. You decide what can’t.` : 'New versions don’t wait, because you turned that off. Malware is still blocked.'}</p></div>
   <span class="sp"></span>
-  {#if current}<button class="btn sm ghost" title="Empties this list without allowing anything" onclick={clearWaiting}>Clear all</button>{/if}
+  {#if total}<button class="btn sm ghost" title="Empties this list without allowing anything" onclick={clearWaiting}>Clear all</button>{/if}
   {#if d.status.wait_days}{#if d.status.paused_until}<button class="btn sm" onclick={pause}>Wait again</button>{:else}<button class="btn sm danger" onclick={allowAll}><Icon name="bolt" size={14} />Allow everything…</button>{/if}{/if}
 </div>
-{#if !current}
+{#if total > 1}
+  <div class="bar">
+    <Find label="Find a package" bind:value={search} />
+    <Pick label="Project" all="All projects" value={project} options={projects} pick={(id) => (project = id)} />
+    <Pick label="Ecosystem" all="All ecosystems" value={ecosystem} options={ecosystems} pick={(id) => (ecosystem = id)} />
+    <span class="sp"></span>
+    <Seg label="State" value={kind} options={[['all', 'All'], ['asked', 'Asked for'], ['blocked', 'Blocked'], ['newer', 'Newer']]} pick={(id) => (kind = id)} />
+  </div>
+{/if}
+{#if total && !current}
+  <NoMatch what="entries" clear={reset} />
+{:else if !current}
   <div class="card"><p class="empty">{d.cleared ? 'Nothing waits. What you cleared comes back when it’s asked for again.' : 'Nothing waits, and nothing was blocked in the last 30 days.'}</p></div>
 {:else}
   <div class="split">

@@ -2,24 +2,30 @@
   import Name from '../Name.svelte';
   import Exploited from '../Exploited.svelte';
   import type { Marked, Problem, Project } from '../api';
+  import Find from '../Find.svelte';
   import Icon from '../Icon.svelte';
+  import NoMatch from '../NoMatch.svelte';
+  import Pick from '../Pick.svelte';
   import SendToClaude from '../SendToClaude.svelte';
   import Level from '../Level.svelte';
   import { unfold } from '../motion';
   import { act, app, copy } from '../state.svelte';
-  import { byLevel, folder, level, split } from '../text';
+  import { byLevel, choices, fits, folder, level, LEVELS, split, WORD, type Level as Rank } from '../text';
 
   // Made new for every project, so nothing that is open here carries over to the next one.
   let { project, marking }: { project: Project; marking: () => void } = $props();
   const key = (p: Problem) => `${p.ecosystem} ${p.package} ${p.version} ${p.advisory}`;
   const problems = $derived([...project.problems].sort((a, b) => byLevel(a, b) || a.package.localeCompare(b.package)));
   const marked = $derived([...(project.not_relevant ?? [])].sort(byLevel));
+  let search = $state(''), severity = $state('all');
+  const found = $derived(problems.filter((p) => (severity === 'all' || level(p) === severity) && fits(search, p.package, p.version, p.advisory, p.ecosystem)));
+  const severities = $derived(choices(problems.map(level), (id) => WORD[id as Rank]).sort((a, b) => LEVELS.indexOf(a.id as Rank) - LEVELS.indexOf(b.id as Rank)));
   let unfolded = $state(false);
   let box: HTMLElement | undefined = $state();
   /** The row something is done with, to find a place for the focus if it leaves its list. */
   type Spot = { id: string; list: 'problems' | 'marked'; at: number };
   let opened: Spot | null = null, restored: Spot | null = null;
-  const place = ({ id, list }: Spot) => ({ problems, marked })[list].findIndex((p) => key(p) === id);
+  const place = ({ id, list }: Spot) => ({ problems: found, marked })[list].findIndex((p) => key(p) === id);
   /** Focuses the row, or the one that took its place. */
   function land(spot: Spot) {
     const rows = box!.querySelectorAll<HTMLElement>(`[data-${spot.list}]`), at = place(spot);
@@ -56,8 +62,15 @@
   {#if problems.length}
     <section class="sec">
       <header class="wraps"><h3>Known problems</h3><span>{split(problems)}</span></header>
-      <ul class="card">
-        {#each problems as v, i (key(v))}
+      {#if problems.length > 8}
+        <div class="bar">
+          <Find label="Find a package" bind:value={search} />
+          <Pick label="Severity" all="Any severity" value={severity} options={severities} pick={(id) => (severity = id)} />
+        </div>
+      {/if}
+      {#if !found.length}<NoMatch what="problems" clear={() => { search = ''; severity = 'all'; }} />{/if}
+      <ul class="card" hidden={!found.length}>
+        {#each found as v, i (key(v))}
           <li><button class="row" data-problems onclick={() => open(v, 'problems', i)}><span class="m"><b><Name text={v.package} short /></b><small>{v.version} · {v.fixed_in ? `Update to ${v.fixed_in}` : 'No fixed version yet'}, {v.advisory}</small></span>{#if v.exploited}<Exploited />{/if}<Level level={level(v)} /></button></li>
         {/each}
       </ul>

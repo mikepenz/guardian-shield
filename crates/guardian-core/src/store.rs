@@ -1,5 +1,6 @@
 //! The local database. Reads are single indexed lookups; writes that happen on every download are batched by one thread.
 
+mod accesses;
 mod approvals;
 mod commits;
 mod downloads;
@@ -10,6 +11,7 @@ mod news;
 mod repositories;
 mod stamps;
 
+pub use accesses::{ALERT, Accepted, Access};
 pub use commits::{PINNED, Passed, Stopped};
 pub use downloads::{Compared, Download};
 pub use news::{AlertRules, News};
@@ -295,6 +297,7 @@ impl Store {
         write.execute_batch(feed::SCHEMA)?;
         write.execute_batch(news::SCHEMA)?;
         write.execute_batch(commits::SCHEMA)?;
+        write.execute_batch(accesses::SCHEMA)?;
         write.execute_batch(downloads::SCHEMA)?;
         write.execute_batch(stamps::SCHEMA)?;
         // A project had the version once and its lockfile has another one now. Newer than the first databases.
@@ -316,6 +319,7 @@ impl Store {
             )?;
         }
         approvals::migrate(&write)?;
+        accesses::migrate(&write)?;
         let policy = load_policy(&write)?;
         let mut own = open(path)?;
         let (tx, rx) = mpsc::sync_channel(4096);

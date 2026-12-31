@@ -23,6 +23,8 @@ fn stricter(c: &Value, now: &Value) -> bool {
         // Public news and what to be told of it. Nothing that may be downloaded changes.
         "alert_list" | "alert_rest" => true,
         key if key.starts_with("feed:") => true,
+        // Looking at more. The model is another matter: it sends something away.
+        "watch" => new != 0,
         // The service tells the wait in days, and takes it in seconds.
         "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
         "block_critical" | "block_high" | "require_https" | "require_pinned" | "signed" => new != 0,
@@ -87,8 +89,17 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
             Some(url) => format!("fetch packages from {url} instead of {}", text("registry")),
             None => format!("fetch packages from {} again, without the mirror", text("registry")),
         }),
+        // Reading what was seen, and emptying that list, change nothing about what is allowed.
+        "watch-list" | "watch-clear" | "watch-forget" => None,
+        "watch-accept" => Some(format!("stop telling you when {} opens {}", text("program"), text("file"))),
+        "watch-approve" => Some(format!("stop telling you about any file with secrets that {} opens or changes", text("program"))),
+        "watch-key" if c["key"].is_string() => Some("save the key that unusual file reads are sent with".into()),
+        "watch-key" => Some("remove the key, so unusual file reads get no second opinion".into()),
         "set" if stricter(c, now) => None,
         "set" if text("key") == "require_pinned" => Some("let commits add versions that are not pinned".into()),
+        "set" if c["key"] == "watch" => Some("stop watching which programs read your secret files".into()),
+        "set" if c["key"] == "watch_model" && c["value"] != 0 => Some("send program names of unusual file reads to OpenRouter".into()),
+        "set" if c["key"] == "watch_model" => Some("stop asking a model about unusual file reads".into()),
         "set" if text("key").starts_with("direct:") => {
             Some(format!("let tools for {} download straight from the registry, unchecked", &text("key")["direct:".len()..]))
         }
@@ -148,6 +159,13 @@ mod tests {
         for c in [
             json!({ "command": "allow", "package": "a", "version": "1" }),
             json!({ "command": "allow", "package": "a", "version": "1", "once": true }),
+            json!({ "command": "set", "key": "watch", "value": 0 }),
+            json!({ "command": "set", "key": "watch_model", "value": 1 }),
+            json!({ "command": "set", "key": "watch_model", "value": 0 }),
+            json!({ "command": "watch-key", "key": "sk" }),
+            json!({ "command": "watch-key", "key": null }),
+            json!({ "command": "watch-accept", "id": "a", "program": "/x/tool", "file": "~/.netrc" }),
+            json!({ "command": "watch-approve", "id": "a", "program": "/x/tool" }),
             json!({ "command": "allow-all", "minutes": 15 }),
             json!({ "command": "trust", "pattern": "@a/*" }),
             json!({ "command": "rule", "kind": "deny", "pattern": "a", "on": false }),
@@ -202,6 +220,10 @@ mod tests {
             json!({ "command": "set", "key": "block_critical", "value": 1 }),
             json!({ "command": "set", "key": "block_high", "value": 1 }),
             json!({ "command": "set", "key": "require_pinned", "value": 1 }),
+            json!({ "command": "set", "key": "watch", "value": 1 }),
+            json!({ "command": "watch-list" }),
+            json!({ "command": "watch-clear" }),
+            json!({ "command": "watch-forget", "who": "file:a", "file": "~/.netrc", "wrote": false }),
             json!({ "command": "set", "key": "old_signatures", "value": 0 }),
             json!({ "command": "set", "key": "advisory_interval", "value": 3600 }),
             json!({ "command": "set", "key": "detailed_log", "value": 0 }),

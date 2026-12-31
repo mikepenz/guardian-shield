@@ -171,6 +171,12 @@ Nothing is asked until you ask for it, in the app or with `guardian github`. It 
 - What is found says where your repositories are weak. It is kept in memory until the app quits, but for what you send to Claude. The app stores the list of your repositories, private ones too, and which of them you picked. A program running as you, an agent with a shell included, can run the command and can ask `gh` itself.
 - What it does not see: settings of the organization, your account's second factor, who is trusted by your cloud's OIDC rules, and the limit of branches and tags per push, which GitHub does not show to programs.
 
+## The watch on secret files
+
+Off until you turn it on, and only in builds that carry Apple's Endpoint Security permission. It refuses nothing. A program of its own, run as root by the service, is told by macOS when one of the files of the secret scan is opened, and which program did it. File contents are never read.
+
+It is a smoke alarm, not a lock. A program known to use a file is not listed, and it is known by its name and folder, so an attacker who names a program like a tool and puts it in a normal folder passes. What you accept or approve yourself is held by proof instead: a developer's signature checked against Apple's certificate, or the fingerprint of the file. An approved program is not listed for any file, so whoever can make it do something passes too. An attacker can also shape the names that the model is shown, which is why the model can only raise an alarm. Details and limits: [ai-attack-detection.md](ai-attack-detection.md).
+
 ## Send to Claude
 
 Next to some findings a button hands the finding to Claude Code (`app/src-tauri/src/claude.rs`). It writes the task as a markdown file into a folder `guardian-shield-claude` in your temporary folder, readable only by you, and starts Claude Code with one line that names the file. The line is not sent until you press Return. By default a `claude-cli://` link does that. With Rex chosen on the Agents screen, `rex` opens a tab that runs `claude --prefill`, in your clone of the repository, which is found by the address in its `.git/config`.
@@ -185,7 +191,8 @@ Next to some findings a button hands the finding to Claude Code (`app/src-tauri/
 |---|---|---|
 | Rules, approvals, history, downloads with package, version, project path, tool and time, advisories | `/Library/GuardianShield` | root; `admin` group programs through the sockets, in part |
 | Service log, which names packages and projects | `/Library/GuardianShield` | root; `admin` group programs through `control.sock` |
-| Mirror logins | System keychain | the service and administrators |
+| Mirror logins and your OpenRouter key | System keychain | the service and administrators |
+| With the watch on: which programs opened secret files, with their paths and parents, for 30 days | `/Library/GuardianShield` | root; the app |
 | App log and app settings | your home folder | you and root |
 
 - Download events are pruned after 365 days. The record of which packages your projects used is not pruned by age. Logs rotate.
@@ -211,6 +218,7 @@ The code contains no telemetry, crash reporting or update check. These are the c
 | `formulae.brew.sh` | Once a day, only on a Mac that uses Homebrew | Your IP address and that you fetch Homebrew's public lists of known problems and of its apps, which Homebrew itself also reads there. The list of apps is asked for only once one is on your Mac |
 | `api.github.com` | Only when you ask for the audit of your repositories, through your `gh` | Who you are, as with any use of `gh`, and which of your repositories are looked at |
 | `registry.npmjs.org/-/guardian-shield` | The protection test | Normally answered on your Mac. If protection is off, npm sees the request |
+| `openrouter.ai` | Only with the watch and its second opinion on, with your own key: once for each new unusual read | Your IP address and account, the kind of secret, the names of the program and of those that started it, the kind of folder it is in and who signed it. No file contents or paths |
 
 **With a mirror, private package names can still reach the public registry:** the service may ask it for publish dates, and some requests, among them publishing, go there with what your tool sent. The relayed connections of containers go wherever the container asked. The app opens web pages in your browser when you click a link.
 
