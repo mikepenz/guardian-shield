@@ -31,9 +31,10 @@ fn signed(identifier: &str) -> String {
     )
 }
 
-/// A shell script that runs `guardian` for an administrator. Arguments: a folder only root can use, the folder with our
-/// programs, and what to run. Any program of the person can change the app, so the programs are first copied to where
-/// none can, then checked there, and only then started.
+/// A shell script that runs `guardian` for an administrator. Arguments: a folder only root can change, the folder with
+/// our programs, and what to run. Any program of the person can change the app, so the programs are first copied to
+/// where none can, then checked there, and only then started. The person can read the copy: macOS asks them about a
+/// downloaded program, and could say neither its name nor its date if it could not read it.
 pub fn run_checked() -> String {
     let each: String = PROGRAMS
         .iter()
@@ -42,7 +43,7 @@ pub fn run_checked() -> String {
         })
         .collect();
     format!(
-        "set -e\nd=$(/usr/bin/mktemp -d \"$1/guardian.XXXXXXXX\")\ntrap '/bin/rm -rf \"$d\"' EXIT\nfrom=$2\nshift 2\n{each}\"$d/guardian\" \"$@\"\n"
+        "set -e\numask 022\nd=$(/usr/bin/mktemp -d \"$1/guardian.XXXXXXXX\")\ntrap '/bin/rm -rf \"$d\"' EXIT\n/bin/chmod 755 \"$d\"\nfrom=$2\nshift 2\n{each}\"$d/guardian\" \"$@\"\n"
     )
 }
 
