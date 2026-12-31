@@ -559,6 +559,21 @@ async fn new_haskell_packages_are_refused_on_every_path_and_casa_is_closed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_php_versions_are_left_out_of_the_list_that_composer_reads() {
+    let s = setup().await;
+    let entry = |v: &str, age| format!(r#""version":"{v}","published-time":"{}""#, iso(now() - age).replace('Z', "+00:00"));
+    let list = format!(
+        r#"{{"minified":"composer/2.0","packages":{{"a/b":[{{"name":"a/b",{}}},{{{}}}]}}}}"#,
+        entry("2.0.0", DAY),
+        entry("1.0.0", 30 * DAY)
+    );
+    s.registry.put("repo.packagist.org/p2/a/b.json", &[], list);
+    let seen = String::from_utf8(get(&s.client, "repo.packagist.org/p2/a/b.json", &[]).await.2.unwrap().to_vec()).unwrap();
+    // The name stood in the entry that was left out, and the next one built on it.
+    assert!(seen.contains(r#""name":"a/b""#) && seen.contains("1.0.0") && !seen.contains("2.0.0"), "{seen}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn maven_dates_come_from_the_pom() {
     let s = setup().await;
     let base = "repo.maven.apache.org/maven2/org/x/lib";

@@ -51,6 +51,11 @@ pub(crate) const JAVA_BLOCK: block::Block = block::Block {
 /// The one of the Hex client of Elixir, in the same shell profile too.
 pub(crate) const HEX_BLOCK: block::Block =
     block::Block { start: "# Guardian Shield Hex: start (added so mix trusts the local certificate)", end: "# Guardian Shield Hex: end" };
+/// The one of Composer, in the same shell profile too.
+pub(crate) const COMPOSER_BLOCK: block::Block = block::Block {
+    start: "# Guardian Shield Composer: start (added so composer trusts the local certificate)",
+    end: "# Guardian Shield Composer: end",
+};
 /// Erlang files take another mark for comments.
 const ERLANG_BLOCK: block::Block =
     block::Block { start: "% Guardian Shield: start (added so this tool trusts the local certificate)", end: "% Guardian Shield: end" };
@@ -237,6 +242,34 @@ fn rules(shell: &str) -> Vec<Rule> {
             others: &[],
             lines: |dir, _| vec![format!("{{ssl_cacerts_path, \"{}\"}}.", dir.join(TRUST).join(BUNDLE).display())],
         },
+        // PHP reads the list of OpenSSL, not the keychain. Composer takes another one from this variable.
+        Rule {
+            name: "Composer",
+            block: &COMPOSER_BLOCK,
+            signs: &[".composer", ".config/composer", ".cache/composer", "Library/Caches/composer"],
+            file: profile,
+            instead: None,
+            elsewhere: None,
+            unmarked: &[],
+            section: None,
+            top: false,
+            conflicts: &["COMPOSER_CAFILE", "\"cafile\""],
+            others: &[
+                ".composer/config.json",
+                ".config/composer/config.json",
+                ".zshenv",
+                ".zprofile",
+                ".zshrc",
+                ".bash_profile",
+                ".bashrc",
+                ".profile",
+            ],
+            lines: |dir, _| {
+                let list = dir.join(TRUST).join(BUNDLE);
+                let list = list.display();
+                vec![format!("if [ -f \"{list}\" ]; then export COMPOSER_CAFILE=\"{list}\"; fi")]
+            },
+        },
         // RubyGems reads this, and Bundler does too unless it has a setting of its own. RubyGems adds the file to its
         // certificates, Bundler reads nothing else, so it is the list with the public ones.
         Rule {
@@ -281,6 +314,7 @@ pub fn container_arguments(folder: &Path, args: &[String]) -> Vec<String> {
         ("SSL_CERT_FILE", bundle.clone()),
         ("PIP_CERT", bundle.clone()),
         ("HEX_CACERTS_PATH", bundle.clone()),
+        ("COMPOSER_CAFILE", bundle.clone()),
         ("REQUESTS_CA_BUNDLE", bundle),
     ] {
         out.extend(["-e".into(), format!("{name}={value}")]);
@@ -535,6 +569,19 @@ mod tests {
         for tool in setup(own.path()).iter().filter(|t| ["Elixir", "rebar3"].contains(&t.name)) {
             assert!(matches!(tool.state, State::Conflict(_)), "{tool:?}");
         }
+    }
+
+    #[test]
+    fn composer_is_told_where_the_certificates_are_unless_told_otherwise() {
+        let dir = home(&[(".composer/config.json", "{}")]);
+        connect(dir.path(), "/bin/zsh", Path::new("/t"), None, Some("Composer")).unwrap();
+        let profile = fs::read_to_string(dir.path().join(".zshenv")).unwrap();
+        assert!(profile.contains("export COMPOSER_CAFILE=\"/t/trust/bundle.pem\""), "{profile}");
+
+        let own = home(&[(".config/composer/config.json", "{\"config\":{\"cafile\":\"/company.pem\"}}")]);
+        let tools = setup(own.path());
+        let composer = tools.iter().find(|t| t.name == "Composer").unwrap();
+        assert!(matches!(composer.state, State::Conflict(_)), "{composer:?}");
     }
 
     #[test]

@@ -17,6 +17,7 @@ enum Registries {
         "cloud.r-project.org", "cran.r-project.org", "cran.rstudio.com",
         "repo.hex.pm",
         "hackage.haskell.org", "hackage-content.haskell.org", "casa.stackage.org",
+        "repo.packagist.org",
     ]
     static let socketPath = "/Library/GuardianShield/extension.sock"
     static let daemonIdentifier = "com.mikepenz.guardianshield.daemon"

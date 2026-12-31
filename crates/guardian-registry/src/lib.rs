@@ -7,6 +7,7 @@
 
 mod address;
 mod cargo;
+mod composer;
 mod cran;
 mod dart;
 mod go;
@@ -492,6 +493,7 @@ pub static ALL: &[&dyn Ecosystem] = &[
     &cran::Cran,
     &hex::Hex,
     &hackage::Hackage,
+    &composer::Composer,
     &homebrew::Homebrew,
     &ruby::Ruby,
     &swift::Swift,

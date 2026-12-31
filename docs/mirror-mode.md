@@ -80,7 +80,7 @@ The protection check asks `registry.npmjs.org`, which this mode closes. The serv
 
 A tool that is not configured cannot reach the registries. The service has a setting for each ecosystem that lets its tools go there directly, unchecked, which needs the usual confirmation. The app has a switch for each kind, under the choice in Settings.
 
-NuGet, Dart, R, Hex and Hackage are not served by the server on this Mac: in this mode each needs that setting, and then goes unchecked.
+NuGet, Dart, R, Hex, Hackage and Composer are not served by the server on this Mac: in this mode each needs that setting, and then goes unchecked.
 
 ### Maven and Gradle
 
