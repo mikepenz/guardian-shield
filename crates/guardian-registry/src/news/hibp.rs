@@ -35,6 +35,10 @@ impl Feed for Hibp {
     fn url(&self) -> &'static str {
         "https://haveibeenpwned.com/api/v3/breaches"
     }
+    // It names no version of its list, but it does tell the breach that was added last, in under 1 KB.
+    fn latest(&self) -> Option<&'static str> {
+        Some("https://haveibeenpwned.com/api/v3/latestbreach")
+    }
     fn interval(&self) -> i64 {
         86_400
     }

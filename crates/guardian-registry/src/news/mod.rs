@@ -16,6 +16,11 @@ pub trait Feed: Sync {
     /// What turning it on gives, for a person.
     fn what(&self) -> &'static str;
     fn url(&self) -> &'static str;
+    /// For a server that does not say whether its list changed: an address with a small answer that changes when the list
+    /// does.
+    fn latest(&self) -> Option<&'static str> {
+        None
+    }
     /// Seconds between two questions.
     fn interval(&self) -> i64;
     /// `None` if this is not the list, so that what is already known stays.

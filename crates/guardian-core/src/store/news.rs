@@ -38,9 +38,21 @@ impl Store {
         Ok(self.setting(&format!("feed:{}", feed.id()))?.is_some_and(|v| v != 0))
     }
 
-    /// Replaces what one feed brought, keeping when each item was first seen. Does nothing if the feed was turned off
-    /// meanwhile.
-    pub fn set_news(&self, feed: &dyn Feed, items: &[Item], now: i64) -> Result<()> {
+    /// Notes when a feed was asked, unless it was turned off meanwhile.
+    pub fn news_asked(&self, feed: &dyn Feed, at: i64) -> Result<()> {
+        let c = lock(&self.write);
+        c.execute(
+            "INSERT OR REPLACE INTO state SELECT 'news_at:' || ?1, ?2 FROM setting WHERE key = 'feed:' || ?1 AND value != 0",
+            params![feed.id(), at.to_string()],
+        )?;
+        drop(c);
+        self.tell();
+        Ok(())
+    }
+
+    /// Replaces what one feed brought, keeping when each item was first seen, and notes which version of its list that
+    /// was. Does nothing if the feed was turned off meanwhile.
+    pub fn set_news(&self, feed: &dyn Feed, items: &[Item], version: &str, now: i64) -> Result<()> {
         let since = self.day(now, DAYS)?;
         let (id, loaded) = (feed.id(), format!("news_loaded:{}", feed.id()));
         // The first load is not news, or turning a feed on would tell about a month at once.
@@ -71,6 +83,7 @@ impl Store {
             ])?;
         }
         tx.execute("INSERT OR REPLACE INTO state VALUES(?, '1')", [&loaded])?;
+        tx.execute("INSERT OR REPLACE INTO state VALUES(?, ?)", params![format!("news_etag:{id}"), version])?;
         tx.commit()?;
         drop(c);
         self.tell();
@@ -156,13 +169,13 @@ mod tests {
         let seen = || store.news_since("2000-01-01").unwrap().into_iter().map(|n| (n.item.key, n.seen)).collect::<Vec<_>>();
 
         // Turned off, nothing is kept.
-        store.set_news(feed, &[item("a", &today)], now).unwrap();
+        store.set_news(feed, &[item("a", &today)], "v", now).unwrap();
         assert!(seen().is_empty());
 
         store.set("feed:pwnwatch", 1).unwrap();
-        store.set_news(feed, &[item("a", &today), item("old", "2000-01-01")], now).unwrap();
+        store.set_news(feed, &[item("a", &today), item("old", "2000-01-01")], "v", now).unwrap();
         assert_eq!(seen(), [("a".to_owned(), 0)]);
-        store.set_news(feed, &[item("a", &today), item("b", &today)], now + 5).unwrap();
+        store.set_news(feed, &[item("a", &today), item("b", &today)], "v", now + 5).unwrap();
         assert_eq!(seen(), [("a".to_owned(), 0), ("b".to_owned(), now + 5)]);
         assert_eq!(store.news_since(&today).unwrap()[0].item, item("a", &today));
 
