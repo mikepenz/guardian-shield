@@ -531,6 +531,34 @@ async fn new_hex_archives_are_refused_and_the_signed_list_is_left_alone() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_haskell_packages_are_refused_on_every_path_and_casa_is_closed() {
+    let s = setup().await;
+    let host = "hackage.haskell.org";
+    for (id, age) in [("a-1.0", 30 * DAY), ("a-2.0", DAY)] {
+        let real = format!("/package/{id}/{id}.tar.gz");
+        for h in [host, "hackage-content.haskell.org"] {
+            s.registry.put(&format!("{h}{real}"), &[("last-modified", http_date(now() - age))], "tar");
+        }
+        let moved = [("status", "301".to_owned()), ("location", real)];
+        s.registry.put(&format!("{host}/package/{id}.tar.gz"), &moved, "");
+    }
+    assert_eq!(get(&s.client, &format!("{host}/package/a-1.0.tar.gz"), &[]).await.0, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(get(&s.client, &format!("{host}/package/a-1.0/a-1.0.tar.gz"), &[]).await.0, StatusCode::OK);
+    for new in ["package/a-2.0.tar.gz", "package/a-2.0/a-2.0.tar.gz"] {
+        assert_eq!(get(&s.client, &format!("{host}/{new}"), &[]).await.0, StatusCode::FORBIDDEN, "{new}");
+    }
+    let content = "hackage-content.haskell.org/package/a-2.0/a-2.0.tar.gz";
+    assert_eq!(get(&s.client, content, &[]).await.0, StatusCode::FORBIDDEN);
+    s.registry.put("casa.stackage.org/v1/pull", &[], "files");
+    // `stack` posts the checksums it wants, and only downloads are looked at otherwise.
+    for ask in [Request::post("https://casa.stackage.org/v1/pull"), Request::get("https://casa.stackage.org//v1/pull")] {
+        let answer = s.client.send(ask.body(Body::Empty).unwrap()).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+    }
+    assert!(events(&s.store).iter().all(|(package, ..)| package == "a"), "stack goes another way, so nobody is told");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn maven_dates_come_from_the_pom() {
     let s = setup().await;
     let base = "repo.maven.apache.org/maven2/org/x/lib";

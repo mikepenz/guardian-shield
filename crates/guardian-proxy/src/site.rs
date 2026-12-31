@@ -60,6 +60,9 @@ impl Site {
     pub fn usual_path(&self, path: &str) -> Option<String> {
         if self.is_own() { None } else { self.eco.usual_path(&self.host, path) }
     }
+    pub fn refuses(&self, path: &str) -> bool {
+        !self.is_own() && self.eco.refuses(&self.host, path)
+    }
     pub fn classify(&self, path: &str) -> Request {
         match self.base() {
             Some(base) => classify_below(self.eco, base, path),

@@ -28,7 +28,7 @@
 | ⏳ **New versions wait** | A package version younger than 7 days (you choose) is refused until it is old enough, or until you allow it. |
 | 🛑 **Known malware is refused** | Versions that a public advisory lists as malware never get through. No approval overrides it. |
 | 🔐 **Files are compared** | Checksums for npm, PyPI and crates.io, and signatures for npm, before a file reaches your tool. |
-| 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Go, NuGet, Dart, R, Elixir and Erlang, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
+| 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Go, NuGet, Dart, R, Elixir and Erlang, Haskell, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
 | 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |
 | 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. |
 | 🐙 **Your GitHub repositories** | Optional, read-only check of Actions, branch rules, release tags, secret scanning and workflows with your own `gh`, with what to change. |

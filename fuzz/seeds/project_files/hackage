@@ -1,0 +1,5 @@
+constraints: any.aeson ==2.2.3.0,
+             aeson +ordered-keymap,
+packages:
+- completed:
+    hackage: acme-missiles-0.3@sha256:2ba66a09,613

@@ -11,7 +11,7 @@ use std::{
 fn tools() -> Value {
     let text = |d: &str| json!({ "type": "string", "description": d });
     let package = json!({
-        "ecosystem": { "type": "string", "enum": ["npm", "maven", "cargo", "pypi", "go", "nuget", "pub", "cran", "hex", "homebrew", "rubygems", "swift"], "description": "maven is also used by Gradle" },
+        "ecosystem": { "type": "string", "enum": ["npm", "maven", "cargo", "pypi", "go", "nuget", "pub", "cran", "hex", "hackage", "homebrew", "rubygems", "swift"], "description": "maven is also used by Gradle" },
         "package": text("Package name. For maven group:artifact"),
         "version": text("Exact version"),
     });
