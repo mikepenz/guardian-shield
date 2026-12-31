@@ -282,11 +282,13 @@ impl Sync {
 
     async fn records(&self, eco: &dyn Ecosystem, ids: Vec<String>) -> Result<(), Error> {
         let mut all = Vec::with_capacity(ids.len());
+        let since = self.store.text_since()?;
         for ids in ids.chunks(PARALLEL) {
             let mut tasks = tokio::task::JoinSet::new();
             for id in ids {
                 let (upstream, url, id) = (self.upstream.clone(), format!("https://{HOST}/{}/{id}.json", eco.osv()), id.clone());
-                tasks.spawn(async move { record(&upstream, &url, id).await });
+                let since = since.clone();
+                tasks.spawn(async move { record(&upstream, &url, id, &since).await });
             }
             while let Some(r) = tasks.join_next().await {
                 all.push(r??);
@@ -313,15 +315,15 @@ fn unpack(body: &[u8], packed: bool) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-async fn record(upstream: &Upstream, url: &str, id: String) -> Result<Parsed, Error> {
+async fn record(upstream: &Upstream, url: &str, id: String, since: &str) -> Result<Parsed, Error> {
     let r = upstream.send(Request::get(url).body(Body::Empty)?).await?;
     match r.status() {
         StatusCode::OK => {
             let json: Bytes = Limited::new(r.into_body(), 16 << 20).collect().await?.to_bytes();
-            Ok(advisory::parse(&json)?)
+            Ok(advisory::parse_since(&json, since)?)
         }
         // Removed records count as withdrawn.
-        StatusCode::NOT_FOUND => Ok(Parsed { id, entries: Vec::new() }),
+        StatusCode::NOT_FOUND => Ok(Parsed { id, entries: Vec::new(), text: None }),
         s => Err(format!("{id} answered {s}").into()),
     }
 }

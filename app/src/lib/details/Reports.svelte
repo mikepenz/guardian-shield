@@ -19,6 +19,8 @@
     return r.fixed_in ? `Fixed in ${r.fixed_in}` : d.reports.length > 1 ? 'No fix yet' : '';
   };
   const reports = $derived([...d.reports].sort(byLevel));
+  /** Reports are written in Markdown, by others. It is shown as text, with the marks that only get in the way left out. */
+  const plain = (text: string) => text.replace(/^\s*```.*$/gm, '').replace(/^#+\s*/gm, '').replace(/\*\*/g, '').replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
   /** The report that is asked about. */
   let asking = $state('');
   /** Where the focus goes once a change shows. */
@@ -80,6 +82,7 @@
         <div class="body">
           {#if chosen}<span class="vh">The report you opened.</span>{/if}
           <p><Inline text={r.malware ? r.summary || 'Malicious package' : r.summary || 'The report has no short description.'} /></p>
+          {#if r.text}<details open={chosen || reports.length === 1}><summary>What the report says</summary><p class="said">{plain(r.text)}</p></details>{/if}
           <div class="foot"><div class="meta">
             <button class="id" title="Read the report" onclick={() => link(r.url)}><span class="vh">Read the report </span>{r.id}<Icon name="open" size={12} /></button>
             {#if r.cves.length}<span title={r.cves.join(', ')}>{r.cves[0]}{r.cves.length > 1 ? ` and ${r.cves.length - 1} more` : ''}</span>{/if}
@@ -114,6 +117,8 @@
   li.settled > :global(.st) { opacity: .7; }
   li.settled .body > p { color: var(--text-2); }
   .form { grid-column: 1 / -1; margin-top: 10px; }
+  summary { margin-top: 4px; width: max-content; color: var(--text-2); font-size: 12px; font-weight: 500; }
+  .said { margin-top: 4px; white-space: pre-wrap; font-size: 13px; color: var(--text-2); }
   p { overflow-wrap: anywhere; text-wrap: pretty; line-height: 1.45; }
   /* The action keeps its corner, and what is said about the report wraps beside it. */
   .foot { display: flex; align-items: flex-end; gap: 8px; margin-top: 4px; }

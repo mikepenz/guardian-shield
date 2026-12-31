@@ -393,6 +393,7 @@ mod tests {
             summary: String::new(),
             cves: vec![],
             aliases: vec![],
+            published: String::new(),
         }
     }
 
@@ -511,6 +512,7 @@ mod tests {
                     summary: String::new(),
                     cves: vec![],
                     aliases: vec![],
+                    published: String::new(),
                 })
                 .collect();
             let package = packages[next(packages.len())];

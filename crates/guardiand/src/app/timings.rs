@@ -43,6 +43,7 @@ fn timings() {
 
     let records: Vec<Parsed> = (0..400_000)
         .map(|i| Parsed {
+            text: None,
             id: format!("GHSA-{i:06}"),
             entries: vec![Entry {
                 eco: npm,
@@ -56,6 +57,7 @@ fn timings() {
                     summary: "Something is wrong with this package".into(),
                     cves: vec![format!("CVE-2024-{i}")],
                     aliases: vec![],
+                    published: String::new(),
                 },
             }],
         })
@@ -211,6 +213,7 @@ fn timings() {
     time("projects", || drop(run(json!({ "command": "projects" }))));
     time("statistics, 30 days", || drop(run(json!({ "command": "statistics", "days": 30 }))));
     time("statistics, 365 days", || drop(run(json!({ "command": "statistics", "days": 365 }))));
+    time("feed", || drop(run(json!({ "command": "feed" }))));
     time("advisories, all", || drop(run(json!({ "command": "advisories", "search": "" }))));
     time("advisories, search", || drop(run(json!({ "command": "advisories", "search": "package-12" }))));
     time("settings", || drop(run(json!({ "command": "settings" }))));
