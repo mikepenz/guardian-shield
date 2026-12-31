@@ -11,15 +11,20 @@
 mod claude;
 mod codex;
 mod copilot;
+mod cursor;
+mod format;
 mod gemini;
+mod opencode;
 mod read;
 mod remove;
 #[cfg(test)]
 mod tests;
+mod zed;
 
 pub use remove::{Removed, remove};
 
 use crate::{Kind, Severity, Unread, files, id};
+use format::{Database, Format, Packed, Plain};
 use read::{Needles, Seen};
 use serde::Serialize;
 use serde_json::Value;
@@ -37,7 +42,8 @@ use std::{
     time::SystemTime,
 };
 
-const AGENTS: &[&Agent] = &[&claude::CLAUDE, &codex::CODEX, &copilot::COPILOT, &gemini::GEMINI];
+const AGENTS: &[&Agent] =
+    &[&claude::CLAUDE, &codex::CODEX, &copilot::COPILOT, &gemini::GEMINI, &cursor::CURSOR, &opencode::OPENCODE, &zed::ZED];
 
 /// The places that are told for one secret. All of them are counted.
 const MOST_SPOTS: usize = 20;
@@ -61,11 +67,26 @@ struct Store {
     path: &'static str,
     /// The conversation of a file, by its path below the store. `None` leaves it to the records.
     conversation: fn(&Path) -> Option<String>,
+    format: &'static dyn Format,
+    /// Which files of a folder are conversations, by their path below the store. A folder may hold logins too.
+    takes: fn(&Path) -> bool,
 }
 
 impl Store {
+    /// Files of text. Those that end in `.zst` are compressed ones.
+    const fn new(path: &'static str, conversation: fn(&Path) -> Option<String>) -> Self {
+        Self { path, conversation, format: &Plain, takes: |_| true }
+    }
     const fn records(path: &'static str) -> Self {
-        Self { path, conversation: |_| None }
+        Self::new(path, |_| None)
+    }
+    const fn database(mut self, database: &'static Database) -> Self {
+        self.format = database;
+        self
+    }
+    const fn only(mut self, takes: fn(&Path) -> bool) -> Self {
+        self.takes = takes;
+        self
     }
 }
 
@@ -109,7 +130,7 @@ struct Origin {
 pub struct Spot {
     pub agent: &'static str,
     pub file: PathBuf,
-    /// The first line of the file that holds it, counted from 1.
+    /// The first line of the file that holds it, counted from 1. 0 in a database, which has no lines.
     pub line: usize,
     pub folder: Option<String>,
     pub day: Option<String>,
@@ -180,12 +201,13 @@ struct Job {
     agent: &'static Agent,
     store: &'static Store,
     file: PathBuf,
+    format: &'static dyn Format,
     stamp: Stamp,
     others_can_read: bool,
 }
 
 /// Every file of a store, without following links.
-fn list(agent: &'static Agent, store: &'static Store, path: PathBuf, jobs: &mut Vec<Job>, unread: &mut Vec<Unread>) {
+fn list(agent: &'static Agent, store: &'static Store, root: &Path, path: PathBuf, jobs: &mut Vec<Job>, unread: &mut Vec<Unread>) {
     use std::os::unix::fs::PermissionsExt as _;
     let meta = match fs::symlink_metadata(&path) {
         Ok(meta) => meta,
@@ -194,17 +216,21 @@ fn list(agent: &'static Agent, store: &'static Store, path: PathBuf, jobs: &mut 
     };
     if meta.is_dir() {
         for inside in files::in_folder(&path, unread) {
-            list(agent, store, inside, jobs, unread);
+            list(agent, store, root, inside, jobs, unread);
         }
-    } else if meta.is_file() && path.extension().is_some_and(|e| e == "zst") {
-        unread.push(Unread { file: path, why: "Compressed, which is not read yet.".into() });
     // Pictures and documents hold no text to search.
-    } else if meta.is_file()
-        && !path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "gif", "webp", "pdf"].contains(&e))
-    {
-        let stamp = Stamp { len: meta.len(), modified: meta.modified().ok() };
-        jobs.push(Job { agent, store, file: path, stamp, others_can_read: meta.permissions().mode() & 0o077 != 0 });
+    } else if meta.is_file() && !["png", "jpg", "jpeg", "gif", "webp", "pdf"].contains(&extension(&path)) {
+        if !(store.takes)(path.strip_prefix(root).unwrap_or(&path)) {
+            return;
+        }
+        let format: &'static dyn Format = if extension(&path) == "zst" { &Packed } else { store.format };
+        let stamp = format.stamp(&path, &meta);
+        jobs.push(Job { agent, store, file: path, format, stamp, others_can_read: meta.permissions().mode() & 0o077 != 0 });
     }
+}
+
+fn extension(path: &Path) -> &str {
+    path.extension().and_then(|e| e.to_str()).unwrap_or_default()
 }
 
 /// Runs `work` on every one of them, several at once. Each comes back with where it stood.
@@ -241,7 +267,8 @@ fn look(home: &Path, projects: &[PathBuf], cache: &mut Cache) -> (Conversations,
     let mut jobs = Vec::new();
     for &agent in AGENTS {
         for store in agent.stores {
-            list(agent, store, home.join(store.path), &mut jobs, &mut out.unread);
+            let root = home.join(store.path);
+            list(agent, store, &root, root.clone(), &mut jobs, &mut out.unread);
         }
     }
     // The largest first, so that no thread is left alone with one at the end.
@@ -251,7 +278,7 @@ fn look(home: &Path, projects: &[PathBuf], cache: &mut Cache) -> (Conversations,
     out.read = changed.len();
     let seen = at_once(&changed, |job| {
         let below = job.file.strip_prefix(home.join(job.store.path)).unwrap_or(&job.file);
-        read::file(&job.file, &needles, |head, line| job.agent.origin(job.store, below, head, line))
+        read::file(&job.file, job.format, &needles, |head, line| job.agent.origin(job.store, below, head, line))
     });
     for (at, seen) in seen {
         let job = changed[at];
@@ -357,5 +384,5 @@ pub(crate) fn read_any(text: &str) {
     let needles = Needles::new(Vec::new());
     let store = &claude::CLAUDE.stores[1];
     let mut origin = |head: &str, line: &str| claude::CLAUDE.origin(store, Path::new(""), head, line);
-    read::block(text, 1, text.lines().next().unwrap_or_default(), &needles, &mut Vec::new(), &mut origin);
+    read::block(text, Some(1), text.lines().next().unwrap_or_default(), &needles, &mut Vec::new(), &mut origin);
 }

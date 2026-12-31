@@ -4,7 +4,7 @@ use super::{Agent, Store, first_part};
 
 pub const COPILOT: Agent = Agent {
     title: "Copilot CLI",
-    stores: &[Store { path: ".copilot/session-state", conversation: first_part }, Store::records(".copilot/logs")],
+    stores: &[Store::new(".copilot/session-state", first_part), Store::records(".copilot/logs")],
     session: &[],
     folder: &["/data/context/cwd"],
     time: &["/timestamp"],

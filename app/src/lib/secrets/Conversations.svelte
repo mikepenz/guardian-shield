@@ -26,7 +26,7 @@
       steps: [
         'This does not take back what was sent to the model’s provider. Replace the secret where it was issued.',
         l.still_in ? `It stays in ${home(l.still_in.file)}. Move it out of the file as shown under “In files”.` : 'Files other than conversations are not changed.',
-        'An agent that is running may still hold it, and write it down again.',
+        'Quit your agents first. One that is running may still hold it, and write it down again.',
       ],
       button: 'Remove', bad: true, done: () => remove(l),
     };
@@ -37,7 +37,7 @@
 {#if !session.looked}
   <div class="head"><div><h1>Secrets in conversations</h1><p class="lead">What an agent reads, runs or is told is kept on this Mac, passwords and tokens included.</p></div></div>
   <div class="card first">
-    <p>Looked at are the conversations of Claude Code, Codex, Gemini CLI and Copilot CLI, with what was pasted and the copies kept of files. A secret is told by its form, or because it lies in one of your files.</p>
+    <p>Looked at are the conversations of Claude Code, Codex, Copilot CLI, Gemini CLI, Cursor, opencode and Zed, with what was pasted and the copies kept of files. A secret is told by its form, or because it lies in one of your files.</p>
     <ul>
       <li><Icon name="check" size={16} /><span>Only where a secret is and what kind it is are kept, until you quit Guardian Shield. Never the secret itself.</span></li>
       <li><Icon name="check" size={16} /><span>Nothing is sent. A file is only changed if you ask to remove a secret.</span></li>
@@ -60,7 +60,7 @@
         <summary>Where it is</summary>
         {#each l.spots as s (s.file + s.line)}
           <div class="row">
-            <span class="m"><b>{[s.folder && own(s.folder), s.agent, s.day].filter(Boolean).join(' · ')}</b><small>{home(s.file)}, line {s.line}</small></span>
+            <span class="m"><b>{[s.folder && own(s.folder), s.agent, s.day].filter(Boolean).join(' · ')}</b><small>{home(s.file)}{s.line ? `, line ${s.line}` : ''}</small></span>
             <button class="btn sm" aria-label="Copy the path of {home(s.file)}" onclick={() => copy(s.file, 'Path').catch(fail)}><Icon name="copy" size={14} />Copy path</button>
           </div>
         {/each}

@@ -5,7 +5,7 @@ use std::path::Path;
 
 pub const GEMINI: Agent = Agent {
     title: "Gemini CLI",
-    stores: &[Store { path: ".gemini/tmp", conversation: of_project }],
+    stores: &[Store::new(".gemini/tmp", of_project)],
     session: &["/sessionId"],
     folder: &["/directories/0"],
     time: &["/timestamp", "/startTime"],
