@@ -39,10 +39,13 @@ pub struct Advisory {
     /// Other names of the same problem that are not CVE numbers, such as the ID of the record another database keeps.
     #[serde(rename = "a", default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
+    /// The day it was published, such as `2026-12-31`. Empty if it does not say.
+    #[serde(rename = "p", default, skip_serializing_if = "String::is_empty")]
+    pub published: String,
 }
 
 /// Goes up when more of a record is kept. Then everything is loaded once more.
-pub const FORM: &str = "4";
+pub const FORM: &str = "5";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum End {
@@ -147,6 +150,11 @@ impl<'a> Problem<'a> {
     pub fn is(&self, name: &str) -> bool {
         self.records.iter().any(|a| a.names().any(|n| n == name))
     }
+    /// The day the first of its records was published, so that a later copy elsewhere does not make it new. Empty if
+    /// none says.
+    pub fn published(&self) -> &'a str {
+        self.records.iter().map(|a| a.published.as_str()).filter(|p| !p.is_empty()).min().unwrap_or_default()
+    }
     pub fn affects(&self, eco: &dyn Ecosystem, version: &str) -> bool {
         self.records.iter().any(|a| a.affects(eco, version))
     }
@@ -245,6 +253,8 @@ struct Record<'a> {
     #[serde(borrow)]
     withdrawn: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
+    published: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
     affected: Vec<Affected<'a>>,
     #[serde(default)]
     database_specific: Option<Specific>,
@@ -294,13 +304,25 @@ pub struct Parsed {
     pub id: String,
     /// Empty for a withdrawn record.
     pub entries: Vec<Entry>,
+    /// The day and the description of a report that is new. Older ones have too much text to keep all of it.
+    pub text: Option<(String, String)>,
 }
 
+/// The longest description that is kept of one report.
+const LONGEST: usize = 2000;
+/// A day that nothing is new after.
+const NEVER: &str = "9999";
+
 pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
+    parse_since(json, NEVER)
+}
+
+/// As [`parse`], keeping the description of a report that was published on the day `since` or later.
+pub fn parse_since(json: &[u8], since: &str) -> Result<Parsed, serde_json::Error> {
     let record: Record = serde_json::from_slice(json)?;
     let id = record.id.into_owned();
     if record.withdrawn.is_some() {
-        return Ok(Parsed { id, entries: Vec::new() });
+        return Ok(Parsed { id, entries: Vec::new(), text: None });
     }
     let specific = record.database_specific;
     let severity = match specific.as_ref().and_then(|s| s.severity.as_ref()?.as_str()) {
@@ -313,6 +335,13 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
     };
     // CWE-506 is "embedded malicious code".
     let malware = id.starts_with("MAL-") || specific.and_then(|s| s.cwe_ids).is_some_and(|c| c.iter().any(|c| c == "CWE-506"));
+    let published = record.published.as_deref().and_then(day).unwrap_or_default().to_owned();
+    // Malware always says the same.
+    let text = (!malware && !published.is_empty() && published.as_str() >= since)
+        .then(|| record.details.as_deref().map(description))
+        .flatten()
+        .filter(|t| !t.is_empty())
+        .map(|t| (published.clone(), t));
     let line = |t: Option<Cow<str>>| {
         t.and_then(|t| {
             t.lines().map(|l| l.trim_matches(['#', ' '])).find(|l| !l.is_empty()).map(|l| l.chars().take(200).collect::<String>())
@@ -356,11 +385,30 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
                     summary: summary.clone(),
                     cves: cves.clone(),
                     aliases: aliases.clone(),
+                    published: published.clone(),
                 },
             }),
         }
     }
-    Ok(Parsed { id, entries })
+    // A report about nothing we cover has no place to show its text.
+    let text = text.filter(|_| !entries.is_empty());
+    Ok(Parsed { id, entries, text })
+}
+
+/// The day of a time such as `2026-12-31T06:23:17Z`.
+fn day(time: &str) -> Option<&str> {
+    let day = time.get(..10)?;
+    day.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }).then_some(day)
+}
+
+fn description(details: &str) -> String {
+    let kept = details.trim().chars().filter(|&c| c == '\n' || !c.is_control()).take(LONGEST + 1);
+    let mut text: String = kept.collect();
+    if let Some((cut, _)) = text.char_indices().nth(LONGEST) {
+        text.truncate(cut);
+        text.push('…');
+    }
+    text
 }
 
 /// The severity that the CVSS standard gives to a rating such as `CVSS:3.1/AV:N/…`.
@@ -425,7 +473,7 @@ impl Seek for Shared {
 }
 
 /// Reads an OSV archive with several threads. Returns the number of records that could not be read.
-pub fn read_archive(path: &Path, mut each: impl FnMut(Parsed)) -> io::Result<usize> {
+pub fn read_archive(path: &Path, since: &str, mut each: impl FnMut(Parsed)) -> io::Result<usize> {
     let archive =
         zip::ZipArchive::new(Shared { file: File::open(path)?.into(), at: 0, buffer: Vec::new(), start: 0 }).map_err(io::Error::other)?;
     let count = archive.len();
@@ -442,7 +490,7 @@ pub fn read_archive(path: &Path, mut each: impl FnMut(Parsed)) -> io::Result<usi
                         json.clear();
                         // A record is a few KB; the limit only guards against a broken archive.
                         zip.by_index(i).map_err(io::Error::other)?.take(64 << 20).read_to_end(&mut json)?;
-                        match parse(&json) {
+                        match parse_since(&json, since) {
                             Ok(p) => batch.push(p),
                             Err(_) => bad += 1,
                         }
@@ -463,11 +511,11 @@ pub fn read_archive(path: &Path, mut each: impl FnMut(Parsed)) -> io::Result<usi
 
 /// Reads one file with all records, `{"advisories": {"package": [record, …], …}}`, one record at a time. Returns the
 /// number of records that could not be read.
-pub fn read_list(path: &Path, each: impl FnMut(Parsed)) -> io::Result<usize> {
+pub fn read_list(path: &Path, since: &str, each: impl FnMut(Parsed)) -> io::Result<usize> {
     let mut file = io::BufReader::with_capacity(1 << 18, File::open(path)?);
     let packed = file.fill_buf()?.starts_with(&[0x1f, 0x8b]);
     let text: Box<dyn Read> = if packed { Box::new(flate2::bufread::GzDecoder::new(file)) } else { Box::new(file) };
-    let mut list = List { each, bad: 0, read: 0 };
+    let mut list = List { each, since, bad: 0, read: 0 };
     let mut json = serde_json::Deserializer::from_reader(io::BufReader::with_capacity(1 << 18, text));
     list.deserialize(&mut json)?;
     json.end()?;
@@ -475,13 +523,14 @@ pub fn read_list(path: &Path, each: impl FnMut(Parsed)) -> io::Result<usize> {
     if list.read == 0 { Err(io::Error::other("the list has no records")) } else { Ok(list.bad) }
 }
 
-struct List<F> {
+struct List<'s, F> {
     each: F,
+    since: &'s str,
     bad: usize,
     read: usize,
 }
 
-impl<'de, F: FnMut(Parsed)> DeserializeSeed<'de> for &mut List<F> {
+impl<'de, F: FnMut(Parsed)> DeserializeSeed<'de> for &mut List<'_, F> {
     type Value = ();
     fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
         d.deserialize_any(self)
@@ -489,7 +538,7 @@ impl<'de, F: FnMut(Parsed)> DeserializeSeed<'de> for &mut List<F> {
 }
 
 /// Goes down through objects to the lists in them. Everything but the lists of records is skipped.
-impl<'de, F: FnMut(Parsed)> Visitor<'de> for &mut List<F> {
+impl<'de, F: FnMut(Parsed)> Visitor<'de> for &mut List<'_, F> {
     type Value = ();
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("lists of records")
@@ -506,7 +555,7 @@ impl<'de, F: FnMut(Parsed)> Visitor<'de> for &mut List<F> {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
         while let Some(record) = seq.next_element::<Box<RawValue>>()? {
-            match parse(record.get().as_bytes()) {
+            match parse_since(record.get().as_bytes(), self.since) {
                 Ok(p) => {
                     self.read += 1;
                     (self.each)(p);
@@ -535,6 +584,7 @@ mod tests {
             summary: String::new(),
             cves: vec![],
             aliases: vec![],
+            published: String::new(),
         };
         let a = bad("", End::Fixed("1.2.0".into()));
         let b = bad("1.1.0", End::Fixed("1.4.0".into()));
@@ -555,6 +605,7 @@ mod tests {
             summary: String::new(),
             cves: names[0].iter().map(|&n| n.into()).collect(),
             aliases: names[1].iter().map(|&n| n.into()).collect(),
+            published: String::new(),
         };
         let fixed = |v: &str| End::Fixed(v.into());
         // Two share a CVE number, and a third one only names one of those two. The fourth has nothing to do with them.
@@ -648,7 +699,7 @@ mod tests {
         for body in [list.as_bytes(), &packed] {
             std::fs::write(&path, body).unwrap();
             let mut all = Vec::new();
-            assert_eq!(read_list(&path, |p| all.extend(p.entries)).unwrap(), 1, "one record is broken");
+            assert_eq!(read_list(&path, NEVER, |p| all.extend(p.entries)).unwrap(), 1, "one record is broken");
             let (a, eco) = (&all[0].advisory, by_id("homebrew").unwrap());
             assert_eq!(
                 (all.len(), a.severity, all[1].advisory.severity, a.cves.as_slice()),
@@ -658,7 +709,7 @@ mod tests {
             // A part of the file, or none, is not a list with fewer problems.
             for part in [&body[..body.len() / 2], b"", b"{}"] {
                 std::fs::write(&path, part).unwrap();
-                assert!(read_list(&path, |_| ()).is_err());
+                assert!(read_list(&path, NEVER, |_| ()).is_err());
             }
         }
     }

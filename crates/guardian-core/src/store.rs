@@ -4,6 +4,7 @@ mod approvals;
 mod commits;
 mod downloads;
 mod exploited;
+mod feed;
 pub mod live;
 mod repositories;
 mod stamps;
@@ -289,6 +290,7 @@ impl Store {
         write.execute_batch(SCHEMA)?;
         write.execute_batch(repositories::SCHEMA)?;
         write.execute_batch(exploited::SCHEMA)?;
+        write.execute_batch(feed::SCHEMA)?;
         write.execute_batch(commits::SCHEMA)?;
         write.execute_batch(downloads::SCHEMA)?;
         write.execute_batch(stamps::SCHEMA)?;
@@ -772,17 +774,19 @@ impl Store {
 
     /// Replaces all advisories of one ecosystem with those of an OSV archive, or of its list in one file.
     pub fn import_advisories(&self, eco: &dyn Ecosystem, archive: &Path) -> std::io::Result<(usize, usize)> {
-        let mut rows = Vec::new();
+        let since = self.text_since().map_err(std::io::Error::other)?;
+        let (mut rows, mut texts) = (Vec::new(), Vec::new());
         let mut keep = |p: Parsed| {
+            texts.extend(p.text.map(|(day, text)| (p.id, day, text)));
             rows.extend(p.entries.into_iter().filter(|e| e.eco.id() == eco.id()).map(|e| {
                 let data = serde_json::to_string(&e.advisory).unwrap_or_default();
                 (e.package, e.advisory.id, data)
             }));
         };
         let bad = if eco.advisory_file().is_some() {
-            advisory::read_list(archive, &mut keep)
+            advisory::read_list(archive, &since, &mut keep)
         } else {
-            advisory::read_archive(archive, &mut keep)
+            advisory::read_archive(archive, &since, &mut keep)
         }?;
         // In key order the table is written front to back.
         rows.sort_unstable();
@@ -795,6 +799,7 @@ impl Store {
                 insert.execute(params![eco.id(), package, id, data])?;
             }
             drop(insert);
+            feed::keep_texts(&tx, &since, texts.iter().map(|(id, day, text)| (id.as_str(), day.as_str(), text.as_str())))?;
             tx.commit()
         };
         run().map_err(std::io::Error::other)?;
@@ -814,10 +819,12 @@ impl Store {
 
     /// Applies single changed records.
     pub fn update_advisories(&self, records: &[Parsed]) -> Result<()> {
+        let since = self.text_since()?;
         let mut c = lock(&self.write);
         let tx = c.transaction()?;
         for r in records {
             tx.prepare_cached("DELETE FROM advisory WHERE id=?")?.execute([&r.id])?;
+            tx.prepare_cached("DELETE FROM report WHERE id=?")?.execute([&r.id])?;
             for e in &r.entries {
                 let data = serde_json::to_string(&e.advisory).unwrap_or_default();
                 tx.prepare_cached("INSERT OR REPLACE INTO advisory VALUES(?,?,?,?)")?.execute(params![
@@ -828,6 +835,11 @@ impl Store {
                 ])?;
             }
         }
+        feed::keep_texts(
+            &tx,
+            &since,
+            records.iter().filter_map(|r| r.text.as_ref().map(|(day, text)| (r.id.as_str(), day.as_str(), text.as_str()))),
+        )?;
         tx.commit()?;
         self.epoch.fetch_add(1, Ordering::AcqRel);
         Ok(())

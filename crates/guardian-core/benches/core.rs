@@ -58,6 +58,7 @@ fn advisories(n: usize, malware: bool) -> Vec<Advisory> {
             summary: "A problem".into(),
             cves: vec![],
             aliases: vec![],
+            published: String::new(),
         })
         .collect()
 }
@@ -128,6 +129,7 @@ fn main() {
         let mut rng = Rng::new(11);
         let records: Vec<Parsed> = (0..60_000)
             .map(|i| Parsed {
+                text: None,
                 id: format!("GHSA-{i:06}"),
                 entries: vec![Entry {
                     eco: npm,
@@ -141,6 +143,7 @@ fn main() {
                         summary: "Something is wrong with this package".into(),
                         cves: vec![format!("CVE-2024-{i}")],
                         aliases: vec![],
+                        published: String::new(),
                     },
                 }],
             })

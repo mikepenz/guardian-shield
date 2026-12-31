@@ -1,0 +1,37 @@
+<script lang="ts">
+  import { ask, type Feed, type FeedRow } from './api';
+  import { dayName } from './days';
+  import Level from './Level.svelte';
+  import { app, go } from './state.svelte';
+  import { level, plural } from './text';
+
+  let data = $state<Feed | null>(null);
+  // An older service cannot tell, and then there is no card.
+  $effect(() => { void ask<Feed>('feed').then((a) => (data = a)).catch(() => {}); });
+
+  const worst = (r: FeedRow) => (r.exploited ? 0 : r.severity === 'Critical' ? 1 : 2);
+  const top = $derived((data?.days ?? []).flatMap((d) => d.rows.map((r) => ({ ...r, day: d.day }))).sort((a, b) => worst(a) - worst(b)).slice(0, 3));
+  const malware = $derived((data?.days ?? []).flatMap((d) => d.malware).reduce((a, m) => a + m.n, 0));
+  const others = $derived((data?.days ?? []).reduce((a, d) => a + d.exploited.length, 0));
+</script>
+
+{#if data && (top.length || malware || others)}
+  <section class="sec">
+    <header><h3>New this week</h3><span>{data.all ? 'All ecosystems' : 'My ecosystems'}</span></header>
+    <div class="card">
+      {#each top as r (`${r.ecosystem} ${r.package} ${r.day}`)}
+        <button class="row" onclick={() => (app.details = { ecosystem: r.ecosystem, package: r.package, version: '', advisory: r.advisory })}>
+          <span class="m"><b>{r.package}</b><small>{r.name} · {dayName(r.day, data.today, data.yesterday)}</small></span>
+          <Level level={level({ ...r, malware: false })} />
+        </button>
+      {/each}
+      <button class="row" onclick={() => go('advisories')}>
+        <span class="m"><b class="all">See everything new</b><small>{[malware && plural(malware, 'malicious package'), others && `${others} exploited in other software`].filter(Boolean).join(', ')}</small></span>
+      </button>
+    </div>
+  </section>
+{/if}
+
+<style>
+  .all { color: var(--accent); }
+</style>

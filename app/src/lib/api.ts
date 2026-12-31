@@ -44,7 +44,7 @@ export interface Package {
   check?: Compared; moved?: boolean; unversioned?: boolean; severity?: string; malware?: boolean; exploited?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string; why?: string;
 }
 export interface Packages { total: number; packages: Package[]; ecosystems: { id: string; name: string; n: number }[]; projects: { path: string; n: number; archived?: boolean }[] }
-export interface Report { id: string; also?: string[]; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string; exploited?: boolean }
+export interface Report { id: string; also?: string[]; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string; exploited?: boolean; /** What the report says. Only new ones have it. */ text?: string }
 export interface Details {
   ecosystem: string; name: string; package: string; version: string; page: string; update_to: string | null; reports: Report[];
   /** It comes from a server that we do not cover. `check` is there for one version of a download that can be compared. */
@@ -59,6 +59,13 @@ export interface Details {
 export interface Found extends Report { ecosystem: string; name: string; package: string; affected: string[]; used: boolean }
 /** A problem on the list of those that are exploited right now. It names a product, not a package. */
 export interface Exploit { cve: string; added: string; vendor: string; product: string; name: string; url: string }
+export interface FeedRow { ecosystem: string; name: string; package: string; advisory: string; summary: string; severity: string; exploited: boolean; more: number }
+export interface FeedDay { day: string; rows: FeedRow[]; not_shown: number; hidden: number; malware: { ecosystem: string; name: string; n: number; some: string[] }[]; exploited: Omit<Exploit, 'added'>[] }
+/** What was reported in the last days. `you` is what of it is about packages that projects here use. */
+export interface Feed {
+  today: string; yesterday: string; all: boolean; checked: number | null; older: number; days: FeedDay[];
+  you: { ecosystem: string; name: string; package: string; version: string; advisory: string; summary: string; severity: string; malware: boolean; exploited: boolean; fixed_in: string | null; projects: string[] }[];
+}
 export interface Import { folders: string[]; usual: string[]; at: number | null; projects: number; packages: number; running: boolean }
 /** A problem that a person marked as not relevant. `from` is the project it was marked in, which also covers what belongs to it. */
 export type Marked = Problem & { reason: string; from: string };

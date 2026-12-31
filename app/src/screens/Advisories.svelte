@@ -1,5 +1,6 @@
 <script lang="ts">
   import Name from '../lib/Name.svelte';
+  import Feed from '../lib/Feed.svelte';
   import { ask, explain, type Exploit, type Found } from '../lib/api';
   import Exploited from '../lib/Exploited.svelte';
   import Icon from '../lib/Icon.svelte';
@@ -26,7 +27,7 @@
   const focus = (e: HTMLInputElement) => e.focus();
 </script>
 
-<div class="head"><div><h1>Advisories</h1><p class="lead">Look up a package before you use it. The search runs on this Mac, so nobody learns what you look for.</p></div></div>
+<div class="head"><div><h1>Advisories</h1><p class="lead">What was reported in the last 7 days, and every report there is. Both are looked up on this Mac, so nobody learns what you look for.</p></div></div>
 <div class="bar">
   <label class="search wide"><Icon name="search" size={15} /><input type="search" placeholder="Package, CVE number or words" aria-label="Search advisories" bind:value={search} use:focus /></label>
   <Pick label="Ecosystem" all="All ecosystems" value={app.ecosystem} options={(app.data?.lanes ?? []).map((l) => ({ id: l.id, name: l.name }))} pick={(id) => (app.ecosystem = id)} />
@@ -56,8 +57,8 @@
       </div>
     </section>
   {/if}
-{:else if problem}<div class="card"><p class="empty">{problem}</p></div>
-{:else}<div class="card"><p class="empty">{(app.data?.status.advisories ?? 0).toLocaleString('en-US')} reports from OSV and Homebrew are stored on this Mac, with CISA’s list of exploited problems.</p></div>{/if}
+{:else if search.trim().length >= 2}<div class="card"><p class="empty">{problem || 'Looking…'}</p></div>
+{:else}<Feed />{/if}
 
 <style>
   .listed { margin-top: 24px; }

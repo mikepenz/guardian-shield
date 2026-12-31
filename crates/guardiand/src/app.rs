@@ -62,6 +62,17 @@ enum Command {
         package: String,
         version: String,
     },
+    /// What was reported in the last days.
+    Feed {
+        #[serde(default)]
+        ecosystem: Option<String>,
+        /// Also of ecosystems that nothing on this Mac is from.
+        #[serde(default)]
+        all: bool,
+        /// Also what is rated lower than high, or not at all.
+        #[serde(default)]
+        every: bool,
+    },
     /// Searches the whole advisory database.
     Advisories {
         search: String,
@@ -418,6 +429,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             done
         }
         Command::Details { ecosystem, package, version } => details(store, &ecosystem, &package, &version),
+        Command::Feed { ecosystem, all, every } => feed::feed(store, &feed::Ask { eco: ecosystem.as_deref(), all, every }, now),
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
         Command::Projects => projects(store),
         Command::Import { ecosystem, project, at, pins } => {
@@ -1130,9 +1142,21 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
         seen
     });
     let versioned = version.is_empty() || eco.is_version(version);
+    let mut reports = Vec::new();
+    for p in found.iter().take(if version.is_empty() { 50 } else { 500 }) {
+        let mut said = report(eco, p, p.fixed_in(eco, version).filter(|_| !version.is_empty()).as_deref(), &exploited);
+        // Only new reports have one. It was written by others, and is only for the window to show.
+        for id in p.ids() {
+            if let Some(text) = store.report_text(id)? {
+                said["text"] = text.into();
+                break;
+            }
+        }
+        reports.push(said);
+    }
     Ok(
         json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "moved": moved, "versioned": versioned, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
-        "reports": found.iter().take(if version.is_empty() { 50 } else { 500 }).map(|p| report(eco, p, p.fixed_in(eco, version).filter(|_| !version.is_empty()).as_deref(), &exploited)).collect::<Vec<_>>() }),
+        "reports": reports }),
     )
 }
 
@@ -1444,6 +1468,7 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     )
 }
 
+mod feed;
 #[cfg(test)]
 mod same;
 #[cfg(test)]
@@ -1860,6 +1885,53 @@ mod tests {
         assert_eq!(details()["not_relevant"], json!([{ "project": *SHOP, "advisory": "GHSA-1", "reason": "Only used while building" }]));
         mark("GHSA-1", None);
         assert_eq!((findings(&store, None).unwrap().len(), details()["not_relevant"].as_array().unwrap().len()), (1, 0));
+    }
+
+    #[test]
+    fn the_last_days_are_told_by_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        store.record(event("a", "1.0.0", "ok", None));
+        store.flush();
+        let now = now();
+        let (today, before) = (store.day(now, 0).unwrap(), store.day(now, 2).unwrap());
+        let record = |id: &str, ecosystem: &str, package: &str, severity: &str, published: &str| {
+            guardian_core::advisory::parse_since(json!({ "id": id, "summary": "Reads too much", "details": "All of it", "published": format!("{published}T00:00:00Z"), "database_specific": { "severity": severity },
+                "affected": [{ "package": { "ecosystem": ecosystem, "name": package }, "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "2.0.0" }] }] }] }).to_string().as_bytes(), "2000-01-01").unwrap()
+        };
+        store
+            .update_advisories(&[
+                record("GHSA-mine", "npm", "a", "LOW", &today),
+                record("GHSA-1", "npm", "b", "HIGH", &today),
+                record("GHSA-2", "npm", "b", "CRITICAL", &today),
+                record("GHSA-3", "npm", "c", "LOW", &today),
+                record("MAL-1", "npm", "d", "", &before),
+                record("GHSA-4", "PyPI", "e", "CRITICAL", &before),
+                record("GHSA-old", "npm", "f", "CRITICAL", "2020-01-01"),
+            ])
+            .unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+
+        let feed = run(json!({ "command": "feed" }));
+        assert_eq!(feed["today"], today.as_str());
+        // Only what is used here, and only high and critical. The two of one package are one row.
+        assert_eq!(feed["days"].as_array().unwrap().len(), 2);
+        let first = &feed["days"][0];
+        assert_eq!((&first["day"], &first["hidden"], first["rows"].as_array().unwrap().len()), (&json!(today), &json!(2), 1));
+        assert_eq!(
+            (&first["rows"][0]["advisory"], &first["rows"][0]["severity"], &first["rows"][0]["more"]),
+            (&json!("GHSA-2"), &json!("Critical"), &json!(1))
+        );
+        assert_eq!((&feed["days"][1]["malware"][0]["n"], &feed["days"][1]["rows"]), (&json!(1), &json!([])));
+        // What concerns this Mac is there whatever its rating.
+        assert_eq!((&feed["you"][0]["advisory"], &feed["older"]), (&json!("GHSA-mine"), &json!(0)));
+
+        let feed = run(json!({ "command": "feed", "all": true, "every": true }));
+        assert_eq!(feed["days"][0]["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(feed["days"][1]["rows"][0]["advisory"], "GHSA-4");
+
+        let details = run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "" }));
+        assert_eq!(details["reports"][0]["text"], "All of it");
     }
 
     #[test]

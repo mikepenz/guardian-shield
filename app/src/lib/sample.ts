@@ -38,7 +38,23 @@ function judged<T extends { ecosystem: string; package: string; advisory: string
   const mark = (v: T) => (v.malware ? undefined : marks.find((m) => owners.includes(m.project) && m.ecosystem === v.ecosystem && m.package === v.package && m.advisory === v.advisory));
   return { problems: all.filter((v) => !mark(v)), not_relevant: all.flatMap((v) => { const m = mark(v); return m ? [{ ...v, reason: m.reason, from: m.project }] : []; }) };
 }
-const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com', exploited: 'exploited' in p });
+/** What the last days brought. `all` adds an ecosystem that nothing here is from, `every` the lower ratings. */
+function sampleFeed(c: Record<string, any>) {
+  const row = (ecosystem: string, name: string, severity: string, summary: string, more = 0) =>
+    ({ ecosystem, name: NAMES[ecosystem], package: name, advisory: 'GHSA-aaaa-bbbb-cccc', summary, severity, exploited: false, more });
+  const today = [row('npm', 'quietfold-router', 'Critical', 'A crafted path runs code on the server', 1), row('npm', 'tide-markup', 'High', 'Script in a comment is not escaped'),
+    row('cargo', 'lantern-parse', 'High', 'A deeply nested input ends the program'), ...(c.all ? [row('composer', 'harbor/forms', 'Critical', 'Anyone can upload a program')] : []),
+    ...(c.every ? [row('npm', 'fjord-colors', 'Low', 'A slow pattern on long input')] : [])];
+  const before = ['inkwell', 'mapgrid-core', 'shoreline', 'brightpath', 'saltmarsh', 'deepwell', 'kestrel-io'].map((n) => row('npm', n, 'High', 'Reads files outside its folder'));
+  const you = problems.filter((p) => !c.ecosystem || p.ecosystem === c.ecosystem).slice(0, 2)
+    .map((p) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, version: p.version, advisory: p.advisory, projects: p.projects }));
+  const keep = (rows: ReturnType<typeof row>[]) => rows.filter((r) => !c.ecosystem || r.ecosystem === c.ecosystem);
+  return { today: day(0), yesterday: day(1), all: !!c.all, checked: now - 720, older: 2, you, days: [
+    { day: day(0), rows: keep(today), not_shown: 0, hidden: c.every ? 0 : 3, malware: [{ ecosystem: 'npm', name: 'npm', n: 9, some: ['mapgrld', 'tide-markupp', 'quietfold-cli-tool'] }], exploited: [] },
+    { day: day(1), rows: keep(before), not_shown: 0, hidden: c.every ? 0 : 6, malware: [], exploited: c.ecosystem ? [] : [{ cve: 'CVE-0000-0001', vendor: 'Quietfold', product: 'Print Server', name: 'Anyone who can reach the server can run programs on it', url: 'https://example.com' }] },
+  ] };
+}
+const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com', exploited: 'exploited' in p, text: '## Impact\n\nA document can name files **outside** the folder it is in, and the parser reads them.\n\n## Patches\n\nUpdate to the fixed version.' });
 const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python', go: 'Go', nuget: 'NuGet', pub: 'Dart', cran: 'R', hex: 'Hex', hackage: 'Haskell', composer: 'PHP', homebrew: 'Homebrew', rubygems: 'Ruby', swift: 'Swift' };
 /** Those with downloads that pass through, which is all but Swift. */
 const PASSING = Object.entries(NAMES).filter(([id]) => id !== 'swift');
@@ -204,6 +220,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
       const not_relevant = marks.filter((m) => m.ecosystem === c.ecosystem && m.package === c.package).map(({ project, advisory, reason }) => ({ project, advisory, reason }));
       return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version: c.version, page: 'https://example.com', not_relevant, update_to: c.version ? (all[0]?.fixed_in ?? null) : null, reports: all, uses: [{ project: base + 'lantern-android', version: '2.14.0', first: now - 9 * D, last: now - H }, { project: base + 'ferry-api', version: '2.14.0', first: now - 9 * D, last: now - 3 * D }] };
     }
+    case 'feed': return sampleFeed(c);
     case 'advisories': return { more: false, found: problems.filter((p) => p.package.includes(c.search)).map((p, i) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, affected: i ? [] : [p.version], used: true })), exploited: [{ cve: 'CVE-0000-0001', added: day(2), vendor: 'Quietfold', product: 'Print Server', name: 'Anyone who can reach the server can run programs on it', url: 'https://example.com' }] };
     case 'projects': return { projects: [...['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })),
       { path: base + 'lantern-ios', ecosystems: ['Swift'], packages: 26, last: now - 4 * H, problems: problems.filter((v) => v.ecosystem === 'swift'), moved: moves() },
