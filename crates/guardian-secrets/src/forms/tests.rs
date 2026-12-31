@@ -240,6 +240,12 @@ fn cases() -> Vec<(&'static str, bool, String, String)> {
         ("Render key", false, format!("rnd_{}", run(28)), format!("rnd_{}", run(20))),
         ("Firecrawl key", false, format!("fc-{}", hex(32)), format!("fc-{}", hex(31))),
         ("Storyblok token", false, format!("{}tt-123456-{}", run(22), run(20)), format!("{}tt-{}", run(22), run(20))),
+        (
+            "Storyblok token",
+            true,
+            format!("{}{}_{}", concat!("sb_", "pat_"), run(23), run(19)),
+            format!("{}{}", concat!("sb_", "pat_"), run(20)),
+        ),
         ("private key", true, pem("PRIVATE "), pem("PUBLIC ")),
         ("private key", true, STANDARD.encode(pem("PRIVATE ")), STANDARD.encode(pem("PUBLIC "))),
         ("private key", true, putty("Private-Lines"), putty("More-Lines")),
