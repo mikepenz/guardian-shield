@@ -18,6 +18,7 @@ mod process;
 mod repositories;
 mod shown;
 mod sni;
+mod watch;
 
 use guardian_core::{Store, store::Event};
 use guardian_proxy::{
@@ -100,6 +101,7 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
         guardian_log::warn!("the check before commits gets no list: {e}");
     }
     let upstream = Upstream::new()?;
+    let watch = Arc::new(watch::Watch::new(store.clone(), Box::new(mirrors::Keychain::named(guardian_setup::service::MODEL_KEY))));
     guardian_log::detailed(store.setting(app::DETAILED)?.is_some_and(|v| v != 0));
     let engine = Engine::new(store.clone(), upstream.clone());
     tokio::spawn(engine.clone().trim());
@@ -146,7 +148,10 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     store.on_change(move || {
         let _ = tell.send(());
     });
-    tokio::spawn(app::serve(bind(&dir.join("app.sock"), true)?, health.clone(), mirrors, repositories, changes));
+    if !options.contains_key("offline") {
+        tokio::spawn(watch.clone().run(upstream.clone()));
+    }
+    tokio::spawn(app::serve(bind(&dir.join("app.sock"), true)?, health.clone(), mirrors, repositories, watch, changes));
     tokio::spawn(control::serve(bind(&dir.join("control.sock"), true)?, health));
     if !options.contains_key("offline") {
         // Only asks for what a person turned on.

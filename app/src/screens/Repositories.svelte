@@ -1,11 +1,15 @@
 <script lang="ts">
   import { call, type Repository } from '../lib/api';
+  import Find from '../lib/Find.svelte';
+  import NoMatch from '../lib/NoMatch.svelte';
   import { act, app, fail, refresh, toast } from '../lib/state.svelte';
-  import { names, plural } from '../lib/text';
+  import { fits, names, plural } from '../lib/text';
   import { open, repositories } from '../lib/settings/known.svelte';
 
   const all = $derived(repositories.all ?? []);
   let busy = $state(false);
+  let search = $state('');
+  const found = $derived(all.filter((r) => fits(search, r.address, r.name, ...r.places)));
   $effect(() => { void app.version; void repositories.load(); });
   $effect(() => { if (all.length) repositories.see(); });
 
@@ -59,13 +63,15 @@
 {/snippet}
 
 <div class="head"><div><h1>Repositories</h1><p class="lead">Servers besides the public registries, found in your projects and settings.</p></div></div>
+{#if all.length > 1}<div class="bar"><Find label="Find a repository" bind:value={search} /></div>{/if}
+{#if all.length && !found.length}<NoMatch what="repositories" clear={() => (search = '')} />{/if}
 {#each GROUPS as [title, about, kinds] (title)}
-  {@const some = all.filter((r) => kinds.includes(r.status))}
+  {@const some = found.filter((r) => kinds.includes(r.status))}
   {#if some.length}
     <section class="sec">
       <header><h3>{title} <span class="n">{some.length}</span></h3><span>{about}</span></header>
       <div class="card">
-        {#if kinds.includes('open') && open().length > 1}<div class="row"><span class="m"><b>Check all {open().length} at once</b><small>macOS then asks for your password once, and not for each</small></span><button class="btn sm primary" disabled={busy} onclick={() => add(open())}>Check all…</button></div>{/if}
+        {#if kinds.includes('open') && !search && open().length > 1}<div class="row"><span class="m"><b>Check all {open().length} at once</b><small>macOS then asks for your password once, and not for each</small></span><button class="btn sm primary" disabled={busy} onclick={() => add(open())}>Check all…</button></div>{/if}
         {#each some as r (r.id)}{@render entry(r)}{/each}
       </div>
     </section>

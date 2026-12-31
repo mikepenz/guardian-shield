@@ -24,7 +24,7 @@ mod values;
 
 pub use conversations::{Cache, Conversations, Leak, Removed, Spot, StillIn, conversations, remove as remove_from_conversations};
 pub use plan::{Plan, Step, plan};
-pub use sources::is_env_file;
+pub use sources::{Watched, is_env_file, places};
 
 use known::Known;
 use serde::Serialize;

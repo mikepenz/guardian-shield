@@ -2,6 +2,7 @@
   import Name from '../lib/Name.svelte';
   import { uninstall } from '../lib/uninstall/uninstall.svelte';
   import { ask, call, type Choice, type Settings } from '../lib/api';
+  import Find from '../lib/Find.svelte';
   import Icon from '../lib/Icon.svelte';
   import How from '../lib/mode/How.svelte';
   import Import from '../lib/Import.svelte';
@@ -15,7 +16,7 @@
   import { accent, ACCENTS, setAccent } from '../lib/accent.svelte';
   import { glide } from '../lib/motion';
   import { act, allow, app, fail, go, inspect, isOff, outdated, refresh, showEarly, toast, trust, turnOn, update } from '../lib/state.svelte';
-  import { ago, clock, span } from '../lib/text';
+  import { ago, clock, span, fits } from '../lib/text';
   import { action, allow as allowNotifications, notifications } from '../lib/notifications.svelte';
 
   let s = $state<Settings | null>(null);
@@ -72,6 +73,10 @@
   const offerGoogle = $derived(google || !!app.data?.lanes.some((l) => l.id === 'maven'));
   // The switch stands for both of its patterns, so they are not listed again.
   const trusted = $derived(s?.trusted.filter((t) => !(google && t.ecosystem === 'maven' && GOOGLE.includes(t.pattern))) ?? []);
+  let allowedSearch = $state('');
+  const foundTrusted = $derived(trusted.filter((t) => fits(allowedSearch, t.pattern, t.name)));
+  const foundUnsigned = $derived((s?.unsigned ?? []).filter((t) => fits(allowedSearch, t.pattern, t.name)));
+  const foundApprovals = $derived((s?.approvals ?? []).filter((a) => fits(allowedSearch, a.package, a.version, a.name)));
   const until = (a: Settings['approvals'][number]) => (a.once && a.expires ? `for one install, until ${clock(a.expires)} at the latest` : a.expires ? `until ${clock(a.expires)}` : a.old_enough_at ? `would wait another ${span(a.old_enough_at - (app.data?.now ?? Date.now() / 1000))}. Then this is removed.` : '');
   async function trustGoogle() {
     if (!google) return trust('maven', 'Google', GOOGLE);
@@ -152,15 +157,17 @@
   </section>
   <section class="sec">
     <header><h3>What you allowed</h3></header>
+    {#if trusted.length + (s.unsigned?.length ?? 0) + s.approvals.length > 5}<div class="bar"><Find label="Find a package" bind:value={allowedSearch} /></div>{/if}
     <div class="card">
+        {#if allowedSearch && !foundTrusted.length && !foundUnsigned.length && !foundApprovals.length}<div class="row"><span class="m"><small>Nothing you allowed matches.</small></span></div>{/if}
         {#if offerGoogle}<div class="row"><span class="m"><b>Trust Google</b><small>Maven and Gradle only. New versions of androidx.* and com.google.* never wait.</small></span>{@render toggle(google, 'Trust Google', trustGoogle)}</div>{/if}
-        {#each trusted as t}
+        {#each foundTrusted as t}
           <div class="row"><span class="m"><b><Name text={t.pattern} /></b><small>{t.name}, new versions never wait</small></span><button class="btn sm" onclick={() => act('New versions wait again', 'untrust', { ecosystem: t.ecosystem, pattern: t.pattern })}>Remove</button></div>
         {/each}
-        {#each s.unsigned ?? [] as t}
+        {#each foundUnsigned as t}
           <div class="row"><span class="m"><b><Name text={t.pattern} /></b><small>{t.name}, needs no signature</small></span><button class="btn sm" onclick={() => act('Signatures are needed again', 'rule', { kind: 'unsigned', ecosystem: t.ecosystem, pattern: t.pattern, on: false })}>Remove</button></div>
         {/each}
-        {#each s.approvals as a (a.id)}
+        {#each foundApprovals as a (a.id)}
           <div class="row"><span class="m"><b>{a.package ? `${a.package} ${a.version ?? ''}` : 'All new versions'}</b><small>{[a.name, until(a)].filter(Boolean).join(', ')}</small></span>{#if a.ecosystem && a.package && a.version}<button class="btn sm ghost" onclick={() => how(a)}>How to install</button>{/if}<button class="btn sm" onclick={() => act('Removed', 'revoke', { id: a.id })}>Remove</button></div>
         {/each}
       {#if adding}

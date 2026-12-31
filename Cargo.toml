@@ -22,6 +22,7 @@ guardian-proxy = { path = "crates/guardian-proxy" }
 guardian-posture = { path = "crates/guardian-posture" }
 guardian-secrets = { path = "crates/guardian-secrets" }
 guardian-setup = { path = "crates/guardian-setup" }
+guardian-watch = { path = "crates/guardian-watch" }
 guardian-registry = { path = "crates/guardian-registry" }
 
 bytes = "1.12"

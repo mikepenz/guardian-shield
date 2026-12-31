@@ -200,6 +200,26 @@ export interface Passed { id: string; everywhere: boolean; repository: string; f
 /** `pinned`: commits may not add versions that are not pinned. An older service does not say. */
 export interface Commits { now: number; stopped: Stopped[]; allowed: Passed[]; pinned?: boolean }
 
+/** One program that opened a file with secrets, and that is not known to use it. `level` 2 was told to the person. */
+export interface Read {
+  id: string; program: string; signer: string; parents: string; kind: string; file: string; wrote: boolean;
+  level: 1 | 2; why: string; score: number | null; first: number; last: number; count: number;
+  /** What accepting would hold on to: `team:…` the developer’s program, `file:…` exactly this file. Empty: it can’t be accepted. */
+  who: string;
+  /** Why it can’t. Missing or empty beside an empty `who`: seen by a version that did not note it. */
+  refused?: string;
+  /** 0: the signer is only what it says. 1: checked with Apple’s certificate. 2: and no code can be put into it. */
+  proof: 0 | 1 | 2;
+}
+/** A program that a person said may open a file, or with `file` empty, may read and change all of them. */
+export interface Accepted { who: string; program: string; file: string; wrote: boolean; at: number }
+/** Watching who opens files with secrets. `state` is what the watcher does now, `available` whether this build has one. */
+export interface Watched {
+  now: number; on: boolean; available: boolean; state: 'off' | 'missing' | 'running' | 'no-access' | 'failed'; detail: string;
+  model: { on: boolean; has_key: boolean; name: string; problem: string | null; threshold: number };
+  accesses: Read[]; accepted: Accepted[];
+}
+
 /** A separate build with sample data, to look at every screen in a browser. */
 const preview = import.meta.env.MODE === 'preview';
 
@@ -232,6 +252,8 @@ export function explain(e: unknown): string {
   const text = String(e);
   // An older service does not know what this app asks for.
   if (text.includes('unknown variant')) return 'This needs the new background service. Update it first.';
+  // macOS only lets an app in Applications change a network extension.
+  if (text.includes('must be in /Applications')) return 'The network extension was left as it is. To update it, move Guardian Shield to the Applications folder. The current one keeps working.';
   if (text === 'not-a-pattern') return 'Enter the full name of a package, or everything below a scope or group, such as @scope/* or com.example.*';
   if (text.startsWith('distrusted ')) return `Your Mac doesn’t trust the certificate of ${text.slice(11)}, so nothing was changed. Add it to Keychain Access and trust it there, if you know the server is right. Then try again.`;
   if (text.startsWith('pin-w')) {
@@ -242,6 +264,8 @@ export function explain(e: unknown): string {
     'not-removed-off': 'Nothing was removed, but protection is still off. Turn it on again.',
     'pins-differ': 'The two PINs were not the same. Nothing was changed.',
     cancelled: '',
+    // A service refuses what it does not know as something nobody confirmed.
+    'not-confirmed': 'The background service is from another version. Update it in Settings.',
     'gh-missing': 'GitHub’s command line tool `gh` is not installed. To install it: brew install gh',
     'gh-signed-out': '`gh` is not signed in to GitHub. Run “gh auth login” in a terminal, then try again.',
     'gh-not-admin': 'Only an administrator of the repository can read its settings.',

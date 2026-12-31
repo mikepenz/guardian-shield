@@ -33,6 +33,34 @@ use std::path::{Path, PathBuf};
 
 pub use dotenv::is_env_file;
 
+/// A file or folder below the home folder where secrets are known to lie.
+pub struct Watched {
+    /// The id and the title of the source that knows it.
+    pub source: &'static str,
+    pub title: &'static str,
+    /// Below the home folder. A folder ends in `/`, and stands for everything in it.
+    pub path: String,
+}
+
+/// Every such place that has a fixed name. Files of projects, such as `.env`, have none.
+pub fn places() -> Vec<Watched> {
+    let mut all: Vec<Watched> = Vec::new();
+    for source in ALL {
+        for place in source.places() {
+            let path = match place {
+                Place::File(path) => (*path).to_owned(),
+                Place::FilesIn(folder) => format!("{folder}/"),
+                Place::InProjects(_) | Place::InRepositories(_) => continue,
+            };
+            // The first that names a file knows it best, as for the scan.
+            if !all.iter().any(|w| w.path == path) {
+                all.push(Watched { source: source.id(), title: source.title(), path });
+            }
+        }
+    }
+    all
+}
+
 pub enum Place {
     /// A file, below the home folder.
     File(&'static str),

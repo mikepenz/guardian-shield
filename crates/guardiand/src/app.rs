@@ -4,11 +4,12 @@
 use crate::{
     commits, control,
     health::{Health, STATE},
-    mirrors::{Login, Mirrors},
+    mirrors::{Hidden, Login, Mirrors},
     peer::App,
     pin, process,
     repositories::{Found, Repositories},
     shown::shown,
+    watch::{self, Watch as Watching},
 };
 use guardian_core::hold::{LONGEST, MINUTES};
 use guardian_core::store::PINNED;
@@ -32,7 +33,7 @@ use std::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{UnixListener, UnixStream},
-    sync::watch,
+    sync::watch as changed,
 };
 
 #[derive(Deserialize, Debug)]
@@ -243,6 +244,32 @@ enum Command {
         id: i64,
         on: bool,
     },
+    /// Which programs opened files with secrets, and how watching goes.
+    WatchList,
+    /// The person's key for the model that looks at what is not usual. Without one, it is forgotten.
+    WatchKey {
+        key: Option<Hidden>,
+    },
+    /// Empties the list of what was seen.
+    WatchClear,
+    /// A person says that a program may open a file. `program` and `file` are what they were asked about.
+    WatchAccept {
+        id: String,
+        program: String,
+        file: String,
+    },
+    /// A person says that a program may read and change every file with secrets. A command of its own, so that an older
+    /// service refuses it instead of accepting one file.
+    WatchApprove {
+        id: String,
+        program: String,
+    },
+    /// Takes such a word back.
+    WatchForget {
+        who: String,
+        file: String,
+        wrote: bool,
+    },
     /// What stopped commits, and what a person let through.
     Commits,
     /// Lets what stopped a commit through, in its file or everywhere.
@@ -277,11 +304,13 @@ pub async fn serve(
     health: Arc<Health>,
     mirrors: Arc<Mirrors>,
     repositories: Arc<Repositories>,
-    changes: watch::Receiver<()>,
+    watching: Arc<Watching>,
+    changes: changed::Receiver<()>,
 ) {
     loop {
         let stream = crate::accept(&listener).await;
-        let (health, mirrors, repositories, changes) = (health.clone(), mirrors.clone(), repositories.clone(), changes.clone());
+        let (health, mirrors, repositories, watching, changes) =
+            (health.clone(), mirrors.clone(), repositories.clone(), watching.clone(), changes.clone());
         // Looking at who it is takes a moment, which the next one in line must not wait for.
         tokio::spawn(async move {
             let Some(app) = tokio::task::block_in_place(|| App::new(&stream)) else {
@@ -289,7 +318,7 @@ pub async fn serve(
                 guardian_log::warn!(who, "refused a program that pretends to be the app");
                 return Ok(());
             };
-            talk(stream, app, health, mirrors, repositories, changes).await
+            talk(stream, app, health, mirrors, repositories, watching, changes).await
         });
     }
 }
@@ -300,7 +329,8 @@ async fn talk(
     health: Arc<Health>,
     mirrors: Arc<Mirrors>,
     repositories: Arc<Repositories>,
-    mut changes: watch::Receiver<()>,
+    watching: Arc<Watching>,
+    mut changes: changed::Receiver<()>,
 ) -> std::io::Result<()> {
     let mut stream = BufReader::new(stream);
     stream.write_all(format!("{}\n", json!({ "word": app.word })).as_bytes()).await?;
@@ -333,6 +363,10 @@ async fn talk(
         }
         let switched = matches!(command, Ok(Command::Protection { .. }));
         let answer = match command {
+            Ok(Command::WatchList) => tokio::task::block_in_place(|| watching.list()),
+            Ok(Command::WatchKey { key }) => {
+                tokio::task::block_in_place(|| acting(&who, || watching.set_key(key))).map(|()| json!({ "ok": true }))
+            }
             Ok(Command::Mirrors) => mirrors.all(),
             Ok(Command::SetMirror { registry, url, login }) => {
                 let changed = tokio::task::block_in_place(|| acting(&who, || mirrors.set(&registry, url.as_deref(), login)));
@@ -400,6 +434,27 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
     let done = Ok(json!({ "ok": true }));
     match command {
         Command::Watch | Command::Mirrors | Command::SetMirror { .. } => unreachable!("answered by the caller"),
+        Command::WatchList | Command::WatchKey { .. } => unreachable!("answered by the caller"),
+        Command::WatchAccept { id, program, file } => {
+            if !store.accept_access(&id, &program, &file, now)? {
+                return Err("This is not in the list any more.".into());
+            }
+            done
+        }
+        Command::WatchApprove { id, program } => {
+            if !store.approve_program(&id, &program, now)? {
+                return Err("This is not in the list any more.".into());
+            }
+            done
+        }
+        Command::WatchForget { who, file, wrote } => {
+            store.forget_accepted(&who, &file, wrote)?;
+            done
+        }
+        Command::WatchClear => {
+            store.clear_accesses()?;
+            done
+        }
         Command::Repositories
         | Command::FoundRepositories { .. }
         | Command::PrepareRepositories { .. }
@@ -574,7 +629,9 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
             let value = match key.as_str() {
                 "min_age" if value == 0 => 0,
                 "min_age" => value.clamp(DAY, 90 * DAY),
-                "block_critical" | "block_high" | "require_https" | "old_signatures" | PINNED | DETAILED => i64::from(value != 0),
+                "block_critical" | "block_high" | "require_https" | "old_signatures" | PINNED | DETAILED | watch::ON | watch::MODEL => {
+                    i64::from(value != 0)
+                }
                 INTERVAL => value.clamp(3600, DAY),
                 KEEP_DELETED => value.clamp(0, 365),
                 MINUTES => value.clamp(0, LONGEST),
@@ -952,6 +1009,7 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
         json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "news": alerts::since(store, since, now)?, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
         "changed_outside": store.changed_outside()?.is_some_and(|t| t > since),
+        "reads": store.access_alerts(since)?.into_iter().map(|(kind, program)| json!({ "kind": kind, "program": program })).collect::<Vec<_>>(),
         // Not if a person turned it off here.
         "protection_lost": !store.policy().off && store.state(STATE)?.as_deref().and_then(|s| s.strip_prefix("off ")?.parse::<i64>().ok()).is_some_and(|t| t > since),
         "containers_lost": store.state(crate::containers::LOST)?.and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| t > since),
@@ -1410,6 +1468,8 @@ fn settings(store: &Store, now: i64) -> Result<Value, Error> {
         // unless a person lets them through. `served` tells whether that server has a place for the kind.
         "direct": kinds.iter().filter(|e| e.passes_through()).map(|e| json!({ "ecosystem": e.id(), "name": e.name(), "on": policy.direct.iter().any(|d| d == e.id()), "served": !e.mounts().is_empty() })).collect::<Vec<_>>(),
         "detailed_log": store.setting(DETAILED)?.is_some_and(|v| v != 0),
+        "watch": store.setting(watch::ON)?.is_some_and(|v| v != 0),
+        "watch_model": store.setting(watch::MODEL)?.is_some_and(|v| v != 0),
         "pin": pin::is_set(store)?,
         "fingerprints": store.state(FINGERPRINTS)?.filter(|f| !f.is_empty()),
         "interval": store.setting(INTERVAL)?.unwrap_or(3600),

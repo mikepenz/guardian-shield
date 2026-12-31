@@ -91,6 +91,16 @@ xcrun actool app/src-tauri/icons/AppIcon.icon --compile "$APP/Contents/Resources
   --minimum-deployment-target 15.0 --output-partial-info-plist /dev/null --errors --warnings >&2
 [[ -f "$APP/Contents/Resources/Assets.car" && -f "$APP/Contents/Resources/AppIcon.icns" ]]
 
+# The watcher needs a permission of Apple (Endpoint Security) that this team has for development only, so a release,
+# which builds unsigned, leaves it out. WATCH=0 leaves it out of a local build, as without the permission.
+watcher="$APP/Contents/Helpers/Guardian Watch.app"
+if (( ! unsigned )) && [[ ${WATCH:-1} != 0 ]]; then
+  xcodebuild -quiet -project macos/Watch.xcodeproj -scheme "Guardian Watch" -configuration Debug -derivedDataPath $XC/watch \
+    CURRENT_PROJECT_VERSION=$build -allowProvisioningUpdates build
+  mkdir -p "$APP/Contents/Helpers"
+  cp -R "$XC/watch/Build/Products/Debug/Guardian Watch.app" "$watcher"
+fi
+
 if (( unsigned )); then
   echo "$APP (not signed)"
   exit 0
@@ -100,6 +110,15 @@ fi
 sign=(codesign -f -s "$IDENTITY" --options runtime --timestamp=none)
 $sign -i com.mikepenz.guardianshield.daemon "$APP/Contents/MacOS/guardiand"
 $sign -i com.mikepenz.guardianshield.cli "$APP/Contents/MacOS/guardian"
+if [[ -d $watcher ]]; then
+  # Signed again, without the leave to be debugged that Xcode adds and that the installer refuses.
+  watched=$(mktemp)
+  cp macos/Watch/Watch.entitlements $watched
+  plutil -insert 'com\.apple\.application-identifier' -string $TEAM.com.mikepenz.guardianshield.security $watched
+  plutil -insert 'com\.apple\.developer\.team-identifier' -string $TEAM $watched
+  $sign --entitlements $watched "$watcher"
+  rm $watched
+fi
 rights=$(mktemp)
 sed "s/\$(TeamIdentifierPrefix)/$TEAM./" macos/Host/Host.entitlements > $rights
 plutil -insert 'com\.apple\.application-identifier' -string $TEAM.com.mikepenz.guardianshield $rights

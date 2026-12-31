@@ -72,3 +72,15 @@ export function compare(a: Rated[], b: Rated[]) {
 export const names = (paths: string[]) => paths.map(folder).filter(Boolean).join(', ') || 'No project known';
 
 export const KINDS = { software: 'Software', breach: 'Breach', 'supply-chain': 'Supply chain', accounts: 'Accounts' } as const;
+const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+/** Whether an entry is found by what was typed: every word of it is in one of the texts. Case and accents don't count. */
+export const fits = (search: string, ...texts: (string | null | undefined)[]) => {
+  const all = plain(texts.filter(Boolean).join(' '));
+  return plain(search).split(/\s+/).every((word) => all.includes(word));
+};
+/** What a filter offers: each value once, by name, with how many entries have it. */
+export function choices(ids: string[], name: (id: string) => string = (id) => id) {
+  const n = new Map<string, number>();
+  for (const id of ids) if (id) n.set(id, (n.get(id) ?? 0) + 1);
+  return [...n].map(([id, n]) => ({ id, name: name(id), n })).sort((a, b) => a.name.localeCompare(b.name));
+}

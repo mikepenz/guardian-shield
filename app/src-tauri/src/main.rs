@@ -65,6 +65,7 @@ fn main() {
             apply_fix,
             early,
             open_pane,
+            open_full_disk_access,
             report,
             secrets,
             conversation_secrets,
@@ -436,6 +437,16 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
         let title = format!("Check {} {}", text(d, "package"), text(d, "version"));
         let body = format!("The downloaded file is not the one {} lists. It was not blocked.", text(d, "name"));
         out.push(("bad", json!({ "screen": "packages" }), title, body));
+    }
+    for r in list("reads").iter().take(3) {
+        let program = text(r, "program");
+        let program = program.rsplit('/').next().unwrap_or_default();
+        out.push((
+            "bad",
+            json!({ "screen": "secrets:reads" }),
+            format!("{program} opened your {} secrets", text(r, "kind")),
+            "Nothing was blocked. Look at who started it.".into(),
+        ));
     }
     let alerts = list("alerts");
     for a in alerts.iter().filter(|a| a["malware"] == true).take(3) {
@@ -830,6 +841,12 @@ fn write_commit_check(wanted: Option<Extras>) -> Result<()> {
 #[tauri::command]
 async fn open_pane(id: String) -> Result<()> {
     bridge::call("open", guardian_posture::pane(&id).ok_or("there is no page for this")?).await.map(drop)
+}
+
+/// Where a person lets the watcher of secret files see which program opens them.
+#[tauri::command]
+async fn open_full_disk_access() -> Result<()> {
+    bridge::call("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").await.map(drop)
 }
 
 /// Pages about packages and reports, in the browser.
