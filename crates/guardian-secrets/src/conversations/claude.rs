@@ -7,10 +7,10 @@ use std::path::Path;
 pub const CLAUDE: Agent = Agent {
     title: "Claude Code",
     stores: &[
-        Store { path: ".claude/projects", conversation: of_project },
+        Store::new(".claude/projects", of_project),
         // Each record names its conversation.
         Store::records(".claude/history.jsonl"),
-        Store { path: ".claude/file-history", conversation: first_part },
+        Store::new(".claude/file-history", first_part),
         Store::records(".claude/paste-cache"),
         Store::records(".claude/shell-snapshots"),
         Store::records(".claude/backups"),

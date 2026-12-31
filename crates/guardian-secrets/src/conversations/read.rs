@@ -1,6 +1,10 @@
-//! Going through one file of a conversation, a block of whole lines at a time: they grow to hundreds of megabytes.
+//! Looking for secrets in one file of a conversation, a piece at a time.
 
-use super::{Origin, identity};
+use super::{
+    Origin,
+    format::{Format, plain},
+    identity,
+};
 use crate::{
     Kind,
     engine::{self, Detection, Detector, Forms, Rules},
@@ -8,16 +12,7 @@ use crate::{
     values,
 };
 use aho_corasick::{AhoCorasick, MatchKind};
-use std::{
-    collections::HashMap,
-    fs::File,
-    io::{self, Read as _},
-    path::Path,
-};
-
-const BLOCK: usize = 4 << 20;
-/// A longer line is searched in pieces.
-const MOST_LINE: usize = 64 << 20;
+use std::{collections::HashMap, io, path::Path};
 
 /// A secret in one file, without the secret.
 pub struct Seen {
@@ -120,9 +115,10 @@ pub(super) fn find(text: &str, needles: &Needles) -> Vec<Detection> {
     engine::detect(text, &[&Forms { locked_keys: false }, &Rules, needles])
 }
 
-/// Adds what a block of whole lines holds. `first` is the number of its first line, `head` the first line of its file.
-pub(super) fn block(text: &str, first: usize, head: &str, needles: &Needles, seen: &mut Vec<Seen>, origin: &mut Origins) {
-    let (mut line, mut at) = (first, 0);
+/// Adds what a text of whole lines holds. `first` is the number of its first line, if it has one, `head` the first line
+/// of its file.
+pub(super) fn block(text: &str, first: Option<usize>, head: &str, needles: &Needles, seen: &mut Vec<Seen>, origin: &mut Origins) {
+    let (mut line, mut at) = (first.unwrap_or_default(), 0);
     for found in find(text, needles) {
         line += text.as_bytes().get(at..found.at).map_or(0, newlines);
         at = found.at;
@@ -135,6 +131,7 @@ pub(super) fn block(text: &str, first: usize, head: &str, needles: &Needles, see
         let from = text.as_bytes()[..found.at].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let to = text.as_bytes()[found.at..].iter().position(|&b| b == b'\n').map_or(text.len(), |i| found.at + i);
         let origin = origin(head, text.get(from..to).unwrap_or_default());
+        let line = first.map_or(0, |_| line);
         seen.push(Seen { identity, form: found.label, kind: found.kind, hint: found.hint, line, times: 1, origin });
     }
 }
@@ -146,40 +143,33 @@ fn newlines(bytes: &[u8]) -> usize {
 /// Where a line is from, given the first line of its file and the line.
 pub(super) type Origins<'a> = dyn FnMut(&str, &str) -> Origin + 'a;
 
-/// Gives `each` the file a block of whole lines at a time, with where it starts.
-pub(super) fn blocks(path: &Path, mut each: impl FnMut(u64, &[u8])) -> io::Result<()> {
-    let mut file = File::open(path)?;
-    let (mut held, mut start) = (Vec::new(), 0);
-    loop {
-        let before = held.len();
-        let read = (&mut file).take(BLOCK as u64).read_to_end(&mut held)?;
-        // Up to the last line end, unless there is no more to come or one line fills all there is room for.
-        let whole = match held[before..].iter().rposition(|&b| b == b'\n') {
-            _ if read == 0 => held.len(),
-            Some(end) => before + end + 1,
-            None if held.len() >= MOST_LINE => held.len(),
-            None => continue,
-        };
-        if whole > 0 {
-            each(start, &held[..whole]);
-            start += whole as u64;
-            held.drain(..whole);
-        }
-        if read == 0 {
-            return Ok(());
-        }
-    }
-}
-
-pub(super) fn file(path: &Path, needles: &Needles, mut origin: impl FnMut(&str, &str) -> Origin) -> io::Result<Vec<Seen>> {
-    let (mut seen, mut line) = (Vec::new(), 1);
+pub(super) fn file(
+    path: &Path,
+    format: &dyn Format,
+    needles: &Needles,
+    mut origin: impl FnMut(&str, &str) -> Origin,
+) -> io::Result<Vec<Seen>> {
+    let mut seen = Vec::new();
     let mut head = None;
-    blocks(path, |_, bytes| {
-        let text = String::from_utf8_lossy(bytes);
-        // A first line that is too long to keep says nothing that is looked for.
-        let head = head.get_or_insert_with(|| text.lines().next().filter(|l| l.len() <= BLOCK).unwrap_or_default().to_owned());
-        block(&text, line, head, needles, &mut seen, &mut origin);
-        line += newlines(bytes);
+    format.read(path, &mut |piece| {
+        let text = String::from_utf8_lossy(piece.bytes);
+        // Only a file of lines has a first one that says something about the others. One that is too long to keep does
+        // not.
+        let first = || text.lines().next().filter(|l| l.len() <= plain::BLOCK).unwrap_or_default().to_owned();
+        let head: &str = match piece.line {
+            Some(_) => head.get_or_insert_with(first),
+            None => "",
+        };
+        let about = piece.about;
+        let mut origin = |head: &str, line: &str| {
+            let said = origin(head, line);
+            Origin {
+                conversation: about.conversation.clone().or(said.conversation),
+                folder: about.folder.clone().or(said.folder),
+                day: about.day.clone().or(said.day),
+            }
+        };
+        block(&text, piece.line, head, needles, &mut seen, &mut origin);
     })?;
     Ok(seen)
 }

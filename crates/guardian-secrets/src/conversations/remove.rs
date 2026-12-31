@@ -1,8 +1,8 @@
 //! Takes a secret out of the conversations. The only part of this crate that changes files, and only those of the
 //! agents' conversations.
 //!
-//! The secret is overwritten with `*` where it stands, so nothing in a file moves: an agent that is still writing to it
-//! only adds to its end, and loses nothing. No copy is kept, as it would hold the secret.
+//! The secret is overwritten with `*`, the way that the format of each file allows. No copy is kept, as it would hold
+//! the secret.
 
 use super::{Cache, Job, at_once, look, read};
 use crate::Unread;
@@ -10,10 +10,8 @@ use aho_corasick::AhoCorasick;
 use serde::Serialize;
 use std::{
     collections::BTreeSet,
-    fs::{File, OpenOptions},
     io,
     ops::Range,
-    os::unix::fs::FileExt as _,
     path::{Path, PathBuf},
 };
 
@@ -43,8 +41,8 @@ pub fn remove(home: &Path, projects: &[PathBuf], cache: &mut Cache, id: &str) ->
     let mut parts: BTreeSet<String> = needles.spellings(identity).map(str::to_owned).collect();
     let holders: Vec<bool> = jobs.iter().map(holds).collect();
     for (job, _) in jobs.iter().zip(&holders).filter(|(_, holds)| **holds) {
-        let read = read::blocks(&job.file, |_, bytes| {
-            let text = String::from_utf8_lossy(bytes);
+        let read = job.format.read(&job.file, &mut |piece| {
+            let text = String::from_utf8_lossy(piece.bytes);
             for span in told(&text, &needles, identity) {
                 parts.extend(text.get(span).map(str::to_owned));
             }
@@ -59,7 +57,7 @@ pub fn remove(home: &Path, projects: &[PathBuf], cache: &mut Cache, id: &str) ->
     // The largest come first, so the threads end at about the same time.
     let all: Vec<(&Job, bool)> = jobs.iter().zip(holders).collect();
     let done = at_once(&all, |&(job, holds)| {
-        overwrite(&job.file, |bytes| {
+        job.format.overwrite(&job.file, &mut |bytes| {
             let mut spans: Vec<Range<usize>> = search.find_overlapping_iter(bytes).map(|m| m.start()..m.end()).collect();
             // Also what only the look for secrets tells, such as a short password. Its places count in the bytes of the
             // file only if the block is text throughout.
@@ -129,56 +127,4 @@ fn lines(text: &str, from: usize, secret: &str) -> Vec<Range<usize>> {
         }
     }
     spans
-}
-
-/// Writes `*` over the stretches that `find` names in each block of a file, and says how many there were.
-fn overwrite(path: &Path, mut find: impl FnMut(&[u8]) -> Vec<Range<usize>>) -> io::Result<usize> {
-    let mut found: Vec<(u64, Vec<u8>)> = Vec::new();
-    read::blocks(path, |start, bytes| {
-        let mut spans = find(bytes);
-        spans.sort_by_key(|s| (s.start, s.end));
-        let mut merged: Vec<Range<usize>> = Vec::new();
-        for span in spans {
-            match merged.last_mut() {
-                Some(last) if span.start <= last.end => last.end = last.end.max(span.end),
-                _ => merged.push(span),
-            }
-        }
-        for span in merged {
-            let span = spare_escapes(bytes, span);
-            if !span.is_empty() {
-                found.push((start + span.start as u64, bytes[span].to_vec()));
-            }
-        }
-    })?;
-    if found.is_empty() {
-        return Ok(0);
-    }
-    let file: File = OpenOptions::new().read(true).write(true).open(path)?;
-    let mut done = 0;
-    for (at, was) in &found {
-        // The file may have been written anew since it was read. Then nothing is written where the secret was.
-        let mut is = vec![0; was.len()];
-        file.read_exact_at(&mut is, *at)?;
-        if is != *was {
-            return Err(io::Error::other("It changed while the secret was removed. Try again."));
-        }
-        file.write_all_at(&vec![b'*'; was.len()], *at)?;
-        done += 1;
-    }
-    file.sync_all()?;
-    Ok(done)
-}
-
-/// Leaves a stretch of a line of JSON so that the line still reads: no half of a `\"` is overwritten.
-fn spare_escapes(bytes: &[u8], mut span: Range<usize>) -> Range<usize> {
-    let slashes = |to: usize| bytes[..to].iter().rev().take_while(|&&b| b == b'\\').count();
-    // An odd number of `\` before the start makes its first character part of an escape.
-    if slashes(span.start) % 2 == 1 {
-        span.start += 1;
-    }
-    if !span.is_empty() && slashes(span.end) % 2 == 1 {
-        span.end -= 1;
-    }
-    span
 }
