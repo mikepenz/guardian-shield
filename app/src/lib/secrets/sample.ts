@@ -1,6 +1,6 @@
 // Invented findings for the preview build: seven mixed ones, or ?state=secrets-many, -one, -none, -unread, -error,
 // -moved (the first one is gone at the second look) and -slow (the answer takes a minute).
-import type { Conversations, Leak, Secret, SecretFinding, SecretStep, Secrets, Vault } from '../api';
+import type { Conversations, Leak, Removed, Secret, SecretFinding, SecretStep, Secrets, Vault } from '../api';
 
 const HOME = '/Users/me', PROJECTS = `${HOME}/Development/`;
 
@@ -62,6 +62,12 @@ const leak = (id: string, title: string, kind: SecretFinding['kind'], severity: 
   spots: Array.from({ length: Math.min(conversations, 3) }, (_, i) => ({ agent: 'Claude Code', file: `${HOME}/.claude/projects/-Users-me-Development-harbor-web/5f0c2a9e-${i}.jsonl`, line: 41 + i * 7, folder: `${PROJECTS}harbor-web`, day: `2026-12-${28 - i * 5}` })),
 });
 
+const taken = new Set<string>();
+export function removeLeak(id: string): Removed {
+  taken.add(id);
+  return { places: 6, files: 3, failed: [], left: false };
+}
+
 /** What ?state=secrets-none, -error and -unread say for the files holds here too. */
 export function conversations(state: string | null): Conversations {
   if (state === 'secrets-error') throw 'the home folder could not be read';
@@ -70,5 +76,5 @@ export function conversations(state: string | null): Conversations {
     leak('b', 'Anthropic key', 'token', 'high', 'sk-ant-…9fLm', 1, 2),
     leak('c', '.env file password', 'password', 'medium', '…', 2, 3, { file: `${PROJECTS}harbor-web/.env`, line: 8, key: 'DATABASE_PASSWORD' }),
   ];
-  return { leaks, unread: state === 'secrets-unread' ? [{ file: `${HOME}/.claude/history.jsonl`, why: 'Permission denied (os error 13)' }] : [], files: 6279, read: 6279 };
+  return { leaks: leaks.filter((l) => !taken.has(l.id)), unread: state === 'secrets-unread' ? [{ file: `${HOME}/.claude/history.jsonl`, why: 'Permission denied (os error 13)' }] : [], files: 6279, read: 6279 };
 }

@@ -14,6 +14,13 @@ fn is_part(part: &str) -> bool {
     !part.is_empty() && part.bytes().all(super::is_base64)
 }
 
+/// A line without its number, as agents and tools show files: `12`, a tab or an arrow, and the line.
+fn unnumbered(line: &str) -> &str {
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let after = ["\t", "\\t", "→"].iter().find_map(|sign| rest.strip_prefix(sign));
+    after.filter(|_| rest.len() < line.len()).unwrap_or(line)
+}
+
 /// The base64 lines after the first line of a key, joined.
 fn material(after: &str) -> String {
     // In JSON the line ends are written out.
@@ -23,6 +30,7 @@ fn material(after: &str) -> String {
     for line in after.lines().take(200) {
         // As it stands in source code: in quotes, maybe joined with `+`.
         let line = line.trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '+' | '\\' | ';'));
+        let line = unnumbered(line);
         if line.is_empty() {
             continue;
         }

@@ -14,6 +14,7 @@ pub const CLAUDE: Agent = Agent {
         Store::records(".claude/paste-cache"),
         Store::records(".claude/shell-snapshots"),
         Store::records(".claude/backups"),
+        Store::records(".claude/debug"),
     ],
     session: &["/sessionId"],
     folder: &["/cwd", "/project"],
