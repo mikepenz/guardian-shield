@@ -1,5 +1,6 @@
 <script lang="ts">
   import Name from '../Name.svelte';
+  import Exploited from '../Exploited.svelte';
   import type { Marked, Problem, Project } from '../api';
   import Icon from '../Icon.svelte';
   import SendToClaude from '../SendToClaude.svelte';
@@ -57,7 +58,7 @@
       <header class="wraps"><h3>Known problems</h3><span>{split(problems)}</span></header>
       <ul class="card">
         {#each problems as v, i (key(v))}
-          <li><button class="row" data-problems onclick={() => open(v, 'problems', i)}><span class="m"><b><Name text={v.package} short /></b><small>{v.version} · {v.fixed_in ? `Update to ${v.fixed_in}` : 'No fixed version yet'}, {v.advisory}</small></span><Level level={level(v)} /></button></li>
+          <li><button class="row" data-problems onclick={() => open(v, 'problems', i)}><span class="m"><b><Name text={v.package} short /></b><small>{v.version} · {v.fixed_in ? `Update to ${v.fixed_in}` : 'No fixed version yet'}, {v.advisory}</small></span>{#if v.exploited}<Exploited />{/if}<Level level={level(v)} /></button></li>
         {/each}
       </ul>
     </section>

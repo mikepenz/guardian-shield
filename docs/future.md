@@ -83,7 +83,6 @@ Finds secrets in the files agents keep on disk, such as transcripts, logs, shell
 
 ## More about known problems
 All of this can be matched on the Mac, without sending package names away.
-- **Used in attacks right now** (the first of these to build): the list of CISA (about 1,900 entries, 200 KB packed). A problem on it comes first in the open alerts, whatever its score.
 - **Likely to be used:** the daily EPSS scores (3 MB for all CVE numbers). They sort what is left, and never hide anything.
 - **No longer looked after:** npm marks versions as deprecated, PyPI and crates.io as withdrawn (yanked), and Rust's advisories name abandoned packages. Most of it is in what we already read.
 - Not planned: services that must be asked about each package, since they learn what is used. Reports of GitHub that were reviewed are in OSV already.

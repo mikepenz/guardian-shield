@@ -3,6 +3,7 @@
 mod approvals;
 mod commits;
 mod downloads;
+mod exploited;
 pub mod live;
 mod repositories;
 mod stamps;
@@ -231,6 +232,8 @@ pub struct Finding {
     /// Everything it goes by: the IDs of all records about it, their aliases and CVE numbers.
     pub ids: Vec<String>,
     pub malware: bool,
+    /// Attackers use it right now.
+    pub exploited: bool,
     pub severity: Severity,
     pub fixed_in: Option<String>,
     pub projects: Vec<String>,
@@ -285,6 +288,7 @@ impl Store {
         let write = open(path)?;
         write.execute_batch(SCHEMA)?;
         write.execute_batch(repositories::SCHEMA)?;
+        write.execute_batch(exploited::SCHEMA)?;
         write.execute_batch(commits::SCHEMA)?;
         write.execute_batch(downloads::SCHEMA)?;
         write.execute_batch(stamps::SCHEMA)?;
@@ -914,9 +918,10 @@ impl Store {
         Ok(alerts)
     }
 
-    /// Known problems in what was downloaded, worst first, optionally for one project.
+    /// Known problems in what was downloaded, the most urgent first, optionally for one project.
     pub fn findings(&self, project: Option<&str>) -> Result<Vec<Finding>> {
         self.flush();
+        let exploited = self.exploited()?;
         let c = self.reports.get();
         let mut q = c.prepare_cached(
             "SELECT eco, package, version, json_group_array(project) FILTER (WHERE gone = 0), MAX(count > 0 AND gone = 0) FROM used u WHERE (?1 IS NULL OR project=?1)
@@ -933,6 +938,7 @@ impl Store {
                 serde_json::from_str::<Vec<String>>(&projects).unwrap_or_default().into_iter().filter(|p| !p.is_empty()).collect();
             let all = advisories(&c, &id, &package)?;
             for p in problems(eco, &all, &version) {
+                let exploited = p.names().iter().any(|c| exploited.contains(*c));
                 found.push(Finding {
                     ecosystem: eco.id(),
                     package: package.clone(),
@@ -941,13 +947,16 @@ impl Store {
                     advisory: p.id().to_owned(),
                     ids: p.names().into_iter().map(str::to_owned).collect(),
                     malware: p.malware(),
+                    exploited,
                     severity: p.severity(),
                     only_cached: projects.is_empty() && !downloaded,
                     projects: projects.clone(),
                 });
             }
         }
-        found.sort_by(|a, b| (b.malware, b.severity).cmp(&(a.malware, a.severity)).then_with(|| a.package.cmp(&b.package)));
+        found.sort_by(|a, b| {
+            (b.malware, b.exploited, b.severity).cmp(&(a.malware, a.exploited, a.severity)).then_with(|| a.package.cmp(&b.package))
+        });
         Ok(found)
     }
 

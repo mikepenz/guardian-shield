@@ -205,6 +205,7 @@ The code contains no telemetry, crash reporting or update check. These are the c
 | Your mirrors | In place of a public registry, for listings and files | The same, plus the mirror login |
 | `keys.openpgp.org` and `keyserver.ubuntu.com` | Only with "Only signed packages" on for Maven: once a week for each key | Your IP address and the keys, which tell whose libraries you use |
 | `osv-vulnerabilities.storage.googleapis.com` | On a schedule, hourly by default | Your IP address and that you fetch the public advisory data; no package names of yours |
+| `www.cisa.gov` | Once a day | Your IP address and that you fetch the public list of exploited problems |
 | `formulae.brew.sh` | Once a day, only on a Mac that uses Homebrew | Your IP address and that you fetch Homebrew's public lists of known problems and of its apps, which Homebrew itself also reads there. The list of apps is asked for only once one is on your Mac |
 | `api.github.com` | Only when you ask for the audit of your repositories, through your `gh` | Who you are, as with any use of `gh`, and which of your repositories are looked at |
 | `registry.npmjs.org/-/guardian-shield` | The protection test | Normally answered on your Mac. If protection is off, npm sees the request |

@@ -16,7 +16,7 @@ const AGENT = '/private/tmp/agent/app';
 const problems = [
   found(1, 'maven', 'io.kestrel:kestrel-json', '2.14.0', 'High', '2.14.3', ['lantern-android', 'ferry-api']),
   found(2, 'cargo', 'lattice-serde', '0.9.2', 'High', '0.9.3', ['tide-cli']),
-  found(3, 'pypi', 'fjordpy', '3.1.0', 'Medium', null, ['survey-notebooks']),
+  { ...found(3, 'pypi', 'fjordpy', '3.1.0', 'Medium', null, ['survey-notebooks']), exploited: true },
   found(4, 'npm', 'marrow-template', '2.0.4', 'Critical', '2.0.9', ['harbor-web', 'harbor-web-cart']),
   found(5, 'npm', 'pebble-colors', '1.4.0', 'Low', '1.4.1', ['harbor-web', 'harbor-web-cart']),
   found(6, 'npm', 'drift-queue', '0.3.0', 'Unknown', null, [AGENT]),
@@ -38,7 +38,7 @@ function judged<T extends { ecosystem: string; package: string; advisory: string
   const mark = (v: T) => (v.malware ? undefined : marks.find((m) => owners.includes(m.project) && m.ecosystem === v.ecosystem && m.package === v.package && m.advisory === v.advisory));
   return { problems: all.filter((v) => !mark(v)), not_relevant: all.flatMap((v) => { const m = mark(v); return m ? [{ ...v, reason: m.reason, from: m.project }] : []; }) };
 }
-const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com' });
+const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com', exploited: 'exploited' in p });
 const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python', go: 'Go', nuget: 'NuGet', pub: 'Dart', cran: 'R', hex: 'Hex', hackage: 'Haskell', composer: 'PHP', homebrew: 'Homebrew', rubygems: 'Ruby', swift: 'Swift' };
 /** Those with downloads that pass through, which is all but Swift. */
 const PASSING = Object.entries(NAMES).filter(([id]) => id !== 'swift');
@@ -204,7 +204,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
       const not_relevant = marks.filter((m) => m.ecosystem === c.ecosystem && m.package === c.package).map(({ project, advisory, reason }) => ({ project, advisory, reason }));
       return { ecosystem: c.ecosystem, name: NAMES[c.ecosystem], package: c.package, version: c.version, page: 'https://example.com', not_relevant, update_to: c.version ? (all[0]?.fixed_in ?? null) : null, reports: all, uses: [{ project: base + 'lantern-android', version: '2.14.0', first: now - 9 * D, last: now - H }, { project: base + 'ferry-api', version: '2.14.0', first: now - 9 * D, last: now - 3 * D }] };
     }
-    case 'advisories': return { more: false, found: problems.filter((p) => p.package.includes(c.search)).map((p, i) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, affected: i ? [] : [p.version], used: true })) };
+    case 'advisories': return { more: false, found: problems.filter((p) => p.package.includes(c.search)).map((p, i) => ({ ...report(p), ecosystem: p.ecosystem, name: NAMES[p.ecosystem], package: p.package, affected: i ? [] : [p.version], used: true })), exploited: [{ cve: 'CVE-0000-0001', added: day(2), vendor: 'Quietfold', product: 'Print Server', name: 'Anyone who can reach the server can run programs on it', url: 'https://example.com' }] };
     case 'projects': return { projects: [...['lantern-android', 'tide-cli', 'harbor-web', 'harbor-web-cart', '/private/tmp/agent/app'].map((n) => (n[0] === '/' ? n : base + n)).map((p, i) => ({ path: p, ecosystems: [NAMES[['maven', 'cargo', 'npm', 'npm', 'npm'][i]]], packages: [318, 64, 186, 181, 12][i], last: now - [5 * H, 3 * D, 2 * H, 9 * D, 60][i], problems: problems.filter((v) => v.projects.includes(p)) })),
       { path: base + 'lantern-ios', ecosystems: ['Swift'], packages: 26, last: now - 4 * H, problems: problems.filter((v) => v.ecosystem === 'swift'), moved: moves() },
       ...many(Number(new URLSearchParams(location.search).get('projects')) || 0), ...(flag === 'deleted' ? deleted : [])].map((p) => ({ ...p, ...judged(p.path, p.problems), archived: setAside.has(p.path) || setAside.has(overview.folders!.find((f) => f.path === p.path)?.part_of ?? '') })) };

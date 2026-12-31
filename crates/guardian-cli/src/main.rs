@@ -491,7 +491,8 @@ fn print(question: &Value, a: &Value) {
             for v in all {
                 let level = if v["malware"] == true { "Malware".into() } else { v["severity"].as_str().unwrap_or("Unknown").to_owned() };
                 let fix = v["fixed_in"].as_str().map_or("no fixed version".into(), |f| format!("fixed in {f}"));
-                println!("{level:9} {} {} ({}), {fix}", text(v, "package"), text(v, "version"), text(v, "advisory"));
+                let now = if v["exploited"] == true { ", exploited right now" } else { "" };
+                println!("{level:9} {} {} ({}), {fix}{now}", text(v, "package"), text(v, "version"), text(v, "advisory"));
                 for p in list(v, "projects") {
                     println!("          {}", p.as_str().unwrap_or_default());
                 }
