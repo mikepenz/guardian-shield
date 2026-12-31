@@ -5,6 +5,7 @@
   import Icon from '../lib/Icon.svelte';
   import Aside from '../lib/secrets/Aside.svelte';
   import Commits from '../lib/secrets/Commits.svelte';
+  import Conversations from '../lib/secrets/Conversations.svelte';
   import Detail from '../lib/secrets/Detail.svelte';
   import FirstLook from '../lib/secrets/FirstLook.svelte';
   import List from '../lib/secrets/List.svelte';
@@ -20,8 +21,9 @@
   let search = $state('');
   let vault = $state(store.vault()), hidden = $state.raw(store.hidden());
   let offer = $state(false);
-  // The other half of this screen. It reads none of the files here.
-  const commits = $derived(app.chosen === 'commits');
+  // The other parts of this screen. They show none of the files here.
+  const part = $derived(app.chosen === 'commits' || app.chosen === 'conversations' ? app.chosen : 'files');
+  const commits = $derived(part === 'commits');
   if (!store.offered()) call<CommitCheck>('commit_check').then((c) => { offer = !c.on && !c.problem && c.gits.some((g) => g.covered); }).catch(() => {});
   function answer(show: boolean) {
     store.rememberOffer();
@@ -47,7 +49,7 @@
 
   async function again() {
     // A finding that is being worked on stays chosen, also once it is gone from its file.
-    if (current && !commits) app.chosen = current.finding.id;
+    if (current && part === 'files') app.chosen = current.finding.id;
     const changed = await look();
     if (changed !== undefined) toast(changed ? 'Looked again' : 'Looked again. Nothing changed.');
   }
@@ -81,9 +83,9 @@
   }
 </script>
 
-<div class="which"><Seg label="What to look at" value={commits} options={[[false, 'In files'], [true, 'Commits']]} pick={(on) => (app.chosen = on ? 'commits' : '')} /></div>
+<div class="which"><Seg label="What to look at" value={part} options={[['files', 'In files'], ['conversations', 'Conversations'], ['commits', 'Commits']]} pick={(to) => (app.chosen = to === 'files' ? '' : to)} /></div>
 
-{#if offer && !commits}
+{#if offer && part === 'files'}
   <div class="callout">
     <span class="m"><b>Stop secrets before they are committed?</b> Commits that would add a token or private key are stopped on this Mac.</span>
     <button class="btn sm primary" onclick={() => answer(true)}>Show me</button>
@@ -93,6 +95,8 @@
 
 {#if commits}
   <Commits />
+{:else if part === 'conversations'}
+  <Conversations />
 {:else if !session.looked}
   <FirstLook look={first} />
 {:else}

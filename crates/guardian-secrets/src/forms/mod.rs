@@ -334,7 +334,8 @@ fn token(text: &str, at: usize, start: &'static str, body: fn(u8) -> bool, judge
 }
 
 /// Whether a token can start here: not in the middle of a word, unless what is before it is a written-out line end or
-/// another character, as `\n` or `%3D`.
+/// another character, as `\n` or `%3D`. Nor in the middle of encoded data, such as a picture, which holds every short
+/// start sooner or later.
 fn begins(text: &str, at: usize) -> bool {
     let hex = |digits: &[u8]| digits.iter().all(u8::is_ascii_hexdigit);
     match &text.as_bytes()[..at] {
@@ -342,8 +343,15 @@ fn begins(text: &str, at: usize) -> bool {
         [.., b'\\', b'n' | b't' | b'r'] => true,
         [.., b'%', a, b] if hex(&[*a, *b]) => true,
         [.., b'\\', b'u', a, b, c, d] if hex(&[*a, *b, *c, *d]) => true,
+        [before @ .., b'+' | b'/'] => !is_encoded(before),
         [.., b] => !b.is_ascii_alphanumeric(),
     }
+}
+
+/// Whether this ends in a long run of base64. Paths and addresses have a `.`, `-`, `_` or `:` long before that.
+fn is_encoded(before: &[u8]) -> bool {
+    const RUN: usize = 100;
+    before.len() >= RUN && before[before.len() - RUN..].iter().all(|&b| is_base64(b))
 }
 
 // How far a form reads from its mark. Bounds the work where many marks share one long line.

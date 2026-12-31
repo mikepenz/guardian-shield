@@ -240,6 +240,12 @@ fn cases() -> Vec<(&'static str, bool, String, String)> {
         ("Render key", false, format!("rnd_{}", run(28)), format!("rnd_{}", run(20))),
         ("Firecrawl key", false, format!("fc-{}", hex(32)), format!("fc-{}", hex(31))),
         ("Storyblok token", false, format!("{}tt-123456-{}", run(22), run(20)), format!("{}tt-{}", run(22), run(20))),
+        (
+            "Storyblok token",
+            true,
+            format!("{}{}_{}", concat!("sb_", "pat_"), run(23), run(19)),
+            format!("{}{}", concat!("sb_", "pat_"), run(20)),
+        ),
         ("private key", true, pem("PRIVATE "), pem("PUBLIC ")),
         ("private key", true, STANDARD.encode(pem("PRIVATE ")), STANDARD.encode(pem("PUBLIC "))),
         ("private key", true, putty("Private-Lines"), putty("More-Lines")),
@@ -351,4 +357,15 @@ fn private_keys_are_found_in_every_shape() {
         assert_eq!((found.len(), found[0].kind, found[0].hint().as_str()), (1, "private key", ""), "{text}");
         assert!(found[0].secret.starts_with(first), "{text}: {}", found[0].secret);
     }
+}
+
+#[test]
+fn encoded_data_holds_no_token() {
+    let token = format!("{}{}", concat!("1", "//"), "Qz7vK9mWp2Rt4Yb8Nc3Hd6Jf1Ls5Xg0TeVw3nP8kZ");
+    let data = "aB3+dE/f".repeat(20);
+    assert!(find(&format!("{data}/{token}")).is_empty());
+    assert!(find(&format!("{data}+{token}")).is_empty());
+    // After a path or on its own it still is one.
+    assert_eq!(find(&format!("https://a.example.org/b/{token}")).len(), 1);
+    assert_eq!(find(&format!("{data} {token}")).len(), 1);
 }

@@ -122,7 +122,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | Every screen of the app | [The app](https://mikepenz.github.io/guardian-shield/app.html) |
 | The `guardian` command | [Commands](https://mikepenz.github.io/guardian-shield/commands.html) |
 | Coding agents, MCP, the skill | [Agent setup](https://mikepenz.github.io/guardian-shield/agents.html) |
-| Secrets in files and commits | [Secrets](https://mikepenz.github.io/guardian-shield/secrets.html) |
+| Secrets in files, agent conversations and commits | [Secrets](https://mikepenz.github.io/guardian-shield/secrets.html) |
 | Checking your GitHub repositories | [GitHub audit](https://mikepenz.github.io/guardian-shield/github.html) |
 | What it protects, trusts and leaks | [Security](https://mikepenz.github.io/guardian-shield/security.html) and the full [threat model](docs/threat-model.md) |
 | How a release is built, and how to verify one | [docs/releasing.md](docs/releasing.md) |
