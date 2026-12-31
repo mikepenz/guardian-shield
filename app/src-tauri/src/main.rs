@@ -1101,7 +1101,7 @@ async fn as_admin(command: &'static str, prompt: &'static str) -> Result<()> {
     let folder = program.parent().ok_or("no folder")?.to_owned();
     // The script and the path go in as arguments and are quoted there, so nothing in them can become a command.
     let script = format!(
-        "on run a\ndo shell script \"/bin/sh -c \" & quoted form of (item 1 of a) & \" sh /private/var/root \" & quoted form of (item 2 of a) & \" {command}\" with prompt \"{prompt}\" with administrator privileges\nend run"
+        "on run a\ndo shell script \"/bin/sh -c \" & quoted form of (item 1 of a) & \" sh /Library \" & quoted form of (item 2 of a) & \" {command}\" with prompt \"{prompt}\" with administrator privileges\nend run"
     );
     let run = move || {
         std::process::Command::new("/usr/bin/osascript").args(["-e", &script, &guardian_setup::service::run_checked()]).arg(folder).output()
