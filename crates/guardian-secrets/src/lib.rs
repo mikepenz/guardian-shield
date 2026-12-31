@@ -5,7 +5,9 @@
 //! A secret never leaves the function that found it: what is kept of it is a masked hint.
 
 mod files;
+mod formed;
 pub mod forms;
+mod keys;
 pub mod named;
 mod parse;
 mod plan;
@@ -20,7 +22,7 @@ pub use sources::is_env_file;
 use serde::Serialize;
 use sources::{ALL, Place, Source};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
 };
 
@@ -84,6 +86,11 @@ pub struct Finding {
     pub severity: Severity,
     /// The permissions let other accounts read the file.
     pub others_can_read: bool,
+    /// The file is in one of the project folders.
+    pub in_project: bool,
+    /// Told by the form of the secret alone, not by what its source reads.
+    #[serde(skip)]
+    by_form: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -99,22 +106,51 @@ pub struct Report {
     pub unread: Vec<Unread>,
 }
 
-/// Looks through the known places below `home` and the `.env` files in the `projects` folders.
+/// Every reader of files on one text, for the fuzzer.
+#[doc(hidden)]
+pub fn read_any(text: &str) {
+    for source in ALL {
+        let mut hits = source.find(text).unwrap_or_default();
+        hits.extend(formed::hits(text, &hits));
+        source.includes(Path::new("/home"), text);
+    }
+}
+
+/// Files that others load, per place that names them.
+const MOST_INCLUDED: usize = 64;
+
+/// Looks through the known places below `home` and in the `projects` folders.
 pub fn scan(home: &Path, projects: &[PathBuf]) -> Report {
     let mut report = Report::default();
     let in_projects = |name: &str| ALL.iter().flat_map(|s| s.places()).any(|p| matches!(p, Place::InProjects(wanted) if wanted(name)));
     let walked = files::walk(projects, in_projects, &mut report.unread);
+    // Each file is read once, by the first source that names it.
+    let mut read = HashSet::new();
     for &source in ALL {
+        let mut open = VecDeque::new();
         for place in source.places() {
-            let found = match place {
-                Place::File(path) => vec![home.join(path)],
-                Place::FilesIn(folder) => files::in_folder(&home.join(folder), &mut report.unread),
-                Place::InProjects(wanted) => {
-                    walked.iter().filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(wanted)).cloned().collect()
+            match place {
+                Place::File(path) => open.push_back((home.join(path), false)),
+                Place::FilesIn(folder) => {
+                    open.extend(files::in_folder(&home.join(folder), &mut report.unread).into_iter().map(|f| (f, false)));
                 }
-            };
-            for file in found {
-                look(source, file, &mut report);
+                Place::InProjects(wanted) => {
+                    let named = walked.files.iter().filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(wanted));
+                    open.extend(named.map(|f| (f.clone(), true)));
+                }
+                Place::InRepositories(path) => open.extend(walked.repositories.iter().map(|r| (r.join(path), true))),
+            }
+        }
+        let mut included = 0;
+        while let Some((file, in_project)) = open.pop_front() {
+            if !read.insert(file.clone()) {
+                continue;
+            }
+            for next in look(source, home, file, in_project, &mut report) {
+                if included < MOST_INCLUDED {
+                    included += 1;
+                    open.push_back((next, in_project));
+                }
             }
         }
     }
@@ -122,16 +158,24 @@ pub fn scan(home: &Path, projects: &[PathBuf]) -> Report {
     report
 }
 
-fn look(source: &dyn Source, file: PathBuf, report: &mut Report) {
-    let hits = match files::read(&file) {
-        Ok(None) => return,
-        Ok(Some(read)) => source.find(&read.text).map(|hits| (hits, read.others_can_read)).map_err(String::from),
-        Err(why) => Err(why),
+/// What a file holds, and the files that it loads.
+fn look(source: &dyn Source, home: &Path, file: PathBuf, in_project: bool, report: &mut Report) -> Vec<PathBuf> {
+    let read = match files::read(&file, source.limit()) {
+        Ok(None) => return Vec::new(),
+        Ok(Some(read)) => read,
+        Err(why) => {
+            report.unread.push(Unread { file, why });
+            return Vec::new();
+        }
     };
-    let (hits, others_can_read) = match hits {
+    let mut hits = match source.find(&read.text) {
         Ok(hits) => hits,
-        Err(why) => return report.unread.push(Unread { file, why }),
+        Err(why) => {
+            report.unread.push(Unread { file, why: why.into() });
+            return Vec::new();
+        }
     };
+    hits.extend(formed::hits(&read.text, &hits));
     let mut seen = HashMap::<String, usize>::new();
     for hit in hits {
         let nth = seen.entry(hit.key.clone()).or_default();
@@ -142,12 +186,23 @@ fn look(source: &dyn Source, file: PathBuf, report: &mut Report) {
             title: format!("{} {}", source.title(), hit.kind.words()),
             file: file.clone(),
             line: hit.line,
-            severity: hit.kind.severity(others_can_read),
+            severity: hit.kind.severity(read.others_can_read),
             key: hit.key,
             kind: hit.kind,
             hint: hit.hint,
-            others_can_read,
+            others_can_read: read.others_can_read,
+            in_project,
+            by_form: hit.by_form,
         });
+    }
+    source.includes(home, &read.text)
+}
+
+impl Finding {
+    /// The folder of the file, if that is one of a project.
+    fn project(&self) -> &str {
+        let folder = self.file.parent().filter(|_| self.in_project).and_then(Path::file_name);
+        folder.and_then(|n| n.to_str()).unwrap_or_default()
     }
 }
 

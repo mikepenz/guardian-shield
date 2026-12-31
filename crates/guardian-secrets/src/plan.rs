@@ -1,6 +1,6 @@
 //! Steps for a person. Commands never hold a secret, and what a file says goes into one only if it is harmless there.
 
-use crate::{Finding, sources::ALL};
+use crate::{Finding, formed, sources::ALL};
 use serde::Serialize;
 use std::path::Path;
 
@@ -94,14 +94,28 @@ impl Vault {
             ),
         ]
     }
-    /// One item for each variable: store it, refer to it and run with it.
-    pub fn keep_as_variables(self, names: &[&str], command: &str) -> Vec<Step> {
-        let items: Vec<String> = names.iter().map(|n| self.item(&[n])).collect();
+    /// One item for each variable: store it, refer to it and run with it. `project` is the folder of a project's file
+    /// and empty otherwise, so that two projects do not share an item.
+    pub fn keep_as_variables(self, project: &str, names: &[&str], command: &str) -> Vec<Step> {
+        let items: Vec<String> = names.iter().map(|n| self.item(&[project, n])).collect();
         let mut steps: Vec<Step> = items.iter().map(|i| self.store(i, "the secret from the file")).collect();
         let lines: Vec<String> = names.iter().zip(&items).map(|(n, i)| format!("{n}={}", self.reference(i))).collect();
         steps.extend(self.env_file(&items.join("-"), &lines.join("\n"), command));
         steps
     }
+}
+
+/// For a file of a project, how to see whether Git has it too.
+fn committed(finding: &Finding) -> Option<Step> {
+    let (folder, name) = (finding.file.parent()?, finding.file.file_name()?);
+    // What is inside `.git` is never committed.
+    let inside = finding.file.components().any(|c| c.as_os_str() == ".git");
+    (finding.in_project && !inside).then(|| {
+        Step::copy(
+            "Check whether the file was ever committed. If it was, the secret is in the history too, and in every copy of it.",
+            format!("git -C {} log --all --oneline -- {}", quote(folder), quote(Path::new(name))),
+        )
+    })
 }
 
 /// How to move the secret of a finding into 1Password or Proton Pass. Ends with replacing it.
@@ -121,8 +135,14 @@ pub fn plan(finding: &Finding) -> Plan {
             ));
         }
         for source in ALL.iter().filter(|s| s.id() == finding.source) {
-            steps.extend(source.steps(finding, vault));
-            let rotate = source.rotate(finding);
+            if finding.by_form {
+                steps.extend(formed::steps(finding, vault));
+                steps.push(source.removal(finding));
+            } else {
+                steps.extend(source.steps(finding, vault));
+            }
+            steps.extend(committed(finding));
+            let rotate = if finding.by_form { formed::rotate() } else { source.rotate(finding) };
             steps.push(Step {
                 text: format!("Replace the secret, because it has been lying around in plain text. {}", rotate.text),
                 ..rotate

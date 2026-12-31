@@ -111,3 +111,94 @@ fn quoted<'a>(first: &'a str, quote: char, lines: &mut impl Iterator<Item = (usi
         line = next;
     }
 }
+
+/// A name and its value, in a settings file of any of the usual formats.
+pub struct Pair {
+    pub line: usize,
+    pub name: String,
+    pub value: String,
+}
+
+/// The pairs of a settings file: JSON if it opens with a brace, else one pair to a line.
+pub fn pairs(text: &str) -> Vec<Pair> {
+    let start = text.lines().map(str::trim_start).find(|l| !l.is_empty() && !l.starts_with("//"));
+    if start.is_some_and(|l| l.starts_with('{')) { json_pairs(text) } else { line_pairs(text) }
+}
+
+/// `name = value` and `name: value`, as in properties, INI, TOML, YAML and similar files.
+fn line_pairs(text: &str) -> Vec<Pair> {
+    let mut pairs = Vec::new();
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        let line = ["- ", "export "].iter().fold(line, |l, start| l.strip_prefix(start).map_or(l, str::trim_start));
+        if line.starts_with(['#', ';', '!', '[']) || line.starts_with("//") {
+            continue;
+        }
+        // Ruby writes its names as `:name:`.
+        let line = line.strip_prefix(':').unwrap_or(line);
+        let Some((name, value)) = line.split_once(['=', ':']) else { continue };
+        let value = value.trim();
+        let value = if value.starts_with(['"', '\'']) { unquote(value) } else { value.split(" #").next().unwrap_or_default().trim_end() };
+        let name = name.trim().trim_matches(['"', '\'']);
+        if !name.is_empty() && !value.is_empty() {
+            pairs.push(Pair { line: n + 1, name: name.into(), value: value.trim_end_matches(',').into() });
+        }
+    }
+    pairs
+}
+
+/// Every `"name": "value"` of a JSON text, at any depth. Reads on over comments and over mistakes, so a file that a
+/// parser would reject is still looked through.
+fn json_pairs(text: &str) -> Vec<Pair> {
+    let mut pairs = Vec::new();
+    let mut chars = text.chars().peekable();
+    let mut line = 1;
+    // The last string, and whether a colon followed it.
+    let (mut name, mut named): (Option<String>, bool) = (None, false);
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => line += 1,
+            '/' if chars.peek() == Some(&'/') => while chars.next_if(|&c| c != '\n').is_some() {},
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut star = false;
+                for c in chars.by_ref() {
+                    line += usize::from(c == '\n');
+                    if star && c == '/' {
+                        break;
+                    }
+                    star = c == '*';
+                }
+            }
+            '"' => {
+                let from = line;
+                let mut string = String::new();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => string.extend(chars.next().map(|c| match c {
+                            'n' => '\n',
+                            't' => '\t',
+                            'r' => '\r',
+                            other => other,
+                        })),
+                        c => {
+                            line += usize::from(c == '\n');
+                            string.push(c);
+                        }
+                    }
+                }
+                match name.take().filter(|_| named) {
+                    Some(name) => pairs.push(Pair { line: from, name, value: string }),
+                    None => name = Some(string),
+                }
+                named = false;
+            }
+            ':' => named = name.is_some(),
+            c if c.is_whitespace() => {}
+            // Anything else ends a pair: its value is no string.
+            _ => (name, named) = (None, false),
+        }
+    }
+    pairs
+}

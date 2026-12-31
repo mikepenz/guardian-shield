@@ -139,7 +139,7 @@ export interface Finding { id: string; title: string; why: string; state: 'good'
 export interface SecretFinding {
   id: string; source: string; title: string; file: string; line: number; key: string;
   kind: 'token' | 'password' | 'access-key' | 'session-token' | 'private-key' | 'secret';
-  hint: string; severity: 'medium' | 'high' | 'critical'; others_can_read: boolean;
+  hint: string; severity: 'medium' | 'high' | 'critical'; others_can_read: boolean; in_project: boolean;
 }
 export type Vault = 'onepassword' | 'protonpass';
 export interface SecretStep { text: string; copy: string | null }

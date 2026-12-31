@@ -20,12 +20,12 @@ function steps(f: SecretFinding, vault: Vault): SecretStep[] {
   ];
 }
 
-function found(source: string, title: string, file: string, line: number, key: string, kind: SecretFinding['kind'], severity: SecretFinding['severity'], hint = '…', others_can_read = false): Secret {
-  const finding: SecretFinding = { id: `${source}-${file}-${key}`, source, title: `${title} ${kind === 'private-key' ? 'private key without a passphrase' : kind.replace('-', ' ')}`, file: `${HOME}/${file}`, line, key, kind, hint, severity, others_can_read };
+function found(source: string, title: string, file: string, line: number, key: string, kind: SecretFinding['kind'], severity: SecretFinding['severity'], hint = '…', others_can_read = false, in_project = false): Secret {
+  const finding: SecretFinding = { id: `${source}-${file}-${key}`, source, title: `${title} ${kind === 'private-key' ? 'private key without a passphrase' : kind.replace('-', ' ')}`, file: `${HOME}/${file}`, line, key, kind, hint, severity, others_can_read, in_project };
   return { finding, plan: { onepassword: steps(finding, 'onepassword'), protonpass: steps(finding, 'protonpass') } };
 }
 const env = (project: string, file: string, line: number, key: string, kind: SecretFinding['kind'], severity: SecretFinding['severity'], hint = '…', others = false) =>
-  found('dotenv', '.env file', `${PROJECTS.slice(HOME.length + 1)}${project}/${file}`, line, key, kind, severity, hint, others);
+  found('dotenv', '.env file', `${PROJECTS.slice(HOME.length + 1)}${project}/${file}`, line, key, kind, severity, hint, others, true);
 
 const MIXED = [
   found('npm', 'npm', '.npmrc', 1, '//registry.npmjs.org/:_authToken', 'token', 'critical', 'npm_…', true),

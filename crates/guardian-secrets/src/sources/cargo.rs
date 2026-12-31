@@ -47,7 +47,7 @@ impl Source for Cargo {
             ]
         } else {
             let name = registry.map_or("CARGO_REGISTRY_TOKEN".into(), |r| variable(&["CARGO_REGISTRIES", r, "TOKEN"]));
-            vault.keep_as_variables(&[&name], "cargo publish")
+            vault.keep_as_variables(finding.project(), &[&name], "cargo publish")
         };
         steps.push(Step::copy("Remove the token from the file.", logout));
         steps

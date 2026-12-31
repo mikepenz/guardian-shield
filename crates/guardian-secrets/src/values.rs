@@ -175,7 +175,7 @@ pub(crate) fn words(name: &str) -> Words {
 /// Last words of names that say where a secret is or what it is called, not the secret.
 pub(crate) const ABOUT: &[&str] = &[
     "id", "file", "path", "dir", "url", "uri", "name", "alias", "ttl", "expiry", "expires", "timeout", "type", "length", "sock",
-    "endpoint", "regex", "prefix", "header",
+    "endpoint", "regex", "prefix", "header", "helper", "command", "cmd",
 ];
 
 /// What a name says is in it.
@@ -198,6 +198,12 @@ fn kind_by_name(name: &str) -> Option<Kind> {
 pub fn judge<'a>(name: &str, value: &'a str) -> Option<(Kind, &'a str)> {
     if !is_real(value) {
         return None;
+    }
+    // The header that carries a token, as in settings of tools that call a service.
+    if name.eq_ignore_ascii_case("authorization") {
+        let scheme = |s: &str| ["bearer", "token", "basic", "apikey"].iter().any(|w| s.eq_ignore_ascii_case(w));
+        let token = value.split_once(' ').filter(|(first, _)| scheme(first)).map_or(value, |(_, rest)| rest.trim());
+        return is_real(token).then_some((Kind::Token, token));
     }
     if value.starts_with("-----BEGIN") {
         // A PGP block does not say whether it has a passphrase.

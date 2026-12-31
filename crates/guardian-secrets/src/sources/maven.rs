@@ -72,7 +72,7 @@ impl Source for Maven {
         let (tag, id) = (parts.next().unwrap_or("password"), parts.next().unwrap_or_default());
         let tag = if tag == "passphrase" { "passphrase" } else { "password" };
         let name = variable(&["MAVEN", id, tag]);
-        let mut steps = vault.keep_as_variables(&[&name], "mvn deploy");
+        let mut steps = vault.keep_as_variables(finding.project(), &[&name], "mvn deploy");
         steps.insert(
             1,
             Step::copy(format!("In ~/.m2/settings.xml, replace the {tag} with the variable."), format!("<{tag}>${{env.{name}}}</{tag}>")),
