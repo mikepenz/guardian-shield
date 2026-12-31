@@ -423,6 +423,35 @@ async fn stored_listing_is_used_while_the_registry_is_down() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn go_malware_that_the_mirror_took_down_is_refused_not_missing() {
+    let s = setup().await;
+    s.store
+        .update_advisories(&[advisory::parse(
+            br#"{"id":"MAL-1","affected":[{"package":{"ecosystem":"Go","name":"a.io/Bad"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}"#,
+        )
+        .unwrap()])
+        .unwrap();
+    let get = |path: &'static str| get(&s.client, path, &[]);
+    // With a 404, `go` would fetch the module from where its path points.
+    for path in [
+        "proxy.golang.org/a.io/!bad/@v/list",
+        "proxy.golang.org/a.io/!bad/@latest",
+        "proxy.golang.org/a.io/!bad/@v/v1.0.0.info",
+        "proxy.golang.org/a.io/!bad/@v/v1.0.0.mod",
+        "proxy.golang.org/a.io/!bad/@v/v1.0.0.zip",
+        "proxy.golang.org/a.io/!bad/@v/main.info",
+        "proxy.golang.org/cached-only/a.io/!bad/@v/v1.0.0.info",
+    ] {
+        assert_eq!(get(path).await.0, StatusCode::FORBIDDEN, "{path}");
+    }
+    // What nobody reported is simply not there, so `go` goes on.
+    for path in ["proxy.golang.org/a.io/!good/@v/list", "proxy.golang.org/a.io/!good/@v/v1.0.0.info"] {
+        assert_eq!(get(path).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
+    assert!(events(&s.store).iter().any(|(p, v, r)| (p.as_str(), v.as_str(), r.as_str()) == ("a.io/Bad", "v1.0.0", "malware")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn new_go_modules_are_refused_in_a_way_that_go_does_not_go_around() {
     let s = setup().await;
     let base = "proxy.golang.org/a.io/!b/@v";

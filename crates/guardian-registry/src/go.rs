@@ -184,6 +184,18 @@ impl Ecosystem for Go {
         }
     }
 
+    fn sought(&self, path: &str) -> Option<(String, Option<String>)> {
+        let path = path.strip_prefix('/').unwrap_or(path);
+        let path = path.strip_prefix("cached-only/").unwrap_or(path);
+        if let Some(module) = path.strip_suffix("/@latest") {
+            return Some((decode(module)?, None));
+        }
+        let (module, file) = path.split_once("/@v/")?;
+        let version = file.rsplit_once('.').filter(|(_, kind)| matches!(*kind, "info" | "mod" | "zip"));
+        // A branch or a commit is no version that a report could name.
+        Some((decode(module)?, version.and_then(|(v, _)| decode(v)).filter(|v| is_canonical(v))))
+    }
+
     fn compare(&self, a: &str, b: &str) -> Ordering {
         text::dotted(a, b)
     }
