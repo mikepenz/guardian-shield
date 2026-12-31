@@ -77,7 +77,7 @@ fn rebar(text: &str) -> Vec<Open> {
     let mut found = Vec::new();
     for (at, mark) in text.match_indices("{deps,") {
         let Some(list) = text[at + mark.len()..].trim_start().strip_prefix('[') else { continue };
-        for dependency in entries(list).into_iter().map(|d| d.trim_start_matches(|c| c == '%' || c == ' ')) {
+        for dependency in entries(list).into_iter().map(|d| d.trim_start_matches(['%', ' '])) {
             let line = line_of(text, dependency);
             let Some(tuple) = dependency.strip_prefix('{') else {
                 // A name alone takes whatever is newest.
