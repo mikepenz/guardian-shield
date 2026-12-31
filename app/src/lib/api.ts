@@ -18,7 +18,7 @@ export interface Problem { ecosystem: string; package: string; version: string; 
 export interface Folder { path: string; name: string; part_of: string; kind: '' | 'worktree' | 'scratch' | 'chosen'; archived?: boolean }
 export interface Overview {
   now: number; folders?: Folder[];
-  status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number;
+  status: { protection: 'on' | 'off' | 'unknown'; off: boolean; paused_until: number | null; wait_days: number; packages: number; advisories: number; news?: number;
     /** Networks of virtual machines that are not containers. An older service does not tell. */
     other_machines?: number;
     /** The address of the server on this Mac, while tools are told to ask it and macOS trusts nothing of ours. */
@@ -60,10 +60,18 @@ export interface Found extends Report { ecosystem: string; name: string; package
 /** A problem on the list of those that are exploited right now. It names a product, not a package. */
 export interface Exploit { cve: string; added: string; vendor: string; product: string; name: string; url: string }
 export interface FeedRow { ecosystem: string; name: string; package: string; advisory: string; summary: string; severity: string; exploited: boolean; more: number }
-export interface FeedDay { day: string; rows: FeedRow[]; not_shown: number; hidden: number; malware: { ecosystem: string; name: string; n: number; some: string[] }[]; exploited: Omit<Exploit, 'added'>[] }
+/** One thing that a feed brought. `listed` is the word of the person's list that it names. */
+export interface NewsItem { feed: string; source: string; kind: 'software' | 'breach' | 'supply-chain' | 'accounts'; key: string; day: string; severity: string; subject: string; title: string; summary: string; url: string; listed: string | null }
+export interface Alerts {
+  feeds: { id: string; name: string; what: string; on: boolean; checked: number | null }[];
+  words: string[]; list_min: number; rest_min: number; total: number; examples: NewsItem[];
+}
+export interface FeedDay { day: string; news: NewsItem[]; rows: FeedRow[]; not_shown: number; hidden: number; malware: { ecosystem: string; name: string; n: number; some: string[] }[]; exploited: Omit<Exploit, 'added'>[] }
 /** What was reported in the last days. `you` is what of it is about packages that projects here use. */
 export interface Feed {
   today: string; yesterday: string; all: boolean; checked: number | null; older: number; days: FeedDay[];
+  /** What of the news names a word of the list, the words, and the feeds that are on. */
+  listed: NewsItem[]; words: string[]; feeds: { id: string; name: string }[];
   you: { ecosystem: string; name: string; package: string; version: string; advisory: string; summary: string; severity: string; malware: boolean; exploited: boolean; fixed_in: string | null; projects: string[] }[];
 }
 export interface Import { folders: string[]; usual: string[]; at: number | null; projects: number; packages: number; running: boolean }

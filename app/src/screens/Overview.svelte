@@ -1,7 +1,7 @@
 <script lang="ts">
   import { failed } from '../lib/failed';
   import Icon from '../lib/Icon.svelte';
-  import News from '../lib/News.svelte';
+  import NewsCard from '../lib/NewsCard.svelte';
   import { rise } from '../lib/motion';
   import { where } from '../lib/mode/mode';
   import { repositories, unseen } from '../lib/settings/known.svelte';
@@ -81,6 +81,6 @@
         {/each}
       </div>
     </section>
-    <News />
+    <NewsCard />
   </div>
 </div>

@@ -108,10 +108,9 @@ pub fn feed(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
     // What the feeds brought belongs to no ecosystem either. What names a word of the list is shown whatever its rating,
     // as are leaked accounts, which have none.
     let rules = store.alert_rules()?;
-    let (mut listed_news, mut reported) = (Vec::new(), HashSet::new());
+    let mut listed_news = Vec::new();
     if ask.eco.is_none() {
         for n in store.news_since(&since)? {
-            reported.extend(n.item.cves.iter().cloned());
             if alerts::named(&rules, &n).is_some() {
                 listed_news.push(alerts::item(&rules, &n));
             }
@@ -128,7 +127,7 @@ pub fn feed(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
     let mut others: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     if ask.eco.is_none() {
         let shown: HashSet<&str> = days.values().flat_map(|d| d.rows.values()).flat_map(|r| r.cves.iter().map(String::as_str)).collect();
-        for e in store.exploited_since(&since)?.into_iter().filter(|e| !shown.contains(e.cve.as_str()) && !reported.contains(&e.cve)) {
+        for e in store.exploited_since(&since)?.into_iter().filter(|e| !shown.contains(e.cve.as_str())) {
             others
                 .entry(e.added.clone())
                 .or_default()

@@ -1973,9 +1973,11 @@ mod tests {
         let feed = news::by_id("pwnwatch").unwrap();
 
         run(json!({ "command": "set", "key": "feed:pwnwatch", "value": 1 }));
-        store.set_news(feed, &[item("old", "Apache", 4)], now).unwrap();
+        store.set_news(feed, &[item("old", "Apache", 4)], "v", now).unwrap();
         run(json!({ "command": "alert-words", "words": ["apache"] }));
-        store.set_news(feed, &[item("old", "Apache", 4), item("new", "Apache Foundation", 3), item("quiet", "Relay", 2)], now).unwrap();
+        store
+            .set_news(feed, &[item("old", "Apache", 4), item("new", "Apache Foundation", 3), item("quiet", "Relay", 2)], "v", now)
+            .unwrap();
 
         // Only what came after the feed was turned on is news, and only by the rules.
         let told = run(json!({ "command": "notices", "since": now - 10 }));
@@ -1987,7 +1989,31 @@ mod tests {
         let alerts = run(json!({ "command": "alerts" }));
         assert_eq!((&alerts["total"], &alerts["list_min"], &alerts["rest_min"]), (&json!(2), &json!(3), &json!(0)));
 
+        // What a feed says about an exploited problem does not take CISA's word for it away, shown or not.
+        store
+            .set_exploited(&[guardian_registry::exploited::Exploited {
+                cve: "CVE-2026-1".into(),
+                added: today.clone(),
+                vendor: "V".into(),
+                product: "Relay".into(),
+                name: "N".into(),
+            }])
+            .unwrap();
+        store
+            .set_news(
+                feed,
+                &[
+                    item("old", "Apache", 4),
+                    item("new", "Apache Foundation", 3),
+                    news::Item { cves: vec!["CVE-2026-1".into()], ..item("quiet", "Relay", 2) },
+                ],
+                "v",
+                now,
+            )
+            .unwrap();
+
         let shown = run(json!({ "command": "feed" }));
+        assert_eq!(shown["days"][0]["exploited"].as_array().unwrap().len(), 1);
         assert_eq!(shown["listed"].as_array().unwrap().len(), 2);
         assert_eq!((shown["days"][0]["news"].as_array().unwrap().len(), &shown["days"][0]["hidden"]), (2, &json!(1)));
 

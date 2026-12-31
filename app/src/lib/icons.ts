@@ -32,6 +32,7 @@ export const ICONS = {
   box: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7.500 9.500v5M12 9.500v5M16.500 9.500v5"/>',
   open: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
+  news: '<path d="M4 5h13v14H6a2 2 0 0 1-2-2z"/><path d="M17 9h3v8a2 2 0 0 1-2 2M7.500 9h6M7.500 12.500h6M7.500 16h3"/>',
   advisories: '<path d="M6 3h9l4 4v5M6 3v18h6"/><path d="M9 9h5M9 13h3"/><circle cx="16.500" cy="16.500" r="3.500"/><path d="M19.200 19.200L22 22"/>',
   bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
