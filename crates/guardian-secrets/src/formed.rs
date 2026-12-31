@@ -3,7 +3,7 @@
 
 use crate::{
     Finding,
-    engine::{self, Forms},
+    engine::{self, Forms, Rules},
     plan::{Step, Vault},
     sources::Hit,
 };
@@ -14,7 +14,7 @@ pub fn hits(text: &str, told: &[Hit]) -> Vec<Hit> {
     let covered: HashSet<usize> = told.iter().flat_map(|h| h.line..=h.line + h.more_lines).collect();
     let mut matches = Vec::new();
     let (mut line, mut at) = (1, 0);
-    for found in engine::detect(text, &[&Forms { locked_keys: false }]) {
+    for found in engine::detect(text, &[&Forms { locked_keys: false }, &Rules]) {
         line += text.get(at..found.at).map_or(0, |t| t.bytes().filter(|&b| b == b'\n').count());
         at = found.at;
         matches.push((line, found));

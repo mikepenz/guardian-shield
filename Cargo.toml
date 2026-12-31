@@ -41,6 +41,7 @@ libc = "0.2"
 memchr = "2.8"
 guardian-pgp = { path = "crates/guardian-pgp" }
 pep440_rs = "0.7"
+regex = { version = "1.13", default-features = false, features = ["std", "perf"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys"] }
 rusqlite = { version = "0.44", features = ["bundled"] }

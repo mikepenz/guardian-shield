@@ -16,6 +16,7 @@ mod known;
 pub mod named;
 mod parse;
 mod plan;
+mod rules;
 mod sources;
 #[cfg(test)]
 mod tests;

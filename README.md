@@ -161,4 +161,4 @@ The web part of the app is installed and built in a container, never on your Mac
 
 ## License
 
-[AGPL-3.0](LICENSE). The app bundles the fonts Inter and Playfair Display under the SIL Open Font License; their texts are in [`app/public/fonts`](app/public/fonts).
+[AGPL-3.0](LICENSE). The app bundles the fonts Inter and Playfair Display under the SIL Open Font License; their texts are in [`app/public/fonts`](app/public/fonts). Some of the rules that find secrets are those of [Betterleaks](https://github.com/betterleaks/betterleaks), under the [MIT License](app/public/licenses/betterleaks.txt).
