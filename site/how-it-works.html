@@ -35,7 +35,7 @@
 <li>A version that a public advisory (<a href="https://osv.dev">OSV</a>) lists as <b>malware</b> is refused. No approval overrides this. A version with a critical vulnerability is refused as well, unless you turn that off, and one with a high one too if you turn that on. You can allow such a version, for good or for one install.</li>
 <li><b>Checksums</b> of npm, PyPI and crates.io files are compared with the published ones. The end of the file is held back until it matches.</li>
 <li><b>Signatures</b> of npm packages are checked. For npm and Maven there is a setting to allow only signed packages.</li>
-<li>A package asked for over <code>http://</code> is refused, unless you turn that off or allow one server.</li>
+<li>A package asked for over <code>http://</code> is refused, unless you turn that off or allow one server. Haskell tools start that way, so theirs is sent on to <code>https://</code> and checked there.</li>
 </ul>
 
 <h2 id="ecosystems">What is covered</h2>
@@ -43,6 +43,12 @@
 <tr><th>Ecosystem</th><th>How</th></tr>
 <tr><td>npm, PyPI, Cargo, Maven and Gradle</td><td>Checked while downloading: wait, malware, known problems, checksums.</td></tr>
 <tr><td>Go</td><td>Modules taken from <code>proxy.golang.org</code> are checked while downloading: wait, malware, known problems. Go itself compares each one with <code>sum.golang.org</code>. What Go takes straight from a server (<code>GOPRIVATE</code>, <code>GOPROXY=direct</code>, or a module that the mirror does not have) is not checked.</td></tr>
+<tr><td>NuGet</td><td>Checked while downloading from <code>api.nuget.org</code>: wait, malware, known problems. Versions that may not be used are left out of the lists. Other feeds are not checked.</td></tr>
+<tr><td>Dart</td><td>Checked while downloading from <code>pub.dev</code>: wait, malware, known problems. Versions that may not be used are left out of the lists. Git and path packages and other servers are not checked.</td></tr>
+<tr><td>R</td><td>Checked while downloading from CRAN: malware and known problems. New versions wait only if you turn that on, since CRAN lists no older one to take instead. Other mirrors, Bioconductor and git packages are not checked.</td></tr>
+<tr><td>Elixir and Erlang</td><td>Checked while downloading from <code>repo.hex.pm</code>: wait, malware, known problems. Hex signs its lists, so a waiting version is refused, not replaced by an older one. Organization and git packages are not checked.</td></tr>
+<tr><td>Haskell</td><td>Checked while downloading from Hackage: wait, malware, known problems. Hackage signs its index, so a waiting version is refused, not replaced by an older one. <code>stack</code>'s content store Casa is refused, so that it downloads from Hackage.</td></tr>
+<tr><td>PHP</td><td>Versions that may not be used are left out of Packagist's lists, so <code>composer update</code> takes another one. An install from an existing <code>composer.lock</code> is <b>not</b> held back, since Composer downloads from GitHub and others, which are not read. Lockfiles are checked afterwards.</td></tr>
 <tr><td>Homebrew</td><td>Bottles are compared with their checksum and recorded. New versions wait only if you turn that on, since Homebrew cannot install an older one. Apps (casks) are compared after the download, never blocked.</td></tr>
 <tr><td>RubyGems</td><td>Connected by a change to the gem settings (<code>~/.gemrc</code>) once you agree.</td></tr>
 <tr><td>Swift</td><td>Checked afterwards from <code>Package.resolved</code> in your project folders.</td></tr>

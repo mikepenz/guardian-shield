@@ -39,7 +39,7 @@ function judged<T extends { ecosystem: string; package: string; advisory: string
   return { problems: all.filter((v) => !mark(v)), not_relevant: all.flatMap((v) => { const m = mark(v); return m ? [{ ...v, reason: m.reason, from: m.project }] : []; }) };
 }
 const report = (p: (typeof problems)[number]) => ({ id: p.advisory, summary: 'A crafted document can make the parser read files outside its folder', cves: ['CVE-0000-0000'], malware: false, severity: p.severity, fixed_in: p.fixed_in, url: 'https://example.com' });
-const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python', go: 'Go', homebrew: 'Homebrew', rubygems: 'Ruby', swift: 'Swift' };
+const NAMES: Record<string, string> = { maven: 'Gradle', npm: 'npm', cargo: 'Cargo', pypi: 'Python', go: 'Go', nuget: 'NuGet', pub: 'Dart', cran: 'R', hex: 'Hex', hackage: 'Haskell', composer: 'PHP', homebrew: 'Homebrew', rubygems: 'Ruby', swift: 'Swift' };
 /** Those with downloads that pass through, which is all but Swift. */
 const PASSING = Object.entries(NAMES).filter(([id]) => id !== 'swift');
 const flag = new URLSearchParams(location.search).get('state');

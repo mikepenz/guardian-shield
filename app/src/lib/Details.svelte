@@ -85,6 +85,7 @@
         <!-- A clean verdict below a warning would read as all clear. -->
         {#if d.check && !d.reports.length}<Compared {d} />{:else if !d.moved?.open || d.reports.length}<Verdict {d} {open} where={folder(project)} />{/if}
         {#if d.outside && !d.check}<p class="after">This comes from its Git server, not through Guardian Shield. It is only looked at afterwards, in lockfiles, so it is never blocked or made to wait.</p>{/if}
+        {#if d.ecosystem === 'composer'}<p class="after">Versions that may not be used are kept out of composer update and require. An install from a composer.lock that already names one isn’t held back.</p>{/if}
         <div class="actions">
           {#if d.version && open.length}
             <button class="btn primary main-act" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>

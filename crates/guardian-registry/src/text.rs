@@ -81,6 +81,75 @@ pub fn semver(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// Unix seconds of a time in UTC that is written with its offset, `…+00:00`, or with `Z`.
+pub fn utc(s: &str) -> Option<i64> {
+    rfc3339(s.strip_suffix("+00:00").unwrap_or(s))
+}
+
+/// The parts of a version written as numbers with dots, with what may follow `-`. Also short forms such as `0.46`.
+pub struct Dotted<'a> {
+    pub numbers: Vec<&'a str>,
+    pub pre: Option<&'a str>,
+}
+
+impl<'a> Dotted<'a> {
+    /// A `v` in front and what follows `+` do not count.
+    pub fn parse(text: &'a str) -> Option<Self> {
+        let text = text.strip_prefix('v').unwrap_or(text);
+        let text = text.split('+').next().unwrap_or_default();
+        let (core, pre) = text.split_once('-').map_or((text, None), |(c, p)| (c, Some(p)));
+        let numbers: Vec<_> = core.split('.').collect();
+        let valid = numbers.iter().all(|n| is_number(n)) && pre.is_none_or(|p| !p.is_empty());
+        valid.then_some(Self { numbers, pre })
+    }
+    /// What a short form leaves out is zero.
+    fn number(&self, i: usize) -> &'a str {
+        self.numbers.get(i).copied().unwrap_or("0")
+    }
+}
+
+pub fn is_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Two numbers of any length.
+pub fn number(a: &str, b: &str) -> Ordering {
+    let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// A release counts more than what comes before it, and numbers less than words.
+fn prerelease(a: Option<&str>, b: Option<&str>) -> Ordering {
+    let (Some(a), Some(b)) = (a, b) else { return a.is_none().cmp(&b.is_none()) };
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (a.next(), b.next()) {
+            (Some(a), Some(b)) => match (is_number(a), is_number(b)) {
+                (true, true) => number(a, b),
+                (a_number, b_number) => b_number.cmp(&a_number).then_with(|| a.cmp(b)),
+            },
+            (a, b) => return a.is_some().cmp(&b.is_some()),
+        };
+        if order.is_ne() {
+            return order;
+        }
+    }
+}
+
+/// The order of semantic versions, for any count of numbers. Text that is not a version sorts first.
+pub fn dotted(a: &str, b: &str) -> Ordering {
+    match (Dotted::parse(a), Dotted::parse(b)) {
+        (Some(a), Some(b)) => {
+            let longest = a.numbers.len().max(b.numbers.len());
+            let numbers = (0..longest).map(|i| number(a.number(i), b.number(i))).find(|o| o.is_ne());
+            numbers.unwrap_or_else(|| prerelease(a.pre, b.pre))
+        }
+        (Some(_), None) => Ordering::Greater,
+        (None, Some(_)) => Ordering::Less,
+        (None, None) => a.cmp(b),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

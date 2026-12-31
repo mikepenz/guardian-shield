@@ -1,5 +1,6 @@
 //! Connections without encryption, to servers that are known to have packages. Those are refused, since anyone on the way
-//! could change them. Everything else on such a server is passed on.
+//! could change them, or sent on to `https://` where a registry's tools start there. Everything else on such a server
+//! is passed on.
 
 use crate::{containers, repositories::Repositories};
 use bytes::Bytes;
@@ -61,6 +62,11 @@ where
         && let host = host.unwrap_or(&address)
         && let Some((eco, package, version)) = known.asks(host, port, path)
     {
+        if let Some(address) = https(host, port, path) {
+            let head = format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {address}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            stream.write_all(head.as_bytes()).await?;
+            return Ok(stream.shutdown().await?);
+        }
         let name = guardian_registry::by_id(eco).map_or(eco, |e| e.name());
         let what = if package.is_empty() { format!("http://{host}") } else { package.clone() };
         let text = Reason::Insecure.explain(name, &what, &version, now());
@@ -112,6 +118,13 @@ struct Asked<'a> {
     path: &'a str,
 }
 
+/// Where a request for a package of a public registry goes on, if its tools start without encryption.
+fn https(host: &str, port: u16, path: &str) -> Option<String> {
+    let (eco, host) = guardian_registry::for_host(host).filter(|_| port == 80)?;
+    let plain = path.starts_with('/') && !path.contains(|c: char| c.is_ascii_control());
+    (eco.moves_to_https() && plain).then(|| format!("https://{host}{path}"))
+}
+
 /// Whether this can be the start of a request, as far as it was read.
 fn is_http(b: &[u8]) -> bool {
     let word = b.iter().position(|c| *c == b' ').unwrap_or(b.len());
@@ -139,6 +152,22 @@ fn request(text: &str) -> Option<Asked<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_packages_of_tools_that_start_without_encryption_move_on() {
+        let path = "/package/split-1.0.tar.gz";
+        assert_eq!(https("hackage.haskell.org", 80, path).unwrap(), "https://hackage.haskell.org/package/split-1.0.tar.gz");
+        // Always to the registry's own name, never to what the request says.
+        assert_eq!(https("Hackage.Haskell.org.", 80, path).unwrap(), "https://hackage.haskell.org/package/split-1.0.tar.gz");
+        for (host, port, path) in [
+            ("registry.npmjs.org", 80, "/a"),
+            ("hackage.acme.test", 80, path),
+            ("hackage.haskell.org", 8080, path),
+            ("hackage.haskell.org", 80, "/a\nSet: 1"),
+        ] {
+            assert_eq!(https(host, port, path), None, "{host}{path}");
+        }
+    }
 
     #[test]
     fn reads_what_a_request_asks_for() {
