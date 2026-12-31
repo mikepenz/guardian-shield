@@ -166,6 +166,6 @@
   .fold { justify-content: center; min-height: 40px; color: var(--text-2); font-size: 12.5px; font-weight: 500; }
   .fold.quiet { font-weight: 400; color: var(--text-3); }
   .rest { min-height: 40px; color: var(--text-3); font-size: 12.5px; }
-  .card :global(.row ~ .row), .card :global(.more + .row) { border-top: 1px solid var(--line); }
+  .card :global(.row ~ .row), .card :global(.told + .row) { border-top: 1px solid var(--line); }
   .text { color: var(--text-2); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; }
 </style>
