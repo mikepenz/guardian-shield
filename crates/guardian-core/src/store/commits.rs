@@ -9,6 +9,8 @@ pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS commit_stopped(id TEXT PRIMARY KEY, anywhere TEXT, repository TEXT, file TEXT, line INTEGER, kind TEXT, hint TEXT, at INTEGER, note TEXT NOT NULL DEFAULT '') WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS commit_allowed(id TEXT PRIMARY KEY, everywhere INTEGER, repository TEXT, file TEXT, kind TEXT, hint TEXT, at INTEGER) WITHOUT ROWID;";
 
+/// The setting: whether a commit may not add what does not pin one version.
+pub const PINNED: &str = "require_pinned";
 /// State: what the fingerprints are made with.
 const SALT: &str = "commit_salt";
 /// What was stopped is kept this long, and no more than this many.
@@ -47,6 +49,11 @@ pub struct Passed {
 }
 
 impl Store {
+    /// On unless a person turned it off.
+    pub fn requires_pinned(&self) -> Result<bool> {
+        Ok(self.setting(PINNED)?.is_none_or(|v| v != 0))
+    }
+
     /// Made once, so fingerprints mean nothing on another Mac.
     pub fn commit_salt(&self) -> Result<String> {
         let c = lock(&self.write);

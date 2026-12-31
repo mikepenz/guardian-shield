@@ -3,8 +3,9 @@
 //! One document per package lists every version, when pub.dev got it and the SHA-256 of its archive. Tools choose from
 //! it and then fetch the archive. Both dates and checksums are set by pub.dev and are part of its documented interface.
 
+mod pins;
 use crate::{
-    Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Read, Registry, Release, Request, address,
+    Algorithm, Cache, Ecosystem, Listing, Open, Pin, Proof, Read, Registry, Release, Request, address,
     json::{self, Entries, Writer},
     text,
 };
@@ -98,6 +99,12 @@ impl Ecosystem for Dart {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["pubspec.yaml"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, _path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(text)
     }
 
     fn classify(&self, _host: &str, path: &str) -> Request {

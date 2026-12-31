@@ -3,7 +3,8 @@
 //!
 //! A package is named by where its repository is, `github.com/apple/swift-nio`, which is also what OSV does.
 
-use crate::{Ecosystem, Listing, Pin, Registry, Request, Stamp, address, text};
+mod pins;
+use crate::{Ecosystem, Listing, Open, Pin, Registry, Request, Stamp, address, text};
 use serde::Deserialize;
 use std::{cmp::Ordering, path::Path};
 
@@ -143,6 +144,12 @@ impl Ecosystem for Swift {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["Package.swift"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, _path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(text)
     }
     fn classify(&self, _host: &str, _path: &str) -> Request {
         Request::Other

@@ -2,7 +2,8 @@
 
 mod repositories;
 
-use crate::{Address, Algorithm, Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Release, Request, text};
+mod pins;
+use crate::{Address, Algorithm, Cache, Dates, Ecosystem, Listing, Open, Pin, Read, Registry, Release, Request, text};
 use std::{cmp::Ordering, collections::HashSet};
 
 pub struct Maven;
@@ -61,6 +62,12 @@ impl Ecosystem for Maven {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle", "pom.xml"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(path, text)
     }
     fn compare(&self, a: &str, b: &str) -> Ordering {
         compare(a, b)

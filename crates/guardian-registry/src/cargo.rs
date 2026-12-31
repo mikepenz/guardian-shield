@@ -2,8 +2,9 @@
 
 mod repositories;
 
+mod pins;
 use crate::{
-    Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Read, Registry, Release, Request,
+    Address, Algorithm, Cache, Ecosystem, Listing, Open, Pin, Proof, Read, Registry, Release, Request,
     json::{self, Entries, Writer},
     text,
 };
@@ -48,6 +49,12 @@ impl Ecosystem for Cargo {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["Cargo.toml"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path.rsplit('/').next().unwrap_or_default())
+    }
+    fn unpinned(&self, _path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(text)
     }
     fn normalize(&self, package: &str) -> String {
         package.to_ascii_lowercase()

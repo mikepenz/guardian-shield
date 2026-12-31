@@ -10,10 +10,10 @@ use std::{
     os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
 };
 
-/// Writes the fingerprints of what may pass. Administrators can read the file, like the sockets.
+/// Writes the fingerprints of what may pass, and whether versions have to be pinned. Administrators can read the file, like the sockets.
 pub fn publish(store: &Store) -> Result<(), Error> {
     let allowed: Vec<String> = store.let_through_all()?.into_iter().map(|p| p.id).collect();
-    let text = json!({ "salt": store.commit_salt()?, "allowed": allowed }).to_string();
+    let text = json!({ "salt": store.commit_salt()?, "allowed": allowed, "pinned": store.requires_pinned()? }).to_string();
     let file = store.path().with_file_name(guardian_setup::COMMITS);
     let temp = file.with_extension("new");
     let _ = fs::remove_file(&temp);
@@ -28,7 +28,7 @@ pub fn publish(store: &Store) -> Result<(), Error> {
 
 /// For the app.
 pub fn list(store: &Store, now: i64) -> Result<Value, Error> {
-    Ok(json!({ "now": now, "stopped": store.stopped(now)?, "allowed": store.let_through_all()? }))
+    Ok(json!({ "now": now, "stopped": store.stopped(now)?, "allowed": store.let_through_all()?, "pinned": store.requires_pinned()? }))
 }
 
 /// Text that came from any program: one line of limited length.

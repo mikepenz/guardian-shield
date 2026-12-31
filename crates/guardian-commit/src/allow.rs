@@ -10,11 +10,20 @@ use std::{collections::HashSet, path::Path};
 struct Published {
     salt: String,
     allowed: Vec<String>,
+    /// Whether definitions that do not pin one version are stopped. A service that does not say so yet means yes.
+    #[serde(default = "yes")]
+    pinned: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 pub struct Allowed {
     key: hmac::Key,
     ids: HashSet<String>,
+    /// Whether what does not pin one version stops a commit.
+    pub pinned: bool,
 }
 
 /// The fingerprints of one finding: as it stands in this file, and wherever it is.
@@ -31,6 +40,7 @@ impl Allowed {
         (published.salt.len() >= 32).then(|| Self {
             key: hmac::Key::new(hmac::HMAC_SHA256, published.salt.as_bytes()),
             ids: published.allowed.into_iter().collect(),
+            pinned: published.pinned,
         })
     }
 

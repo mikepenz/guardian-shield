@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 aws-lc-rs.workspace = true
+guardian-github.workspace = true
+guardian-registry.workspace = true
 guardian-secrets.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -1,6 +1,6 @@
 ---
 name: guardian-shield
-description: Work with Guardian Shield, which checks every npm, PyPI, Cargo, Go, NuGet, Dart, R, Elixir, Haskell and Maven/Gradle download on this Mac, and what Composer (PHP) updates to. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret, and for installs inside Apple containers.
+description: Work with Guardian Shield, which checks every npm, PyPI, Cargo, Go, NuGet, Dart, R, Elixir, Haskell and Maven/Gradle download on this Mac, and what Composer (PHP) updates to. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret or a version that is not pinned, and for installs inside Apple containers.
 ---
 
 # Guardian Shield
@@ -47,6 +47,8 @@ If a problem cannot matter for a project, for example because the package only r
 
 Prefer a version that is at least a week old, and commit the lockfile. `guardian whats-new` shows what was blocked, reported or added lately.
 
+Name one exact version, never a range, `latest`, `+` or a branch: `"1.4.2"` in `package.json`, `=1.4.2` in `Cargo.toml`, `==1.4.2` in Python files. A GitHub action takes the full 40-character commit hash, with the version in a comment. Do not write `@latest` in scripts or workflows. The check before commits stops what is added otherwise.
+
 ## Certificate errors
 
 Guardian Shield uses a certificate of its own for the registries. If a tool rejects it, `guardian setup` shows which settings are missing. Show them to the person before you run `guardian setup --apply`, which changes files in their home folder.
@@ -57,7 +59,11 @@ In Apple containers, run `guardian container run …` in place of `container run
 
 ## A commit was stopped
 
-Guardian Shield can check commits for tokens and private keys. It says which file and line, never the secret.
+Guardian Shield can check commits for tokens and private keys, and for versions that are not pinned. It says which file and line, never the secret.
+
+For `unpinned dependency`, `unpinned action` or `unpinned command`, write the exact version, or the full commit hash, that is meant. Take it from the lockfile, or from the tag on the action's repository, and do not guess a hash. If it has to stay open, ask as in step 3. Do not turn the setting off or ask the person to.
+
+For a secret:
 
 1. Take the secret out of the file and read it from the environment or a password manager instead. Do not print it, copy it elsewhere or repeat it in your answer.
 2. If it was ever pushed, tell the person that it has to be replaced.

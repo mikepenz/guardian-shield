@@ -55,6 +55,8 @@ pub struct Seen {
     pub uses: Vec<Use>,
     /// Folders and files of the repository itself that it uses.
     pub local: Vec<String>,
+    /// Container images that a step or an action runs, `docker://…`, with their lines.
+    pub images: Vec<(usize, String)>,
     /// Where it runs for pull requests of others with the rights of the repository.
     pub pull_request_target: Vec<usize>,
     pub write_all: Vec<usize>,
@@ -81,13 +83,17 @@ pub fn read_workflow(text: &str) -> Seen {
                 seen.write_all.push(at);
             }
         }
+        // An action that is a container image names it here.
+        if let Some(value) = line.strip_prefix("image:") {
+            seen.images.extend(value.trim().trim_matches(['"', '\'']).strip_prefix("docker://").map(|i| (at, i.to_owned())));
+        }
         let Some(value) = line.strip_prefix("uses:") else { continue };
         let value = value.trim().trim_matches(['"', '\'']);
         if let Some(local) = value.strip_prefix("./").or_else(|| value.strip_prefix("$/")) {
             seen.local.push(local.trim_end_matches('/').to_owned());
-        } else if !value.starts_with("docker://")
-            && let Some((action, reference)) = value.split_once('@')
-        {
+        } else if let Some(image) = value.strip_prefix("docker://") {
+            seen.images.push((at, image.to_owned()));
+        } else if let Some((action, reference)) = value.split_once('@') {
             seen.uses.push(Use { action: action.to_owned(), reference: reference.to_owned(), line: at });
         }
     }

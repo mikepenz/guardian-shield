@@ -36,7 +36,7 @@ fn text_marked_binary_is_checked_and_real_binaries_are_not() {
     fs::write(dir.path().join("big.dat"), vec![b'a'; 3 << 20]).unwrap();
     git(dir.path(), &["add", "-A"]);
 
-    let check = staged(&Git::new(dir.path()), false).unwrap();
+    let check = staged(&Git::new(dir.path()), false, true).unwrap();
     let mut files: Vec<(&str, usize)> = check.findings.iter().map(|f| (f.file.as_str(), f.line)).collect();
     files.sort();
     assert_eq!(files, [("secret.dat", 2), ("secret2.dat", 1)], "{check:?}");

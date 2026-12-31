@@ -3,8 +3,9 @@
 mod import;
 mod repositories;
 
+mod pins;
 use crate::{
-    Address, Algorithm, Cache, Ecosystem, Listing, Pin, Proof, Registry, Release, Request,
+    Address, Algorithm, Cache, Ecosystem, Listing, Open, Pin, Proof, Registry, Release, Request,
     json::{self, Entries, Writer, items},
     text,
 };
@@ -138,6 +139,12 @@ impl Ecosystem for PyPi {
     }
     fn manifests(&self) -> &'static [&'static str] {
         &["pyproject.toml", "requirements.txt"]
+    }
+    fn declares(&self, path: &str) -> bool {
+        pins::declares(path)
+    }
+    fn unpinned(&self, path: &str, text: &str) -> Vec<Open> {
+        pins::unpinned(path, text)
     }
 
     /// `My.Pkg__x` and `my-pkg-x` are the same package.
