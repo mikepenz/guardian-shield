@@ -7,7 +7,7 @@ use serde::{
 };
 use serde_json::value::RawValue;
 use std::{
-    borrow::Cow,
+    borrow::{Borrow, Cow},
     fmt,
     fs::File,
     io::{self, BufRead, Read, Seek, SeekFrom},
@@ -36,10 +36,13 @@ pub struct Advisory {
     /// CVE numbers.
     #[serde(rename = "c", default, skip_serializing_if = "Vec::is_empty")]
     pub cves: Vec<String>,
+    /// Other names of the same problem that are not CVE numbers, such as the ID of the record another database keeps.
+    #[serde(rename = "a", default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 /// Goes up when more of a record is kept. Then everything is loaded once more.
-pub const FORM: &str = "3";
+pub const FORM: &str = "4";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum End {
@@ -84,17 +87,136 @@ impl Advisory {
         let ends = self.ranges.iter().filter_map(|(_, e)| if let End::Fixed(v) = e { Some(v.as_str()) } else { None });
         ends.filter(|v| eco.compare(v, version).is_gt()).min_by(|a, b| eco.compare(a, b))
     }
+
+    /// Everything the record goes by.
+    fn names(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.id).chain(&self.aliases).chain(&self.cves).map(String::as_str)
+    }
 }
 
-/// The lowest version known to be free of all these problems, for someone who uses `version`.
-pub fn update_to(eco: &dyn Ecosystem, all: &[Advisory], version: &str) -> Option<String> {
-    let mut to = version.to_owned();
-    // Each step clears one problem and can run into another one.
-    for _ in 0..=all.len() {
-        let Some(bad) = all.iter().find(|a| a.affects(eco, &to)) else { return Some(to).filter(|t| t != version) };
-        to = bad.fixed_in(eco, &to)?.to_owned();
+/// The lowest version known to be free of all these records, for someone who uses `version`.
+pub fn update_to<'a, A: Borrow<Advisory>>(eco: &dyn Ecosystem, all: &'a [A], version: &'a str) -> Option<String> {
+    let mut to = version;
+    // Each step leaves some ranges behind and can run into others.
+    for _ in 0..=all.iter().map(|a| a.borrow().ranges.len() + 1).sum() {
+        let mut bad = all.iter().map(Borrow::borrow).filter(|a| a.affects(eco, to)).peekable();
+        if bad.peek().is_none() {
+            return (to != version).then(|| to.to_owned());
+        }
+        // The furthest of the fixes. A record that names none can still be left behind by it, as one that lists single
+        // versions can be by the fix that another record of the same problem names.
+        to = bad.filter_map(|a| a.fixed_in(eco, to)).max_by(|a, b| eco.compare(a, b))?;
     }
     None
+}
+
+/// Records of one package that are about the same problem: they share an ID, an alias or a CVE number, also by way of
+/// another record.
+pub struct Problem<'a> {
+    /// All of them, whether they are about the version that was asked for or not.
+    records: Vec<&'a Advisory>,
+    /// Those that are, the one to name the problem by first. Never empty.
+    hits: Vec<&'a Advisory>,
+}
+
+impl<'a> Problem<'a> {
+    pub fn id(&self) -> &'a str {
+        &self.hits[0].id
+    }
+    pub fn malware(&self) -> bool {
+        self.hits.iter().any(|a| a.malware)
+    }
+    /// The highest that one of the records gives it.
+    pub fn severity(&self) -> Severity {
+        self.hits.iter().map(|a| a.severity).max().unwrap_or_default()
+    }
+    pub fn summary(&self) -> &'a str {
+        self.hits.iter().map(|a| a.summary.as_str()).find(|s| !s.is_empty()).unwrap_or_default()
+    }
+    pub fn cves(&self) -> Vec<&'a str> {
+        unique(self.hits.iter().flat_map(|a| a.cves.iter().map(String::as_str)))
+    }
+    /// The IDs of all records.
+    pub fn ids(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.records.iter().map(|a| a.id.as_str())
+    }
+    /// Everything the problem goes by: the IDs of its records, their aliases and CVE numbers.
+    pub fn names(&self) -> Vec<&'a str> {
+        unique(self.records.iter().flat_map(|a| a.names()))
+    }
+    pub fn is(&self, name: &str) -> bool {
+        self.records.iter().any(|a| a.names().any(|n| n == name))
+    }
+    pub fn affects(&self, eco: &dyn Ecosystem, version: &str) -> bool {
+        self.records.iter().any(|a| a.affects(eco, version))
+    }
+    /// The lowest version known to be free of it, which every record has to agree with.
+    pub fn fixed_in<'v>(&'v self, eco: &dyn Ecosystem, version: &'v str) -> Option<String> {
+        update_to(eco, &self.records, version)
+    }
+}
+
+fn unique<'a>(names: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut all: Vec<&str> = Vec::new();
+    for name in names {
+        if !all.contains(&name) {
+            all.push(name);
+        }
+    }
+    all
+}
+
+/// The problems that `version` of one package has, from all records of that package. Without a version, all of them.
+pub fn problems<'a>(eco: &dyn Ecosystem, all: &'a [Advisory], version: &str) -> Vec<Problem<'a>> {
+    let is = |a: &Advisory| version.is_empty() || a.affects(eco, version);
+    // Most packages with a report have just one, and nothing needs to be put together for those.
+    if let [one] = all {
+        return if is(one) { vec![Problem { records: vec![one], hits: vec![one] }] } else { Vec::new() };
+    }
+    let hit: Vec<bool> = all.iter().map(is).collect();
+    if !hit.contains(&true) {
+        return Vec::new();
+    }
+    let mut of: Vec<usize> = (0..all.len()).collect();
+    // Records with a name in common lie next to each other once sorted by name. This costs less than a map of names.
+    let mut names: Vec<(&str, usize)> = Vec::with_capacity(all.len() * 3);
+    names.extend(all.iter().enumerate().flat_map(|(i, a)| a.names().map(move |n| (n, i))));
+    names.sort_unstable();
+    for pair in names.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            let (x, y) = (root(&mut of, pair[0].1), root(&mut of, pair[1].1));
+            of[x.max(y)] = x.min(y);
+        }
+    }
+    // A group stands under its first record, so the order stays the one of the records.
+    let mut groups: Vec<Problem> = Vec::new();
+    let mut at = vec![0; all.len()];
+    for (i, a) in all.iter().enumerate() {
+        let first = root(&mut of, i);
+        if first == i {
+            at[i] = groups.len();
+            groups.push(Problem { records: Vec::new(), hits: Vec::new() });
+        }
+        let group = &mut groups[at[first]];
+        group.records.push(a);
+        if hit[i] {
+            group.hits.push(a);
+        }
+    }
+    groups.retain(|g| !g.hits.is_empty());
+    for g in &mut groups {
+        // Named after the malware report, else after the advisory of GitHub, which is the one most tools know.
+        g.hits.sort_by_key(|a| (!a.malware, !a.id.starts_with("MAL-"), !a.id.starts_with("GHSA-"), a.id.as_str()));
+    }
+    groups
+}
+
+fn root(of: &mut [usize], mut i: usize) -> usize {
+    while of[i] != i {
+        of[i] = of[of[i]];
+        i = of[i];
+    }
+    i
 }
 
 /// One advisory for one package. `advisory` is `None` when the record was withdrawn.
@@ -197,8 +319,8 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
         })
     };
     let summary = if malware { String::new() } else { line(record.summary).or_else(|| line(record.details)).unwrap_or_default() };
-    let cves: Vec<String> =
-        if malware { Vec::new() } else { record.aliases.into_iter().chain(record.upstream).filter(|a| a.starts_with("CVE-")).collect() };
+    let (mut cves, aliases): (Vec<String>, Vec<String>) = record.aliases.into_iter().partition(|a| a.starts_with("CVE-"));
+    cves.extend(record.upstream.into_iter().filter(|a| a.starts_with("CVE-")));
     let mut entries: Vec<Entry> = Vec::new();
     for a in record.affected {
         let Some(package) = a.package else { continue };
@@ -225,7 +347,16 @@ pub fn parse(json: &[u8]) -> Result<Parsed, serde_json::Error> {
             None => entries.push(Entry {
                 eco,
                 package: name,
-                advisory: Advisory { id: id.clone(), malware, severity, ranges, versions, summary: summary.clone(), cves: cves.clone() },
+                advisory: Advisory {
+                    id: id.clone(),
+                    malware,
+                    severity,
+                    ranges,
+                    versions,
+                    summary: summary.clone(),
+                    cves: cves.clone(),
+                    aliases: aliases.clone(),
+                },
             }),
         }
     }
@@ -403,6 +534,7 @@ mod tests {
             versions: vec![],
             summary: String::new(),
             cves: vec![],
+            aliases: vec![],
         };
         let a = bad("", End::Fixed("1.2.0".into()));
         let b = bad("1.1.0", End::Fixed("1.4.0".into()));
@@ -412,9 +544,58 @@ mod tests {
     }
 
     #[test]
+    fn records_of_the_same_problem_are_one() {
+        let npm = by_id("npm").unwrap();
+        let record = |id: &str, severity, names: [&[&str]; 2], end: End| Advisory {
+            id: id.into(),
+            malware: id.starts_with("MAL-"),
+            severity,
+            ranges: vec![("".into(), end)],
+            versions: vec![],
+            summary: String::new(),
+            cves: names[0].iter().map(|&n| n.into()).collect(),
+            aliases: names[1].iter().map(|&n| n.into()).collect(),
+        };
+        let fixed = |v: &str| End::Fixed(v.into());
+        // Two share a CVE number, and a third one only names one of those two. The fourth has nothing to do with them.
+        let all = [
+            record("GHSA-1", Severity::Medium, [&["CVE-1"], &[]], fixed("1.2.0")),
+            record("GHSA-2", Severity::Low, [&[], &[]], fixed("3.0.0")),
+            record("PYSEC-1", Severity::Critical, [&["CVE-1"], &[]], fixed("1.3.0")),
+            record("X-1", Severity::Unknown, [&[], &["PYSEC-1"]], fixed("1.1.0")),
+        ];
+        let found = problems(npm, &all, "1.0.0");
+        let ids = |p: &Problem| p.ids().collect::<Vec<_>>().join(" ");
+        assert_eq!(found.iter().map(ids).collect::<Vec<_>>(), ["GHSA-1 PYSEC-1 X-1", "GHSA-2"]);
+        let one = &found[0];
+        assert_eq!((one.id(), one.severity(), one.malware()), ("GHSA-1", Severity::Critical, false));
+        assert_eq!(one.fixed_in(npm, "1.0.0").as_deref(), Some("1.3.0"), "no record has it any more");
+        assert_eq!(one.names(), ["GHSA-1", "CVE-1", "PYSEC-1", "X-1"]);
+        assert!(one.is("X-1") && one.is("CVE-1") && !one.is("GHSA-2"));
+        // Only the records that are about the version say how bad it is and give it its name.
+        let later = problems(npm, &all, "1.2.5");
+        assert_eq!((later[0].id(), later[0].severity(), later.len()), ("PYSEC-1", Severity::Critical, 2));
+        assert_eq!(problems(npm, &all, "1.3.0").iter().map(ids).collect::<Vec<_>>(), ["GHSA-2"]);
+        assert!(problems(npm, &all, "3.0.0").is_empty() && problems(npm, &[], "").is_empty());
+        assert_eq!(problems(npm, &all, "").len(), 2);
+
+        // A malware report names it, and a record that only lists versions does not hide the fix of another one.
+        let mut listed = record("PYSEC-2", Severity::Unknown, [&["CVE-2"], &[]], End::Open);
+        (listed.ranges, listed.versions) = (vec![], vec!["1.0.0".into()]);
+        let all = [record("GHSA-3", Severity::High, [&["CVE-2"], &[]], fixed("1.5.0")), listed];
+        assert_eq!(problems(npm, &all, "1.0.0")[0].fixed_in(npm, "1.0.0").as_deref(), Some("1.5.0"));
+        let all = [all[0].clone(), record("MAL-1", Severity::Unknown, [&[], &["GHSA-3"]], End::Open)];
+        let one = &problems(npm, &all, "1.0.0")[0];
+        assert_eq!((one.id(), one.severity(), one.malware(), one.fixed_in(npm, "1.0.0")), ("MAL-1", Severity::High, true, None));
+    }
+
+    #[test]
     fn ranges_and_fixes() {
         let p = parse(br#"{"id":"GHSA-1","details":"x","affected":[{"package":{"ecosystem":"npm","name":"a"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"1.2.3"},{"introduced":"2.0.0"},{"last_affected":"2.1.0"}]}],"versions":["9.9.9"]},{"package":{"ecosystem":"Linux","name":"b"}}],"database_specific":{"severity":"HIGH","cwe_ids":["CWE-79"]}}"#).unwrap();
         assert_eq!(p.entries.len(), 1);
+        let names = parse(br#"{"id":"PYSEC-1","aliases":["CVE-2026-1","GHSA-9"],"upstream":["CVE-2026-2","DLA-1"],"affected":[{"package":{"ecosystem":"PyPI","name":"a"}}]}"#).unwrap();
+        let names = &names.entries[0].advisory;
+        assert_eq!((names.cves.join(" "), names.aliases.join(" ")), ("CVE-2026-1 CVE-2026-2".into(), "GHSA-9".into()));
         let (a, npm) = (&p.entries[0].advisory, by_id("npm").unwrap());
         assert!(!a.malware && a.severity == Severity::High);
         for (v, hit) in [("1.2.2", true), ("1.2.3", false), ("2.0.0", true), ("2.1.0", true), ("2.1.1", false), ("0.0.1", true)] {

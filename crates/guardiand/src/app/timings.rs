@@ -55,6 +55,7 @@ fn timings() {
                     versions: vec![],
                     summary: "Something is wrong with this package".into(),
                     cves: vec![format!("CVE-2024-{i}")],
+                    aliases: vec![],
                 },
             }],
         })

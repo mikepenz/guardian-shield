@@ -44,7 +44,7 @@ export interface Package {
   check?: Compared; moved?: boolean; unversioned?: boolean; severity?: string; malware?: boolean; fixed_in?: string | null; problems?: number; allowed_at?: number | null; reason?: string; why?: string;
 }
 export interface Packages { total: number; packages: Package[]; ecosystems: { id: string; name: string; n: number }[]; projects: { path: string; n: number; archived?: boolean }[] }
-export interface Report { id: string; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string }
+export interface Report { id: string; also?: string[]; summary: string; cves: string[]; malware: boolean; severity: string; fixed_in: string | null; url: string }
 export interface Details {
   ecosystem: string; name: string; package: string; version: string; page: string; update_to: string | null; reports: Report[];
   /** It comes from a server that we do not cover. `check` is there for one version of a download that can be compared. */

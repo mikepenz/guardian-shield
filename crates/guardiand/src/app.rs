@@ -13,7 +13,7 @@ use crate::{
 use guardian_core::hold::{LONGEST, MINUTES};
 use guardian_core::{
     DAY, Reason, Store,
-    advisory::{Advisory, update_to},
+    advisory::{Problem, problems, update_to},
     policy::{Approval, Date, Trust},
     store::{ARCHIVED, RULES_FOR},
     store::{Download, Finding, Moved, Stamped, Waiting, acting},
@@ -452,7 +452,9 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
                 if project.is_empty() || reason.as_deref() == Some("") {
                     return Err("A project and a reason are needed".into());
                 }
-                if store.advisories(eco, &package)?.iter().find(|a| a.id == advisory).ok_or("This advisory is not known")?.malware {
+                let all = store.advisories(eco, &package)?;
+                let problem = problems(eco, &all, "").into_iter().find(|p| p.is(&advisory)).ok_or("This advisory is not known")?;
+                if problem.malware() {
                     return Err("Malware is always relevant".into());
                 }
             }
@@ -779,14 +781,16 @@ fn judged(store: &Store, project: Option<&str>) -> Result<(Vec<Finding>, Vec<Mar
             return true;
         }
         let known = !f.projects.is_empty();
-        let reported = late.get(&(f.ecosystem.into(), f.package.clone(), f.version.clone(), f.advisory.clone()));
+        // When it was first reported, under whichever name that was.
+        let reported = (!late.is_empty())
+            .then(|| f.ids.iter().filter_map(|a| late.get(&(f.ecosystem.into(), f.package.clone(), f.version.clone(), a.clone()))).min())
+            .flatten();
         f.projects.retain(|p| deleted.get(p).is_none_or(|since| reported.is_some_and(|at| at >= since)));
         if !marks.is_empty() {
             for p in std::mem::take(&mut f.projects) {
-                let mark = [Some(&p), owners.get(&p)]
-                    .into_iter()
-                    .flatten()
-                    .find_map(|from| marks.get_key_value(&(from.clone(), f.ecosystem.into(), f.package.clone(), f.advisory.clone())));
+                let mark = [Some(&p), owners.get(&p)].into_iter().flatten().find_map(|from| {
+                    f.ids.iter().find_map(|a| marks.get_key_value(&(from.clone(), f.ecosystem.into(), f.package.clone(), a.clone())))
+                });
                 match mark {
                     Some((key, reason)) => marked.push(Marked {
                         finding: Finding { projects: vec![p], ..f.clone() },
@@ -1065,28 +1069,36 @@ fn packages(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
         "projects": projects.into_iter().map(|(path, n)| json!({ "path": path, "n": n, "archived": archived.contains(&path) })).collect::<Vec<_>>() }))
 }
 
-fn report(eco: &dyn guardian_registry::Ecosystem, a: &Advisory, fixed_in: Option<&str>) -> Value {
-    json!({ "id": a.id, "summary": a.summary, "cves": a.cves, "malware": a.malware, "severity": a.severity, "fixed_in": fixed_in, "url": eco.advisory_page(&a.id) })
+/// What is said about one problem. `also` are the other records about it.
+fn report(eco: &dyn guardian_registry::Ecosystem, p: &Problem, fixed_in: Option<&str>) -> Value {
+    let also: Vec<_> = p.ids().filter(|&id| id != p.id()).collect();
+    json!({ "id": p.id(), "also": also, "summary": p.summary(), "cves": p.cves(), "malware": p.malware(), "severity": p.severity(), "fixed_in": fixed_in, "url": eco.advisory_page(p.id()) })
 }
 
 fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Value, Error> {
     let eco = by_id(eco).ok_or("unknown ecosystem")?;
     let package = eco.normalize(package);
     store.flush();
-    let mut all = store.advisories(eco, &package)?;
+    let all = store.advisories(eco, &package)?;
     let update = update_to(eco, &all, version).filter(|_| !version.is_empty());
-    all.retain(|a| version.is_empty() || a.affects(eco, version));
-    all.sort_by_key(|a| std::cmp::Reverse((a.malware, a.severity)));
+    let mut found = problems(eco, &all, version);
+    found.sort_by_key(|p| std::cmp::Reverse((p.malware(), p.severity())));
     let uses = store.query(
         "SELECT project, version, MIN(first), MAX(last) FROM used WHERE eco=?1 AND package=?2 AND gone = 0 AND (?3 = '' OR version = ?3) GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 50",
         (eco.id(), &package, version),
         |r| Ok(json!({ "project": r.get::<_, String>(0)?, "version": r.get::<_, String>(1)?, "first": r.get::<_, i64>(2)?, "last": r.get::<_, i64>(3)? })),
     )?;
+    // A mark names the report it belongs to as it is shown here, and each project once for it.
+    let mut seen = std::collections::HashSet::new();
     let marked: Vec<_> = store
         .irrelevant()?
         .into_iter()
         .filter(|i| i.ecosystem == eco.id() && i.package == package)
-        .map(|i| json!({ "project": i.project, "advisory": i.advisory, "reason": i.reason }))
+        .filter_map(|i| {
+            let advisory = found.iter().find(|p| p.is(&i.advisory)).map_or(i.advisory.as_str(), |p| p.id()).to_owned();
+            seen.insert((i.project.clone(), advisory.clone()))
+                .then(|| json!({ "project": i.project, "advisory": advisory, "reason": i.reason }))
+        })
         .collect();
     // What went past us can be looked at, but neither blocked nor made to wait.
     let outside = eco.is_outside(&package);
@@ -1103,7 +1115,7 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     let versioned = version.is_empty() || eco.is_version(version);
     Ok(
         json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "moved": moved, "versioned": versioned, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
-        "reports": all.iter().take(if version.is_empty() { 50 } else { 500 }).map(|a| report(eco, a, if version.is_empty() { None } else { a.fixed_in(eco, version) })).collect::<Vec<_>>() }),
+        "reports": found.iter().take(if version.is_empty() { 50 } else { 500 }).map(|p| report(eco, p, p.fixed_in(eco, version).filter(|_| !version.is_empty()).as_deref())).collect::<Vec<_>>() }),
     )
 }
 
@@ -1112,22 +1124,39 @@ fn advisories(store: &Store, search: &str, eco: Option<&str>) -> Result<Value, E
     if search.chars().count() < 2 {
         return Ok(json!({ "found": [], "more": false }));
     }
-    let mut found = store.search_advisories(search, eco, 101)?;
-    let more = found.len() > 100;
-    found.truncate(100);
-    let mut rows = Vec::with_capacity(found.len());
-    for (id, package, a) in found {
+    // Several records can be about one problem, so more are asked for than are shown.
+    let records = store.search_advisories(search, eco, 301)?;
+    let cut = records.len() > 300;
+    let mut packages: Vec<((String, String), Vec<String>)> = Vec::new();
+    let mut at = HashMap::new();
+    for (id, package, a) in records {
+        let i = *at.entry((id.clone(), package.clone())).or_insert(packages.len());
+        if i == packages.len() {
+            packages.push(((id, package), Vec::new()));
+        }
+        packages[i].1.push(a.id);
+    }
+    let mut rows = Vec::new();
+    for ((id, package), matched) in packages {
         let Some(eco) = by_id(&id) else { continue };
         let used =
             store.query("SELECT DISTINCT version FROM used WHERE eco=?1 AND package=?2", (&id, &package), |r| r.get::<_, String>(0))?;
-        let mut row = report(eco, &a, None);
-        row["ecosystem"] = id.into();
-        row["name"] = eco.name().into();
-        row["package"] = package.into();
-        row["affected"] = used.iter().filter(|v| a.affects(eco, v)).cloned().collect::<Vec<_>>().into();
-        row["used"] = (!used.is_empty()).into();
-        rows.push(row);
+        let all = store.advisories(eco, &package)?;
+        for p in problems(eco, &all, "").iter().filter(|p| p.ids().any(|id| matched.iter().any(|m| m == id))) {
+            let mut row = report(eco, p, None);
+            row["ecosystem"] = id.clone().into();
+            row["name"] = eco.name().into();
+            row["package"] = package.clone().into();
+            row["affected"] = used.iter().filter(|v| p.affects(eco, v)).cloned().collect::<Vec<_>>().into();
+            row["used"] = (!used.is_empty()).into();
+            rows.push(row);
+        }
+        if rows.len() > 100 {
+            break;
+        }
     }
+    let more = cut || rows.len() > 100;
+    rows.truncate(100);
     Ok(json!({ "found": rows, "more": more }))
 }
 
@@ -1348,6 +1377,8 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
         |r| r.get::<_, String>(0),
     )?;
     let bad = store.advisories(eco, &package)?;
+    // By the same name as everywhere else, whichever record the decision happened to meet.
+    let named = |id: &str| problems(eco, &bad, version).iter().find(|p| p.is(id)).map_or(id, |p| p.id()).to_owned();
     let safe = older.into_iter().filter(|v| !bad.iter().any(|a| a.affects(eco, v))).max_by(|a, b| eco.compare(a, b));
     if !eco.passes_through() {
         let moved = store.moved(Some((eco.id(), &package, version)))?.iter().any(Moved::open);
@@ -1371,8 +1402,8 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
         },
         (None, Some((result, detail, _))) => match result.as_str() {
             "ok" | "warn" => "This version was downloaded. It is not blocked.".into(),
-            "malware" => Reason::Malware { advisory: detail.clone() }.explain(eco.name(), &package, version, now),
-            "vulnerable" => Reason::Vulnerable { advisory: detail.clone() }.explain(eco.name(), &package, version, now),
+            "malware" => Reason::Malware { advisory: named(detail) }.explain(eco.name(), &package, version, now),
+            "vulnerable" => Reason::Vulnerable { advisory: named(detail) }.explain(eco.name(), &package, version, now),
             "bad-signature" => Reason::BadSignature.explain(eco.name(), &package, version, now),
             "denied" => Reason::Denied.explain(eco.name(), &package, version, now),
             "insecure" => Reason::Insecure.explain(eco.name(), &package, version, now),
@@ -1767,6 +1798,42 @@ mod tests {
         );
         let found = run(json!({ "command": "advisories", "search": "reads" }));
         assert_eq!((&found["found"][0]["affected"], &found["more"]), (&json!(["1.0.0"]), &json!(false)));
+    }
+
+    #[test]
+    fn records_of_one_problem_are_shown_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        store.record(event("a", "1.0.0", "ok", None));
+        store.flush();
+        store.update_advisories(&[("GHSA-1", "1.2.0"), ("PYSEC-1", "1.3.0")].map(|(id, fixed)| guardian_core::advisory::parse(json!({ "id": id, "aliases": ["CVE-2026-1"], "summary": "Reads too much", "affected": [{ "package": { "ecosystem": "npm", "name": "a" },
+            "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": fixed }] }] }] }).to_string().as_bytes()).unwrap())).unwrap();
+        let run = |c: Value| answer(&store, serde_json::from_value(c).unwrap()).unwrap();
+        let mark = |advisory: &str, reason: Option<&str>| {
+            run(
+                json!({ "command": "not-relevant", "project": *SHOP, "ecosystem": "npm", "package": "a", "advisory": advisory, "reason": reason }),
+            )
+        };
+        let details = || run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "1.0.0" }));
+        let d = details();
+        let one = &d["reports"][0];
+        assert_eq!(d["reports"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            (&one["id"], &one["also"], &one["cves"], &one["fixed_in"]),
+            (&json!("GHSA-1"), &json!(["PYSEC-1"]), &json!(["CVE-2026-1"]), &json!("1.3.0"))
+        );
+        for search in ["PYSEC-1", "reads", "CVE-2026-1"] {
+            let found = run(json!({ "command": "advisories", "search": search }));
+            assert_eq!(found["found"].as_array().unwrap().len(), 1, "{search}");
+            assert_eq!((&found["found"][0]["id"], &found["found"][0]["affected"]), (&json!("GHSA-1"), &json!(["1.0.0"])), "{search}");
+        }
+        // A mark that holds the other name shows under the report, once for each project.
+        mark("PYSEC-1", Some("Only used while building"));
+        store.query("SELECT 1", [], |_| Ok(())).unwrap();
+        assert!(findings(&store, None).unwrap().is_empty());
+        assert_eq!(details()["not_relevant"], json!([{ "project": *SHOP, "advisory": "GHSA-1", "reason": "Only used while building" }]));
+        mark("GHSA-1", None);
+        assert_eq!((findings(&store, None).unwrap().len(), details()["not_relevant"].as_array().unwrap().len()), (1, 0));
     }
 
     #[test]
