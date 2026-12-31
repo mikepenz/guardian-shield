@@ -72,6 +72,11 @@ pub trait Ecosystem: Sync {
 
     /// What a GET asks for. `path` is decoded and has no query. Use [`classify`], which also rejects odd paths.
     fn classify(&self, host: &str, path: &str) -> Request;
+    /// For a tool that looks elsewhere when the registry has no answer: the package that a request is about, and the
+    /// version if it names one. Where that is something to refuse, the missing answer becomes a refusal.
+    fn sought(&self, _path: &str) -> Option<(String, Option<String>)> {
+        None
+    }
     /// One spelling per package, so lookups in the database and in advisories match.
     fn normalize(&self, package: &str) -> String {
         package.to_owned()

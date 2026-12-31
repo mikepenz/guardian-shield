@@ -300,12 +300,60 @@ impl Engine {
             }
             Kind::Unrecognized => Ok(refuse(&Reason::Unrecognized.explain(eco.name(), "", "", now()))),
         };
+        let result = result.and_then(|response| {
+            // After one of these two, some tools ask elsewhere.
+            let missing = read && matches!(response.status(), StatusCode::NOT_FOUND | StatusCode::GONE);
+            Ok(match missing.then(|| self.refuse_missing(site, &path, origin)).transpose()? {
+                Some(Some(refusal)) => refusal,
+                _ => response,
+            })
+        });
         result.unwrap_or_else(|e| {
             guardian_log::warn!(host, ecosystem = eco.id(), "a request failed: {}", chain(&*e));
             let mirror = self.mirrors.read().unwrap_or_else(|e| e.into_inner()).get(host).filter(|_| read).cloned();
             let place = mirror.map_or_else(|| host.to_owned(), |m| format!("{}, the mirror for {host}", m.host()));
             message(StatusCode::BAD_GATEWAY, &format!("Guardian Shield could not use {place}: {}", chain(&*e)))
         })
+    }
+
+    /// What the registry does not have, such as malware that it took down, can still be at its source. Known malware and
+    /// what is never allowed is therefore refused, not reported as missing.
+    fn refuse_missing(&self, site: &Site, path: &str, origin: &Arc<dyn Origin>) -> Result<Option<Response<Body>>, Error> {
+        let eco = site.eco;
+        let Some((package, version)) = eco.sought(path) else { return Ok(None) };
+        let advisories = self.store.advisories(eco, &package)?;
+        let policy = self.policy(site);
+        // Old enough for any wait, since nobody can tell its age.
+        let date = Date::Before(0);
+        let verdict = match &version {
+            Some(v) => policy.evaluate(eco, &package, v, date, &advisories, now()),
+            // No version is named, so one report of malware stands for the package.
+            None => match advisories.iter().find(|a| a.malware) {
+                Some(a) if !policy.off => Verdict::Block(Reason::Malware { advisory: a.id.clone() }),
+                _ => policy.evaluate(eco, &package, "", date, &[], now()),
+            },
+        };
+        let Verdict::Block(reason) = verdict else { return Ok(None) };
+        let version = version.unwrap_or_default();
+        let (project, tool) = asked_by(eco, origin.as_ref());
+        let detail = match &reason {
+            Reason::Malware { advisory } | Reason::Vulnerable { advisory } => advisory.clone(),
+            _ => String::new(),
+        };
+        let text = reason.explain(eco.name(), &package, &version, now());
+        guardian_log::info!(package, version, ecosystem = eco.id(), reason = reason.id(), detail, project, tool, "blocked");
+        self.store.record(Event {
+            at: now(),
+            eco: eco.id(),
+            package,
+            version,
+            project,
+            tool,
+            result: reason.id(),
+            detail,
+            ..Default::default()
+        });
+        Ok(Some(refuse(&text)))
     }
 
     /// Hands on a document and notes what it says about files that are asked for later.
