@@ -6,7 +6,10 @@
 //! The `Time` in an `.info` file is the one of the commit, which its author chooses. The age comes from the
 //! `Last-Modified` of the `.mod` file, which is the moment the mirror first had the version.
 
-use crate::{Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Release, Request, address};
+use crate::{
+    Cache, Dates, Ecosystem, Listing, Pin, Read, Registry, Release, Request, address,
+    text::{self, Dotted},
+};
 use std::{borrow::Cow, cmp::Ordering};
 
 pub struct Go;
@@ -52,64 +55,13 @@ fn is_path(text: &str) -> bool {
         && !text.split('/').any(|p| matches!(p, "" | "." | ".."))
 }
 
-/// The parts of a version, also of the short forms that advisories use, such as `0.46`.
-struct Version<'a> {
-    numbers: Vec<&'a str>,
-    pre: Option<&'a str>,
-}
-
-impl<'a> Version<'a> {
-    /// What a short form leaves out is zero.
-    fn number(&self, i: usize) -> &'a str {
-        self.numbers.get(i).copied().unwrap_or("0")
-    }
-}
-
-fn version(text: &str) -> Option<Version<'_>> {
-    let text = text.strip_prefix('v').unwrap_or(text);
-    // What follows `+` does not count.
-    let text = text.split('+').next().unwrap_or_default();
-    let (core, pre) = text.split_once('-').map_or((text, None), |(c, p)| (c, Some(p)));
-    let numbers: Vec<_> = core.split('.').collect();
-    let valid = numbers.iter().all(|n| is_number(n)) && pre.is_none_or(|p| !p.is_empty());
-    valid.then_some(Version { numbers, pre })
-}
-
-fn is_number(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// Two numbers of any length.
-fn number(a: &str, b: &str) -> Ordering {
-    let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
-    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
-}
-
-/// A release counts more than what comes before it, and numbers less than words.
-fn prerelease(a: Option<&str>, b: Option<&str>) -> Ordering {
-    let (Some(a), Some(b)) = (a, b) else { return a.is_none().cmp(&b.is_none()) };
-    let (mut a, mut b) = (a.split('.'), b.split('.'));
-    loop {
-        let order = match (a.next(), b.next()) {
-            (Some(a), Some(b)) => match (is_number(a), is_number(b)) {
-                (true, true) => number(a, b),
-                (a_number, b_number) => b_number.cmp(&a_number).then_with(|| a.cmp(b)),
-            },
-            (a, b) => return a.is_some().cmp(&b.is_some()),
-        };
-        if order.is_ne() {
-            return order;
-        }
-    }
-}
-
 /// The form that the mirror serves: `v1.2.3`, `v1.2.3-pre` or `v2.0.0+incompatible`.
 fn is_canonical(text: &str) -> bool {
     let plain = text.strip_suffix("+incompatible").unwrap_or(text);
     plain.starts_with('v')
         && !plain.contains(['+', '/', '~', '_'])
         && is_path(plain)
-        && version(plain).is_some_and(|v| v.numbers.len() == 3)
+        && Dotted::parse(plain).is_some_and(|v| v.numbers.len() == 3)
 }
 
 /// A module of the mirror, which has a domain in front. `go` itself and what is in it have none.
@@ -233,20 +185,10 @@ impl Ecosystem for Go {
     }
 
     fn compare(&self, a: &str, b: &str) -> Ordering {
-        match (version(a), version(b)) {
-            (Some(a), Some(b)) => {
-                let longest = a.numbers.len().max(b.numbers.len());
-                let numbers = (0..longest).map(|i| number(a.number(i), b.number(i))).find(|o| o.is_ne());
-                numbers.unwrap_or_else(|| prerelease(a.pre, b.pre))
-            }
-            // Text that is not a version sorts first.
-            (Some(_), None) => Ordering::Greater,
-            (None, Some(_)) => Ordering::Less,
-            (None, None) => a.cmp(b),
-        }
+        text::dotted(a, b)
     }
     fn is_version(&self, text: &str) -> bool {
-        text.len() <= LONGEST && version(text).is_some_and(|v| v.numbers.len() >= 2)
+        text.len() <= LONGEST && Dotted::parse(text).is_some_and(|v| v.numbers.len() >= 2)
     }
     fn is_preview(&self, text: &str) -> bool {
         text.split('+').next().is_some_and(|v| v.contains('-'))

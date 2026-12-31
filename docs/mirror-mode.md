@@ -80,6 +80,8 @@ The protection check asks `registry.npmjs.org`, which this mode closes. The serv
 
 A tool that is not configured cannot reach the registries. The service has a setting for each ecosystem that lets its tools go there directly, unchecked, which needs the usual confirmation. The app has a switch for each kind, under the choice in Settings.
 
+NuGet is not served by the server on this Mac: in this mode it needs that setting, and then goes unchecked.
+
 ### Maven and Gradle
 
 - **Maven** gets a settings file of ours, `~/.m2/guardian-shield-settings.xml`, with one `<mirror>` for each repository, and `~/.mavenrc` (which the start script of Maven reads) appends `-gs` with that file to the arguments. Nothing in the person's `settings.xml` changes. Their own `-gs` counts first, and so do their own mirrors: with a mirror for `central` in their `settings.xml`, that one served Central and ours still served the other repositories (tried). Before 3.9 no variable can carry options, which is why the arguments are changed in the script instead of `MAVEN_ARGS`.

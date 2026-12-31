@@ -453,6 +453,36 @@ async fn new_go_modules_are_refused_in_a_way_that_go_does_not_go_around() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_nuget_packages_are_refused_on_every_path() {
+    let s = setup().await;
+    let (api, cdn) = ("api.nuget.org", "globalcdn.nuget.org");
+    let flat = format!("{api}/v3-flatcontainer/a.b");
+    s.registry.put(&format!("{flat}/index.json"), &[], r#"{"versions":["1.0.0","2.0.0"]}"#);
+    let registration = format!("{api}/v3/registration5-gz-semver2/a.b/index.json");
+    let leaf =
+        |v: &str, age| format!(r#"{{"catalogEntry":{{"version":"{v}","published":"{}"}}}}"#, iso(now() - age).replace('Z', "+00:00"));
+    let pages = format!(r#"{{"count":1,"items":[{{"count":2,"items":[{},{}]}}]}}"#, leaf("1.0.0", 30 * DAY), leaf("2.0.0", DAY));
+    s.registry.put(&registration, &[], pages);
+    for (v, age) in [("1.0.0", 30 * DAY), ("2.0.0", DAY)] {
+        for path in [format!("{flat}/{v}/a.b.{v}.nupkg"), format!("{api}/packages/a.b.{v}.nupkg"), format!("{cdn}/packages/a.b.{v}.nupkg")]
+        {
+            s.registry.put(&path, &[("last-modified", http_date(now() - age))], format!("nupkg {v}"));
+        }
+        s.registry.put(&format!("{cdn}/v3-flatcontainer/a.b/{v}/a.b.{v}.nupkg"), &[("last-modified", http_date(now() - age))], "");
+    }
+    assert_eq!(get(&s.client, &format!("{flat}/index.json"), &[]).await.2.unwrap(), r#"{"versions":["1.0.0"]}"#);
+    let details = String::from_utf8(get(&s.client, &registration, &[]).await.2.unwrap().to_vec()).unwrap();
+    assert!(details.contains(r#""version":"1.0.0""#) && !details.contains("2.0.0"), "{details}");
+    assert_eq!(get(&s.client, &format!("{flat}/1.0.0/a.b.1.0.0.nupkg"), &[]).await.2.unwrap(), "nupkg 1.0.0");
+    for new in
+        [format!("{flat}/2.0.0/a.b.2.0.0.nupkg"), format!("{api}/packages/a.b.2.0.0.nupkg"), format!("{cdn}/packages/a.b.2.0.0.nupkg")]
+    {
+        assert_eq!(get(&s.client, &new, &[]).await.0, StatusCode::FORBIDDEN, "{new}");
+    }
+    assert_eq!(get(&s.client, &format!("{cdn}/packages/a.b.1.0.0.nupkg"), &[]).await.0, StatusCode::OK);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn maven_dates_come_from_the_pom() {
     let s = setup().await;
     let base = "repo.maven.apache.org/maven2/org/x/lib";

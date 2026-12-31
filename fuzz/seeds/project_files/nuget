@@ -1,0 +1,4 @@
+{"version":1,"dependencies":{"net9.0":{"Newtonsoft.Json":{"type":"Direct","resolved":"13.0.1"},"mine":{"type":"Project"}}}}
+<packages>
+  <package id="Newtonsoft.Json" version="9.0.1" targetFramework="net46" />
+</packages>
