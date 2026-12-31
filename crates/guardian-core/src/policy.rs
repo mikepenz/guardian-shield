@@ -8,6 +8,8 @@ pub struct Policy {
     /// Seconds a release must have been public. 0 switches the wait off; malware is still blocked.
     pub min_age: i64,
     pub block_critical: bool,
+    /// Also those rated high. Only counts together with `block_critical`.
+    pub block_high: bool,
     /// Everything passes, malware included. Only a person can switch this on.
     pub off: bool,
     /// Packages may not travel without encryption, where anyone on the way could change them.
@@ -33,7 +35,8 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             min_age: 7 * DAY,
-            block_critical: false,
+            block_critical: true,
+            block_high: false,
             off: false,
             require_https: true,
             old_signatures: false,
@@ -185,11 +188,16 @@ impl Policy {
             }
         }
         match worst {
-            Some(a) if self.block_critical && a.severity == Severity::Critical => {
+            Some(a) if self.block_critical && a.severity >= self.blocked_from() => {
                 Verdict::Block(Reason::Vulnerable { advisory: a.id.clone() })
             }
             _ => allowed,
         }
+    }
+
+    /// The lowest rating that is refused, if any is.
+    fn blocked_from(&self) -> Severity {
+        if self.block_high { Severity::High } else { Severity::Critical }
     }
 
     /// Whether a version without a signature is refused. Trust and an approval of this package are enough to use one. A
@@ -323,7 +331,9 @@ impl Reason {
                 )
             }
             Self::UnknownDate => format!("{what} has no known publish date, so its age cannot be checked. Approve it in Guardian Shield."),
-            Self::Vulnerable { advisory } => format!("{what} has a critical known problem ({advisory}). Use a fixed version."),
+            Self::Vulnerable { advisory } => format!(
+                "{what} has a serious known problem ({advisory}). Use a fixed version, or approve it in Guardian Shield if the problem does not affect you."
+            ),
             Self::BadSignature => format!("{what} does not match the signature or checksum of its registry. Do not install it."),
             Self::Unrecognized => "This download address does not name a package version that can be checked.".into(),
             Self::Unsigned => format!(
@@ -401,7 +411,6 @@ mod tests {
         // Neither trust nor an approval lets malware through.
         p.approvals.push(Approval { eco: None, package: None, version: None, expires: Some(NOW + 1), published: None });
         assert!(run(&p, new, &[advisory(true, Severity::Unknown)]).is_block());
-        p.block_critical = true;
         // A pause ends the wait. Only an approval of this package lets a critical problem through.
         p.trusted.clear();
         assert_eq!(run(&p, new, &[]), Verdict::Allow);
@@ -411,6 +420,31 @@ mod tests {
         p.approvals.pop();
         p.approvals[0].expires = Some(NOW);
         assert!(run(&p, new, &[advisory(false, Severity::Critical)]).is_block());
+    }
+
+    #[test]
+    fn serious_problems_are_refused_until_a_person_allows_them() {
+        let npm = by_id("npm").unwrap();
+        let mut p = Policy::default();
+        let run = |p: &Policy, adv: Advisory| p.evaluate(npm, "a", "1.0.0", Date::At(0), &[adv], NOW).is_block();
+        let (critical, high) = (advisory(false, Severity::Critical), advisory(false, Severity::High));
+        assert!(run(&p, critical.clone()) && !run(&p, high.clone()), "as it comes");
+        p.block_high = true;
+        assert!(run(&p, critical.clone()) && run(&p, high.clone()));
+        assert!(!run(&p, advisory(false, Severity::Medium)) && !run(&p, advisory(false, Severity::Unknown)));
+        // Neither a trusted publisher nor another version's approval lets one through.
+        p.trusted.push(Trust { eco: "npm".into(), pattern: "a".into() });
+        let approval =
+            Approval { eco: Some("npm".into()), package: Some("a".into()), version: Some("2.0.0".into()), ..Approval::default() };
+        p.approvals.push(approval);
+        assert!(run(&p, critical.clone()) && run(&p, high.clone()));
+        p.approvals[0].version = Some("1.0.0".into());
+        assert!(!run(&p, critical.clone()) && !run(&p, high.clone()));
+        assert!(run(&p, advisory(true, Severity::Unknown)), "malware stays refused");
+        // Without the block for critical ones, nothing is refused for its rating.
+        p.approvals.clear();
+        p.block_critical = false;
+        assert!(!run(&p, critical) && !run(&p, high));
     }
 
     /// The per-package way must never decide differently than asking for each version.
@@ -431,8 +465,13 @@ mod tests {
             let eco = ecos[next(3)];
             let pick = |next: &mut dyn FnMut(usize) -> usize, of: &[&str]| of[next(of.len())].to_owned();
             let some = |next: &mut dyn FnMut(usize) -> usize, of: &[&str]| (next(2) == 0).then(|| of[next(of.len())].to_owned());
-            let mut p =
-                Policy { min_age: [0, DAY, 7 * DAY][next(3)], block_critical: next(2) == 0, off: next(20) == 0, ..Policy::default() };
+            let mut p = Policy {
+                min_age: [0, DAY, 7 * DAY][next(3)],
+                block_critical: next(2) == 0,
+                block_high: next(2) == 0,
+                off: next(20) == 0,
+                ..Policy::default()
+            };
             if next(3) == 0 {
                 p.hasty.push(eco.id().into());
             }

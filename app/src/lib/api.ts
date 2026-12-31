@@ -80,7 +80,7 @@ export interface Statistics {
 /** One setting that every kind of package has its own answer for. */
 export interface Choice { ecosystem: string; name: string; on: boolean; usual?: boolean; text?: string }
 export interface Settings {
-  detailed_log: boolean; fingerprints: string | null; pin?: boolean; min_age: number; block_critical: boolean; off: boolean; interval: number; advisories_checked: number | null;
+  detailed_log: boolean; fingerprints: string | null; pin?: boolean; min_age: number; block_critical: boolean; block_high?: boolean; off: boolean; interval: number; advisories_checked: number | null;
   trusted: { ecosystem: string; name: string; pattern: string }[];
   /** Missing while an older service runs. */
   denied?: { ecosystem: string; name: string; pattern: string }[]; unsigned?: { ecosystem: string; name: string; pattern: string }[];

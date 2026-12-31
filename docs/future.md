@@ -106,7 +106,7 @@ When a version is refused, the error says which version to use instead, so a per
 - Prefer the same major version. If only a new major version is clean, say that it can break things.
 - An older version is offered only if nothing newer passes, it has no known problems either, and it is close to the requested one.
 - If nothing passes, say so and when the next version becomes old enough, instead of suggesting something weak.
-- Needs the setting to refuse vulnerable versions, not only to warn. Critical ones can be refused already.
+- Needs the setting to refuse vulnerable versions, not only to warn. Critical ones are refused already, and high ones if you choose so.
 - The same answer goes to `guardian` and the MCP server in a form that programs can read.
 - Built only from our own words and version numbers. Text from a registry could carry instructions for an agent.
 - To check: which tools show the text of a refusal. Gradle does. For the others, the agent needs to know to ask `guardian`.
