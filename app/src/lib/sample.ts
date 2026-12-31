@@ -172,7 +172,8 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'skill_state') return (flag === 'no-agents' ? [] : [['Claude Code', '.claude'], ['Codex', '.agents']]).map(([agent, f]) => ({ agent, file: `/Users/me/${f}/skills/guardian-shield/SKILL.md`, state: flag === 'new' ? 'missing' : 'ready' }));
   if (name === 'import_state') return { folders: [], usual: ['/Users/me/Development', '/Users/me/Projects'], at: flag === 'new' ? null : now - 3 * H, projects: 41, packages: 8210, running: false };
   if (name === 'theme') return args.name ?? 'system';
-  if (name === 'can_tell') return true;
+  // `?notifications=denied` and the like show the reminder.
+  if (name === 'notification_permission' || name === 'allow_notifications') return new URLSearchParams(location.search).get('notifications') ?? 'allowed';
   if (name !== 'ask') return null;
   const c = args.command;
   switch (c.command) {

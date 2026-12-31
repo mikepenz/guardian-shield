@@ -5,6 +5,8 @@
   import Icon from './lib/Icon.svelte';
   import type { ICONS } from './lib/icons';
   import { glide, linger, top } from './lib/motion';
+  import NotificationReminder from './lib/NotificationReminder.svelte';
+  import { watch } from './lib/notifications.svelte';
   import Sheet from './lib/Sheet.svelte';
   import { app, asking, go, isOff, outdated, pause, start, turnOn, update, type Screen } from './lib/state.svelte';
   import { clock } from './lib/text';
@@ -34,6 +36,7 @@
   open(location.hash.slice(1));
   on('go', (screen) => open(String(screen)));
   start();
+  watch();
   // Without the service there is nothing else to show, but for what does not ask it.
   const WITHOUT_SERVICE: Screen[] = ['setup', 'agents', 'github'];
   const screen = $derived(app.running || WITHOUT_SERVICE.includes(app.screen) ? app.screen : 'setup');
@@ -92,6 +95,7 @@
   <main class="main" bind:this={main}>{#key screen}<div class="page" use:top={returned}>
     {#if BELOW_SETTINGS.includes(screen) && app.running}<button class="btn sm ghost back" onclick={() => go('settings')}><Icon name="back" size={14} />Settings</button>{/if}
     {#if outdated() && app.running && screen === 'overview'}<div class="callout held update"><Icon name="warn" /><span><b>One more step to finish the update.</b> A part of Guardian Shield is still the old version, so some screens don’t work yet.</span><button class="btn sm primary" disabled={app.updating} onclick={update}>{app.updating ? 'Updating…' : 'Update now'}</button></div>{/if}
+    {#if app.running && screen === 'overview'}<NotificationReminder />{/if}
     {#if app.data || WITHOUT_SERVICE.includes(screen)}<Current />{/if}</div>{/key}</main>
 </div>
 {/if}

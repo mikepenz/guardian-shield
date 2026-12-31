@@ -16,6 +16,7 @@
   import { glide } from '../lib/motion';
   import { act, allow, app, fail, go, inspect, isOff, outdated, refresh, showEarly, toast, trust, turnOn, update } from '../lib/state.svelte';
   import { ago, clock, span } from '../lib/text';
+  import { action, allow as allowNotifications, notifications } from '../lib/notifications.svelte';
 
   let s = $state<Settings | null>(null);
   let failed = $state(false);
@@ -32,9 +33,8 @@
   const AGES = [3, 7, 14];
   const days = (n: number) => (n === 1 ? '1 day' : `${n} days`);
   const HOLDS: [number, string][] = [[0, 'Off'], [1, '1 min'], [5, '5 min'], [15, '15 min']];
-  /** Whether a notification would reach the person. Only asked while it matters. */
-  let told = $state<boolean | null>(null);
-  $effect(() => { if (s?.hold_minutes) void call<boolean>('can_tell').then((t) => (told = t)).catch(() => {}); });
+  // A download is only held while the person can be told about it.
+  const unheard = $derived(notifications() && notifications() !== 'allowed' ? notifications() : null);
   // -1 stands for a number of days of one's own.
   const own = $derived(s && s.min_age > 0 && !AGES.includes(s.min_age) ? s.min_age : 0);
   const ages = $derived<[number, string][]>([...AGES.map((n): [number, string] => [n, days(n)]), [-1, own ? days(own) : 'Custom']]);
@@ -139,7 +139,8 @@
       </div>
       {#each slow as c (c.ecosystem)}<Choices title="{c.name} waits too" text="Off because it can’t install older versions. With this on, an update fails until its wait is over or you allow it." all={[c]} one={() => act('Saved', 'set', { key: `wait:${c.ecosystem}`, value: c.on ? 0 : 1 })} />{/each}
       {#if s.hold_minutes !== undefined}<div class="row">
-        <span class="m"><b>Ask before refusing</b><small>{!s.hold_minutes ? 'A download that you could allow is refused at once' : told === false ? 'Nothing is held, since Guardian Shield may not show notifications. Allow them in System Settings > Notifications.' : 'The download is kept open that long, and you get a notification. Some tools give up sooner.'}</small></span>
+        <span class="m"><b>Ask before refusing</b><small>{!s.hold_minutes ? 'A download that you could allow is refused at once' : unheard ? 'Nothing is held, since Guardian Shield may not show notifications.' : 'The download is kept open that long, and you get a notification. Some tools give up sooner.'}</small></span>
+        {#if s.hold_minutes && unheard}<button class="btn sm" onclick={allowNotifications}>{action(unheard)}</button>{/if}
         <Seg label="Ask before refusing" value={s.hold_minutes} options={HOLDS} pick={(n) => act(n ? `Downloads wait ${n === 1 ? '1 minute' : `${n} minutes`} for your answer` : 'Refused at once again', 'set', { key: 'hold_minutes', value: n })} />
       </div>{/if}
       <div class="row"><span class="m"><b>Block critical known problems</b><small>Off means they come through and are listed</small></span>{@render toggle(s.block_critical, 'Block critical known problems', () => act('Saved', 'set', { key: 'block_critical', value: s!.block_critical ? 0 : 1 }))}</div>
