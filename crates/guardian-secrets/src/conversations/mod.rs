@@ -288,7 +288,7 @@ fn leaks(jobs: &[Job], cache: &Cache, needles: &Needles) -> Vec<Leak> {
         .map(|(identity, mut all)| {
             all.sort_by(|a, b| b.1.origin.day.cmp(&a.1.origin.day).then_with(|| a.0.file.cmp(&b.0.file)));
             let known = needles.known(identity);
-            let (job, seen) = all[0];
+            let (_, seen) = all[0];
             // By its form if it has one, else by what the file calls it.
             let form = all.iter().find(|(_, s)| !s.form.is_empty()).map(|(_, s)| *s);
             let kind = form.map_or_else(|| known.map_or(seen.kind, |k| k.kind), |s| s.kind);
@@ -302,7 +302,8 @@ fn leaks(jobs: &[Job], cache: &Cache, needles: &Needles) -> Vec<Leak> {
             let id = match known {
                 _ if hint.chars().last().is_some_and(|c| c != '…') => id("conversation", Path::new(&hint), &title, 0),
                 Some(k) => id("conversation", Path::new(&k.id), "", 0),
-                None => id("conversation", &job.file, &title, seen.line),
+                // Where it was said first, which stays when it is said again.
+                None => all.last().map(|(j, s)| id("conversation", &j.file, &title, s.line)).unwrap_or_default(),
             };
             let conversations: HashSet<_> = all
                 .iter()

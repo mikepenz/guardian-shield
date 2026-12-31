@@ -336,7 +336,7 @@ fn token(text: &str, at: usize, start: &'static str, body: fn(u8) -> bool, judge
 /// Whether a token can start here: not in the middle of a word, unless what is before it is a written-out line end or
 /// another character, as `\n` or `%3D`. Nor in the middle of encoded data, such as a picture, which holds every short
 /// start sooner or later.
-fn begins(text: &str, at: usize) -> bool {
+pub(crate) fn begins(text: &str, at: usize) -> bool {
     let hex = |digits: &[u8]| digits.iter().all(u8::is_ascii_hexdigit);
     match &text.as_bytes()[..at] {
         [] => true,
@@ -349,7 +349,7 @@ fn begins(text: &str, at: usize) -> bool {
 }
 
 /// Whether this ends in a long run of base64. Paths and addresses have a `.`, `-`, `_` or `:` long before that.
-fn is_encoded(before: &[u8]) -> bool {
+pub(crate) fn is_encoded(before: &[u8]) -> bool {
     const RUN: usize = 100;
     before.len() >= RUN && before[before.len() - RUN..].iter().all(|&b| is_base64(b))
 }
@@ -455,7 +455,7 @@ fn written(mut number: u32, digits: &[u8], width: usize) -> String {
 }
 
 /// A filled-in example rather than a secret.
-fn is_filler(random: &str) -> bool {
+pub(crate) fn is_filler(random: &str) -> bool {
     let mut seen = [false; 256];
     random.bytes().for_each(|b| seen[b as usize] = true);
     seen.iter().filter(|s| **s).count() < 6 || ["EXAMPLE", "XXXXXX", "xxxxxx"].iter().any(|f| random.contains(f))

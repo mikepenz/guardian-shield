@@ -5,10 +5,7 @@
 //! only adds to its end, and loses nothing. No copy is kept, as it would hold the secret.
 
 use super::{Cache, Job, at_once, look, read};
-use crate::{
-    Unread,
-    engine::{self, Forms},
-};
+use crate::Unread;
 use aho_corasick::AhoCorasick;
 use serde::Serialize;
 use std::{
@@ -93,7 +90,7 @@ pub fn remove(home: &Path, projects: &[PathBuf], cache: &mut Cache, id: &str) ->
 /// Where the secret stands in a text, as the look for secrets tells it: in one stretch, or one for each line of a key.
 fn told(text: &str, needles: &read::Needles, identity: u64) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
-    for found in engine::detect(text, &[&Forms { locked_keys: false }, needles]) {
+    for found in read::find(text, needles) {
         if found.known.unwrap_or_else(|| super::identity(&found.secret)) != identity {
             continue;
         }

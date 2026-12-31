@@ -2,7 +2,7 @@
 //! the check before commits. Each way of telling a secret is a detector of its own, and each caller says which it wants.
 //! A new way, such as another set of rules, is another detector, and every caller can use it.
 
-use crate::{Kind, forms, keys, named};
+use crate::{Kind, forms, keys, named, rules};
 
 /// Something in a text that is, or may be, a secret.
 pub struct Detection {
@@ -80,6 +80,27 @@ fn kind_of(form: &str) -> Kind {
         "signed web token" => Kind::SessionToken,
         form if form.ends_with("access key") => Kind::AccessKey,
         _ => Kind::Token,
+    }
+}
+
+/// Secrets of services that have no form of their own here, by rules that are kept as data. They only warn.
+pub struct Rules;
+
+impl Detector for Rules {
+    fn detect(&self, text: &str) -> Vec<Detection> {
+        rules::find(text)
+            .into_iter()
+            .map(|f| Detection {
+                at: f.at,
+                end: f.at + f.secret.len(),
+                label: f.label,
+                kind: if f.label.contains("password") { Kind::Password } else { Kind::Token },
+                hint: String::new(),
+                sure: false,
+                secret: f.secret,
+                known: None,
+            })
+            .collect()
     }
 }
 

@@ -3,7 +3,7 @@
 use super::{Origin, identity};
 use crate::{
     Kind,
-    engine::{self, Detection, Detector, Forms},
+    engine::{self, Detection, Detector, Forms, Rules},
     known::Known,
     values,
 };
@@ -115,10 +115,15 @@ impl Detector for Needles {
     }
 }
 
+/// Every secret in a text of a conversation: by its form, by a rule, or as a value of a file.
+pub(super) fn find(text: &str, needles: &Needles) -> Vec<Detection> {
+    engine::detect(text, &[&Forms { locked_keys: false }, &Rules, needles])
+}
+
 /// Adds what a block of whole lines holds. `first` is the number of its first line, `head` the first line of its file.
 pub(super) fn block(text: &str, first: usize, head: &str, needles: &Needles, seen: &mut Vec<Seen>, origin: &mut Origins) {
     let (mut line, mut at) = (first, 0);
-    for found in engine::detect(text, &[&Forms { locked_keys: false }, needles]) {
+    for found in find(text, needles) {
         line += text.as_bytes().get(at..found.at).map_or(0, newlines);
         at = found.at;
         // A secret that also lies in a file goes by that value, so that both are told as one.
