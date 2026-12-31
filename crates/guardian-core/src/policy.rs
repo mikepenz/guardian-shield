@@ -382,6 +382,7 @@ mod tests {
             versions: vec![],
             summary: String::new(),
             cves: vec![],
+            aliases: vec![],
         }
     }
 
@@ -470,6 +471,7 @@ mod tests {
                     versions: if next(2) == 0 { vec![pick(&mut next, &versions)] } else { vec![] },
                     summary: String::new(),
                     cves: vec![],
+                    aliases: vec![],
                 })
                 .collect();
             let package = packages[next(packages.len())];

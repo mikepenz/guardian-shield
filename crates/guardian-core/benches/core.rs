@@ -57,6 +57,7 @@ fn advisories(n: usize, malware: bool) -> Vec<Advisory> {
             versions: Vec::new(),
             summary: "A problem".into(),
             cves: vec![],
+            aliases: vec![],
         })
         .collect()
 }
@@ -139,6 +140,7 @@ fn main() {
                         versions: vec![],
                         summary: "Something is wrong with this package".into(),
                         cves: vec![format!("CVE-2024-{i}")],
+                        aliases: vec![],
                     },
                 }],
             })

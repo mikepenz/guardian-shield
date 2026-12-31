@@ -15,7 +15,7 @@ pub use stamps::{Moved, Sight, Stamped};
 use crate::hold::Holds;
 use crate::{
     Advisory, DAY, Policy, Reason, Verdict,
-    advisory::{self, Parsed, Severity},
+    advisory::{self, Parsed, Severity, problems},
     policy::{Approval, Date, Trust},
 };
 use guardian_registry::{ALL, Algorithm, Ecosystem, by_id};
@@ -61,10 +61,10 @@ CREATE TABLE IF NOT EXISTS deleted(path TEXT PRIMARY KEY, since INTEGER) WITHOUT
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, detail TEXT, hash TEXT);
 PRAGMA user_version = 1;";
 
-/// Whether a version (?1, ?2, ?3) is used anywhere where an advisory (?4) was not marked as not relevant. A mark on a
-/// project also holds for what belongs to it.
+/// Whether a version (?1, ?2, ?3) is used anywhere where a problem was not marked as not relevant, under any of the
+/// names it goes by (?4, a JSON list). A mark on a project also holds for what belongs to it.
 const CONCERNS: &str = "EXISTS(SELECT 1 FROM used u WHERE u.eco=?1 AND u.package=?2 AND u.version=?3 AND u.gone=0 AND (u.project!='' OR u.count>0)
-  AND NOT EXISTS(SELECT 1 FROM irrelevant i WHERE i.eco=?1 AND i.package=?2 AND i.advisory=?4 AND i.project IN (u.project, (SELECT part_of FROM folder WHERE path=u.project))))";
+  AND NOT EXISTS(SELECT 1 FROM irrelevant i WHERE i.eco=?1 AND i.package=?2 AND i.advisory IN (SELECT value FROM json_each(?4)) AND i.project IN (u.project, (SELECT part_of FROM folder WHERE path=u.project))))";
 
 /// State: when the list of what waits was last cleared.
 const CLEARED: &str = "cleared";
@@ -212,13 +212,24 @@ pub struct Alert {
     pub malware: bool,
 }
 
-/// A known problem in something that was downloaded.
+/// What a person was told about a version.
+struct Told {
+    advisory: String,
+    malware: bool,
+    at: i64,
+    done: bool,
+}
+
+/// A known problem in something that was downloaded. Several records about the same one make one finding.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Finding {
     pub ecosystem: &'static str,
     pub package: String,
     pub version: String,
+    /// The record the problem is named by.
     pub advisory: String,
+    /// Everything it goes by: the IDs of all records about it, their aliases and CVE numbers.
+    pub ids: Vec<String>,
     pub malware: bool,
     pub severity: Severity,
     pub fixed_in: Option<String>,
@@ -640,7 +651,8 @@ impl Store {
                 continue;
             }
             if let Some(used) = &w.used {
-                w.fixes = known.iter().filter(|a| a.affects(eco, used) && !a.affects(eco, &w.version)).map(|a| a.id.clone()).collect();
+                let gone = |p: &advisory::Problem| !p.affects(eco, &w.version);
+                w.fixes = problems(eco, &known, used).iter().filter(|p| gone(p)).map(|p| p.id().to_owned()).collect();
             }
             w.ecosystem = eco.id();
             w.allowed_at = w.published.filter(|_| w.why.is_empty()).map(|p| p + policy.min_age);
@@ -822,7 +834,7 @@ impl Store {
         self.flush();
         let c = lock(&self.write);
         let tx = writing(&c)?;
-        let mut alerts = Vec::new();
+        let (mut alerts, mut merged) = (Vec::new(), false);
         {
             let marked = tx
                 .prepare("SELECT DISTINCT eco, package, advisory FROM irrelevant")?
@@ -835,33 +847,68 @@ impl Store {
             for row in rows {
                 let (id, package, version, in_use) = row?;
                 let Some(eco) = by_id(&id) else { continue };
-                for a in advisories(&tx, &id, &package)?.into_iter().filter(|a| (a.malware || in_use) && a.affects(eco, &version)) {
-                    if !a.malware
-                        && marked.contains(&(id.clone(), package.clone(), a.id.clone()))
-                        && !tx
-                            .prepare_cached(&format!("SELECT {CONCERNS}"))?
-                            .query_row([&id, &package, &version, &a.id], |r| r.get::<_, bool>(0))?
+                let all = advisories(&tx, &id, &package)?;
+                let found = problems(eco, &all, &version);
+                if found.is_empty() {
+                    continue;
+                }
+                let mut told = tx
+                    .prepare_cached("SELECT advisory, malware, at, done FROM alert WHERE eco=? AND package=? AND version=?")?
+                    .query_map([&id, &package, &version], |r| {
+                        Ok(Told { advisory: r.get(0)?, malware: r.get(1)?, at: r.get(2)?, done: r.get(3)? })
+                    })?
+                    .collect::<Result<Vec<_>>>()?;
+                // The first of them is the one that stays.
+                told.sort_by_key(|t| (!t.malware, t.at));
+                for p in found {
+                    let malware = p.malware();
+                    let same: Vec<&Told> = told.iter().filter(|t| p.is(&t.advisory)).collect();
+                    // Records that were told about one by one, before it was known that they are the same problem.
+                    if let [first, more @ ..] = same.as_slice()
+                        && !more.is_empty()
                     {
+                        merged = true;
+                        for t in more {
+                            tx.prepare_cached("DELETE FROM alert WHERE eco=? AND package=? AND version=? AND advisory=?")?.execute([
+                                &id,
+                                &package,
+                                &version,
+                                &t.advisory,
+                            ])?;
+                        }
+                        if more.iter().any(|t| t.done) {
+                            tx.prepare_cached("UPDATE alert SET done=1 WHERE eco=? AND package=? AND version=? AND advisory=?")?
+                                .execute([&id, &package, &version, &first.advisory])?;
+                        }
+                    }
+                    // Told before, unless it has turned out to be malware since.
+                    if !(malware || in_use) || same.first().is_some_and(|t| t.malware || !malware) {
                         continue;
                     }
-                    let new = tx
-                        .prepare_cached("INSERT OR IGNORE INTO alert(eco,package,version,advisory,malware,at) VALUES(?,?,?,?,?,?)")?
-                        .execute(params![id, package, version, a.id, a.malware, now])?;
-                    if new > 0 {
-                        alerts.push(Alert {
-                            eco: id.clone(),
-                            package: package.clone(),
-                            version: version.clone(),
-                            advisory: a.id,
-                            malware: a.malware,
-                        });
+                    if !malware && p.names().iter().any(|n| marked.contains(&(id.clone(), package.clone(), (*n).to_owned()))) {
+                        let names = serde_json::to_string(&p.names()).unwrap_or_default();
+                        if !tx.prepare_cached(&format!("SELECT {CONCERNS}"))?.query_row([&id, &package, &version, &names], |r| r.get(0))? {
+                            continue;
+                        }
                     }
+                    if let Some(before) = same.first() {
+                        tx.prepare_cached("DELETE FROM alert WHERE eco=? AND package=? AND version=? AND advisory=?")?.execute([
+                            &id,
+                            &package,
+                            &version,
+                            &before.advisory,
+                        ])?;
+                    }
+                    let advisory = p.id().to_owned();
+                    tx.prepare_cached("INSERT OR IGNORE INTO alert(eco,package,version,advisory,malware,at) VALUES(?,?,?,?,?,?)")?
+                        .execute(params![id, package, version, advisory, malware, now])?;
+                    alerts.push(Alert { eco: id.clone(), package: package.clone(), version: version.clone(), advisory, malware });
                 }
             }
         }
         tx.commit()?;
         drop(c);
-        if !alerts.is_empty() {
+        if !alerts.is_empty() || merged {
             self.tell();
         }
         Ok(alerts)
@@ -884,15 +931,17 @@ impl Store {
             let Some(eco) = by_id(&id) else { continue };
             let projects: Vec<String> =
                 serde_json::from_str::<Vec<String>>(&projects).unwrap_or_default().into_iter().filter(|p| !p.is_empty()).collect();
-            for a in advisories(&c, &id, &package)?.into_iter().filter(|a| a.affects(eco, &version)) {
+            let all = advisories(&c, &id, &package)?;
+            for p in problems(eco, &all, &version) {
                 found.push(Finding {
                     ecosystem: eco.id(),
                     package: package.clone(),
-                    fixed_in: a.fixed_in(eco, &version).map(str::to_owned),
+                    fixed_in: p.fixed_in(eco, &version),
                     version: version.clone(),
-                    advisory: a.id,
-                    malware: a.malware,
-                    severity: a.severity,
+                    advisory: p.id().to_owned(),
+                    ids: p.names().into_iter().map(str::to_owned).collect(),
+                    malware: p.malware(),
+                    severity: p.severity(),
                     only_cached: projects.is_empty() && !downloaded,
                     projects: projects.clone(),
                 });
@@ -930,29 +979,38 @@ impl Store {
         })
     }
 
-    /// Marks an advisory as not relevant for a project, or as relevant again without a reason.
+    /// Marks an advisory as not relevant for a project, or as relevant again without a reason. Both hold for every record
+    /// about the same problem.
     pub fn mark_irrelevant(&self, project: &str, eco: &str, package: &str, advisory: &str, reason: Option<&str>, now: i64) -> Result<()> {
         let c = lock(&self.write);
-        let tx = c.unchecked_transaction()?;
+        // It reads before it writes, so it has to hold the write lock from the start.
+        let tx = writing(&c)?;
         let about = format!("{advisory} for {package} in {project}");
+        let all = advisories(&tx, eco, package)?;
+        let names = by_id(eco)
+            .and_then(|e| problems(e, &all, "").iter().find(|p| p.is(advisory)).map(|p| serde_json::to_string(&p.names())))
+            .unwrap_or_else(|| serde_json::to_string(&[advisory]))
+            .unwrap_or_default();
+        // One mark for a problem in a project, so that taking it back leaves none behind.
+        let removed = tx.execute(
+            "DELETE FROM irrelevant WHERE project=? AND eco=? AND package=? AND advisory IN (SELECT value FROM json_each(?))",
+            [project, eco, package, &names],
+        )?;
         if let Some(reason) = reason {
             tx.execute("INSERT OR REPLACE INTO irrelevant VALUES(?,?,?,?,?,?)", params![project, eco, package, advisory, reason, now])?;
             // Nobody needs to be told any more, unless another project has it too.
             let versions = tx
-                .prepare("SELECT version FROM alert WHERE eco=? AND package=? AND advisory=? AND malware=0 AND done=0")?
-                .query_map([eco, package, advisory], |r| r.get::<_, String>(0))?
+                .prepare("SELECT DISTINCT version FROM alert WHERE eco=? AND package=? AND advisory IN (SELECT value FROM json_each(?)) AND malware=0 AND done=0")?
+                .query_map([eco, package, &names], |r| r.get::<_, String>(0))?
                 .collect::<Result<Vec<_>>>()?;
             for v in versions {
                 tx.execute(
-                    &format!("UPDATE alert SET done=1 WHERE eco=?1 AND package=?2 AND version=?3 AND advisory=?4 AND NOT {CONCERNS}"),
-                    [eco, package, &v, advisory],
+                    &format!("UPDATE alert SET done=1 WHERE eco=?1 AND package=?2 AND version=?3 AND advisory IN (SELECT value FROM json_each(?4)) AND malware=0 AND NOT {CONCERNS}"),
+                    [eco, package, &v, &names],
                 )?;
             }
             audit(&tx, "not-relevant", &format!("{about}: {reason}"))?;
-        } else if tx
-            .execute("DELETE FROM irrelevant WHERE project=? AND eco=? AND package=? AND advisory=?", [project, eco, package, advisory])?
-            > 0
-        {
+        } else if removed > 0 {
             audit(&tx, "relevant-again", &about)?;
         }
         tx.commit()?;
@@ -1347,6 +1405,57 @@ mod tests {
     }
     fn used(package: &str, version: &str, at: i64) -> Event {
         Event { at, eco: "npm", package: package.into(), version: version.into(), result: "ok", project: "/p".into(), ..Default::default() }
+    }
+
+    /// A record about `a` 1.0.0, fixed in `fixed`, that also goes by `aliases`.
+    fn report(id: &str, aliases: &str, severity: &str, fixed: &str) -> Parsed {
+        let body = format!(
+            r#"{{"id":"{id}","aliases":[{aliases}],"database_specific":{{"severity":"{severity}"}},"affected":[{{"package":{{"ecosystem":"npm","name":"a"}},"ranges":[{{"type":"SEMVER","events":[{{"introduced":"0"}},{{"fixed":"{fixed}"}}]}}]}}]}}"#
+        );
+        advisory::parse(body.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn a_problem_with_several_records_is_told_about_once() {
+        let (_dir, s) = temp();
+        s.record(used("a", "1.0.0", 1));
+        let open = |s: &Store| s.query("SELECT advisory FROM alert WHERE done=0", [], |r| r.get::<_, String>(0)).unwrap();
+        // As it was stored before aliases were kept: two records, and nothing that connects them.
+        s.update_advisories(&[report("GHSA-1", "", "LOW", "1.1.0"), report("PYSEC-1", "", "HIGH", "1.2.0")]).unwrap();
+        assert_eq!(s.find_alerts(10).unwrap().len(), 2);
+        s.update_advisories(&[report("PYSEC-1", r#""GHSA-1""#, "HIGH", "1.2.0")]).unwrap();
+        assert!(s.find_alerts(20).unwrap().is_empty());
+        assert_eq!(open(&s), ["GHSA-1"], "one of the two is left");
+        let f = s.findings(None).unwrap();
+        assert_eq!(f.len(), 1);
+        assert_eq!((f[0].advisory.as_str(), f[0].severity, f[0].fixed_in.as_deref()), ("GHSA-1", Severity::High, Some("1.2.0")));
+        assert_eq!(f[0].ids, ["GHSA-1", "PYSEC-1"]);
+
+        // One that comes later is nothing new, unless it says that it is malware.
+        s.update_advisories(&[report("X-1", r#""PYSEC-1""#, "CRITICAL", "1.3.0")]).unwrap();
+        assert!(s.find_alerts(30).unwrap().is_empty());
+        s.update_advisories(&[report("MAL-1", r#""X-1""#, "LOW", "9.0.0")]).unwrap();
+        let alerts = s.find_alerts(40).unwrap();
+        assert_eq!(alerts.iter().map(|a| (a.advisory.as_str(), a.malware)).collect::<Vec<_>>(), [("MAL-1", true)]);
+        assert_eq!(open(&s), ["MAL-1"]);
+        assert!(s.find_alerts(50).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_mark_holds_for_every_record_of_a_problem() {
+        let (_dir, s) = temp();
+        s.record(used("a", "1.0.0", 1));
+        // Marked before the two were known to be the same.
+        s.update_advisories(&[report("GHSA-1", "", "LOW", "1.1.0"), report("PYSEC-1", "", "LOW", "1.1.0")]).unwrap();
+        s.mark_irrelevant("/p", "npm", "a", "PYSEC-1", Some("not called"), 5).unwrap();
+        s.update_advisories(&[report("PYSEC-1", r#""GHSA-1""#, "LOW", "1.1.0")]).unwrap();
+        assert!(s.find_alerts(10).unwrap().is_empty(), "the old mark covers the other record");
+        // Taking it back under the other name leaves nothing behind.
+        s.mark_irrelevant("/p", "npm", "a", "GHSA-1", None, 20).unwrap();
+        assert!(s.irrelevant().unwrap().is_empty());
+        assert_eq!(s.find_alerts(30).unwrap().len(), 1);
+        s.mark_irrelevant("/p", "npm", "a", "GHSA-1", Some("not called"), 40).unwrap();
+        assert!(s.query("SELECT 1 FROM alert WHERE done=0", [], |r| r.get::<_, i64>(0)).unwrap().is_empty());
     }
 
     /// A question that takes a while, as the figures of a year do.
