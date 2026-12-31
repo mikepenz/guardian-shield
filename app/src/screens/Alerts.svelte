@@ -88,5 +88,5 @@
 <style>
   .words { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .words .search input { width: 180px; }
-  .card :global(.row ~ .row), .card :global(.more + .row) { border-top: 1px solid var(--line); }
+  .card :global(.row ~ .row), .card :global(.told + .row) { border-top: 1px solid var(--line); }
 </style>

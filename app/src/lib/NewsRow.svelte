@@ -15,7 +15,7 @@
   {#if n.severity !== 'Unknown'}<Level level={level({ ...n, malware: false })} />{/if}
 </button>
 {#if open}
-  <div class="more">
+  <div class="told">
     {#if n.summary}<p>{n.summary}</p>{/if}
     <button class="btn sm" onclick={() => link(n.url)}><Icon name="open" size={13} />Open on {n.source}</button>
   </div>
@@ -23,6 +23,6 @@
 
 <style>
   .eco { line-height: 1.3; }
-  .more { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 2px 16px 14px 94px; }
-  .more p { max-width: 68ch; color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; text-wrap: pretty; }
+  .told { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 2px 16px 14px 94px; }
+  .told p { max-width: 68ch; color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; text-wrap: pretty; }
 </style>
