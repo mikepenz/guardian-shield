@@ -6,11 +6,13 @@ mod downloads;
 mod exploited;
 mod feed;
 pub mod live;
+mod news;
 mod repositories;
 mod stamps;
 
 pub use commits::{PINNED, Passed, Stopped};
 pub use downloads::{Compared, Download};
+pub use news::{AlertRules, News};
 pub use repositories::{Decision, Repository};
 pub use stamps::{Moved, Sight, Stamped};
 
@@ -291,6 +293,7 @@ impl Store {
         write.execute_batch(repositories::SCHEMA)?;
         write.execute_batch(exploited::SCHEMA)?;
         write.execute_batch(feed::SCHEMA)?;
+        write.execute_batch(news::SCHEMA)?;
         write.execute_batch(commits::SCHEMA)?;
         write.execute_batch(downloads::SCHEMA)?;
         write.execute_batch(stamps::SCHEMA)?;

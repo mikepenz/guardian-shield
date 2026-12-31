@@ -141,6 +141,8 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
                 "port_taken": store.state(crate::local::TAKEN)?.is_some_and(|t| !t.is_empty()),
                 "wait_days": store.policy().min_age / DAY,
                 "advisories": count("SELECT COUNT(*) FROM advisory WHERE ?1 IS NOT NULL", 0)?,
+                // So that the app asks again when the feeds bring something.
+                "news": count("SELECT COUNT(*) FROM news WHERE ?1 IS NOT NULL", 0)?,
                 "advisories_checked": store.state("osv_checked")?.and_then(|t| t.parse::<i64>().ok()),
                 "advisory_interval": store.setting(INTERVAL)?.unwrap_or(3600),
                 "packages": count("SELECT COUNT(DISTINCT eco || package || version) FROM used WHERE last > ?1", 0)?,

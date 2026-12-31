@@ -17,6 +17,7 @@ mod hex;
 mod homebrew;
 mod json;
 mod maven;
+pub mod news;
 mod npm;
 mod nuget;
 pub mod pins;

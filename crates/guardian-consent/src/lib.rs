@@ -20,6 +20,9 @@ fn stricter(c: &Value, now: &Value) -> bool {
         // Malware found later is noticed however long deleted projects are kept. A download that waits for an answer
         // still needs one that is confirmed.
         "detailed_log" | "keep_deleted" | "hold_minutes" => true,
+        // Public news and what to be told of it. Nothing that may be downloaded changes.
+        "alert_list" | "alert_rest" => true,
+        key if key.starts_with("feed:") => true,
         // The service tells the wait in days, and takes it in seconds.
         "min_age" => now["min_age"].as_i64().is_some_and(|days| new >= days * 86_400),
         "block_critical" | "block_high" | "require_https" | "require_pinned" | "signed" => new != 0,
@@ -43,9 +46,9 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
     let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
     match c["command"].as_str().unwrap_or_default() {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "live" | "settings" | "history" | "details"
-        | "advisories" | "feed" | "mirrors" | "posture" | "repositories" | "commits" => None,
+        | "advisories" | "feed" | "alerts" | "mirrors" | "posture" | "repositories" | "commits" => None,
         // Names and lists allow nothing.
-        "name-project" | "archive-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
+        "alert-words" | "name-project" | "archive-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
         // Stops more commits, or takes something off a list of the person.
         "disallow-secret" | "dismiss-stopped" => None,
         "commit-check" if c["on"] == true => None,
@@ -186,6 +189,10 @@ mod tests {
             // The Statistics screen asks this every second.
             json!({ "command": "live" }),
             json!({ "command": "feed", "all": true }),
+            json!({ "command": "alerts" }),
+            json!({ "command": "alert-words", "words": ["Apache"] }),
+            json!({ "command": "set", "key": "feed:pwnwatch", "value": 1 }),
+            json!({ "command": "set", "key": "alert_rest", "value": 0 }),
             json!({ "command": "mirrors" }),
             json!({ "command": "revoke", "id": 1 }),
             json!({ "command": "protection", "on": true }),

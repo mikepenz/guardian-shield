@@ -149,6 +149,8 @@ async fn run(options: HashMap<String, String>) -> Result<(), Error> {
     tokio::spawn(app::serve(bind(&dir.join("app.sock"), true)?, health.clone(), mirrors, repositories, changes));
     tokio::spawn(control::serve(bind(&dir.join("control.sock"), true)?, health));
     if !options.contains_key("offline") {
+        // Only asks for what a person turned on.
+        tokio::spawn(guardian_proxy::news::run(store.clone(), upstream.clone()));
         let sync = Sync { store: store.clone(), upstream, import: Box::new(import_elsewhere(dir.join("guardian.db"))) };
         tokio::spawn(sync.run(|alerts| {
             for a in alerts {
