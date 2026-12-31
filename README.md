@@ -30,7 +30,7 @@
 | 🔐 **Files are compared** | Checksums for npm, PyPI and crates.io, and signatures for npm, before a file reaches your tool. |
 | 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Go, NuGet, Dart, R, Elixir and Erlang, Haskell, PHP, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
 | 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |
-| 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. It also stops new versions that are not pinned. |
+| 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. It also stops new versions and container images that are not pinned. |
 | 🐙 **Your GitHub repositories** | Optional, read-only check of Actions, branch rules, release tags, secret scanning and workflows with your own `gh`, with what to change. |
 | 🔎 **Releases you can check** | One public workflow builds, signs and notarizes every release, and the Homebrew cask is only updated after the same checks. Each file has a signed build attestation, and the repository is graded in public by the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield). [How to verify](docs/releasing.md#verify-a-release). |
 

@@ -59,7 +59,8 @@ The check before commits is in place (`docs/threat-model.md` says what it covers
 
 ### Pinned versions
 The check before commits stops new open versions. Left:
-- Container images in `FROM` and `image:`, and `pnpm-workspace.yaml`.
+- `pnpm-workspace.yaml`.
+- Container images outside Dockerfiles, Compose files and workflows: Kubernetes and Helm files, `devcontainer.json`, commands such as `docker run`.
 
 ### Allowed strings
 Commits can be let through per file or everywhere, stored as fingerprints. Left:

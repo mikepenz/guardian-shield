@@ -157,3 +157,18 @@ fn a_merge_and_a_rebase_add_nothing_of_their_own() {
     let check = updates(&open(d), &format!("{old} {new} refs/heads/main\n"), now, true).unwrap();
     assert_eq!(found(&check), [("Gemfile", 1, "unpinned dependency", "f any version")]);
 }
+
+#[test]
+fn an_image_that_was_there_stays_and_a_new_one_needs_a_digest() {
+    let dir = repository();
+    let d = dir.path();
+    write(d, "Dockerfile", "ARG NODE=20\nFROM node:${NODE}\n");
+    git(d, &["commit", "-q", "-m", "as it was"]);
+
+    write(d, "Dockerfile", "ARG NODE=20\nFROM node:${NODE}\nRUN true\nCOPY --from=nginx:1 /a /a\n");
+    assert_eq!(found(&staged(&open(d), false, true).unwrap()), [("Dockerfile", 4, "unpinned image", "nginx 1")]);
+
+    // Another default is another image, though the line that builds on it stays.
+    write(d, "Dockerfile", "ARG NODE=22\nFROM node:${NODE}\n");
+    assert_eq!(found(&staged(&open(d), false, true).unwrap()), [("Dockerfile", 2, "unpinned image", "node 22")]);
+}

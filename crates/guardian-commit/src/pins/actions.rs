@@ -1,7 +1,7 @@
 //! Workflows and actions of GitHub. Another repository is pinned by the full hash of a commit, a container image by its
 //! digest. What is in the repository itself needs neither.
 
-use super::Rule;
+use super::{Rule, images::has_digest};
 use guardian_github::workflows::read_workflow;
 use guardian_registry::{Open, pins::is_commit};
 
@@ -23,10 +23,7 @@ impl Rule for Actions {
     fn open(&self, _path: &str, text: &str) -> Vec<Open> {
         let seen = read_workflow(text);
         let actions = seen.uses.into_iter().filter(|u| !is_commit(&u.reference)).map(|u| Open::new(u.line, u.action, u.reference));
-        let images = seen.images.into_iter().filter_map(|(line, image)| {
-            let digest = image.split_once("@sha256:").is_some_and(|(_, d)| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()));
-            (!digest).then(|| Open::new(line, "docker image", image))
-        });
+        let images = seen.images.into_iter().filter(|i| !has_digest(&i.1)).map(|(line, image)| Open::new(line, "docker image", image));
         actions.chain(images).collect()
     }
 }

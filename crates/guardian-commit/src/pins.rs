@@ -1,9 +1,10 @@
 //! Stops what a change adds that does not pin one version. Each sort of file has its rule elsewhere: the ecosystems for
-//! their manifests, and the ones below for workflows and commands. This compares what is open after the change with
+//! their manifests, and the ones below for workflows, commands and container images. This compares what is open after the change with
 //! what was open before, so a line that only moved or got a comma is not new.
 
 mod actions;
 mod commands;
+mod images;
 
 use crate::{Finding, diff::File, git::Git};
 use guardian_registry::{ALL, Ecosystem, Open};
@@ -48,7 +49,7 @@ pub fn check(git: &Git, files: &[File], elsewhere: &[&str], findings: &mut Vec<F
 fn compare(git: &Git, files: &[File], elsewhere: &[&str], findings: &mut Vec<Finding>, notes: &mut Vec<String>) -> io::Result<()> {
     let manifests: Vec<Manifest> = ALL.iter().map(|&e| Manifest(e)).collect();
     let mut rules: Vec<&dyn Rule> = manifests.iter().map(|m| m as &dyn Rule).collect();
-    rules.extend([&actions::Actions as &dyn Rule, &commands::Commands]);
+    rules.extend([&actions::Actions as &dyn Rule, &commands::Commands, &images::Images]);
     let claimed: Vec<(&File, Vec<&dyn Rule>)> = files
         .iter()
         .filter(|f| f.blob.len() >= 40 && !f.path.contains('\n') && !f.path.split('/').any(|p| OF_OTHERS.contains(&p)))

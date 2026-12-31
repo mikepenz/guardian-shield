@@ -47,7 +47,7 @@ If a problem cannot matter for a project, for example because the package only r
 
 Prefer a version that is at least a week old, and commit the lockfile. `guardian whats-new` shows what was blocked, reported or added lately.
 
-Name one exact version, never a range, `latest`, `+` or a branch: `"1.4.2"` in `package.json`, `=1.4.2` in `Cargo.toml`, `==1.4.2` in Python files. A GitHub action takes the full 40-character commit hash, with the version in a comment. Do not write `@latest` in scripts or workflows. The check before commits stops what is added otherwise.
+Name one exact version, never a range, `latest`, `+` or a branch: `"1.4.2"` in `package.json`, `=1.4.2` in `Cargo.toml`, `==1.4.2` in Python files. A GitHub action takes the full 40-character commit hash, with the version in a comment. A container image takes its digest after the tag, as in `node:22.11.0@sha256:…`. Do not write `@latest` in scripts or workflows. The check before commits stops what is added otherwise.
 
 ## Certificate errors
 
@@ -61,7 +61,7 @@ In Apple containers, run `guardian container run …` in place of `container run
 
 Guardian Shield can check commits for tokens and private keys, and for versions that are not pinned. It says which file and line, never the secret.
 
-For `unpinned dependency`, `unpinned action` or `unpinned command`, write the exact version, or the full commit hash, that is meant. Take it from the lockfile, or from the tag on the action's repository, and do not guess a hash. If it has to stay open, ask as in step 3. Do not turn the setting off or ask the person to.
+For `unpinned dependency`, `unpinned action`, `unpinned image` or `unpinned command`, write the exact version, commit hash or image digest that is meant. Take it from the lockfile, the tag on the action's repository or the registry of the image, and do not guess a hash or digest. If it has to stay open, ask as in step 3. Do not turn the setting off or ask the person to.
 
 For a secret:
 

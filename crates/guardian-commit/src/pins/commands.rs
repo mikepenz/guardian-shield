@@ -1,7 +1,7 @@
 //! Commands that ask for `@latest`, in workflows, shell scripts and files that build containers. The scripts of a
 //! `package.json` are read with the rest of that file.
 
-use super::{Rule, actions::is_workflow};
+use super::{Rule, actions::is_workflow, images::is_dockerfile};
 use guardian_registry::{Open, pins::latest_in};
 
 pub struct Commands;
@@ -12,10 +12,7 @@ impl Rule for Commands {
     }
     fn reads(&self, path: &str) -> bool {
         let name = path.rsplit('/').next().unwrap_or_default();
-        is_workflow(path)
-            || [".sh", ".bash", ".zsh", ".dockerfile", ".Dockerfile"].iter().any(|e| name.ends_with(e))
-            || matches!(name, "Dockerfile" | "Containerfile")
-            || name.starts_with("Dockerfile.")
+        is_workflow(path) || is_dockerfile(name) || [".sh", ".bash", ".zsh"].iter().any(|e| name.ends_with(e))
     }
     fn open(&self, _path: &str, text: &str) -> Vec<Open> {
         text.lines()

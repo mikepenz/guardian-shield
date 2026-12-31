@@ -24,7 +24,7 @@ mod ruby;
 mod swift;
 mod text;
 mod toml;
-mod yaml;
+pub mod yaml;
 
 pub use address::{Address, authority};
 pub use pins::Open;

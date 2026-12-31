@@ -80,7 +80,7 @@
       </div>
       {#if data?.pinned !== undefined}
         <div class="row">
-          <span class="m"><b>Require pinned versions</b><small>Stops a commit that adds a range, a “latest” or a branch instead of one version, or a GitHub action without the full hash of a commit. What is already there stays.</small></span>
+          <span class="m"><b>Require pinned versions</b><small>Stops a commit that adds a range, a “latest” or a branch instead of one version, a GitHub action without the full hash of a commit, or a container image without a digest. What is already there stays.</small></span>
           {@render toggle(data.pinned, 'Require pinned versions', !check.on, () => act(data!.pinned ? 'Versions no longer have to be pinned' : 'Versions have to be pinned', 'set', { key: 'require_pinned', value: data!.pinned ? 0 : 1 }))}
         </div>
       {/if}
@@ -109,7 +109,7 @@
         </div>
       {/each}
     </div>
-    <p class="hint">{#if secrets}Take a real secret out of the file. If it was ever pushed, replace it where you got it. {/if}{#if pins}Name one exact version, or the full hash of a commit for a GitHub action or a Git address.{/if}</p>
+    <p class="hint">{#if secrets}Take a real secret out of the file. If it was ever pushed, replace it where you got it. {/if}{#if pins}Name one exact version, the full hash of a commit for a GitHub action or a Git address, or the digest of a container image.{/if}</p>
   </section>
 {/if}
 
@@ -132,7 +132,7 @@
     <header><h3>What it catches</h3></header>
     <div class="card">
       <div class="row"><span class="m"><b>Stops a commit</b><small>Private keys, and tokens of {stops.length} services, among them {few(stops.slice(0, 5))}</small></span></div>
-      {#if data?.pinned}<div class="row"><span class="m"><b>Stops a commit that adds open versions</b><small>In the manifests of npm, Python, Cargo, Gradle, Maven, NuGet, Dart, Composer, Ruby, Elixir, Erlang and Swift, and Git repositories named for Haskell and R; actions in GitHub workflows without a commit hash; and @latest in workflows, scripts and Dockerfiles</small></span></div>{/if}
+      {#if data?.pinned}<div class="row"><span class="m"><b>Stops a commit that adds open versions</b><small>In the manifests of npm, Python, Cargo, Gradle, Maven, NuGet, Dart, Composer, Ruby, Elixir, Erlang and Swift, and Git repositories named for Haskell and R; actions in GitHub workflows without a commit hash; container images without a digest in Dockerfiles, Compose files and workflows; and @latest in workflows, scripts and Dockerfiles</small></span></div>{/if}
       <div class="row"><span class="m"><b>Only warns</b><small>{check.named ? 'Passwords, tokens and keys that only their name gives away, passwords' : 'Passwords'} in connection addresses, signed web tokens, Google API keys, Stripe test keys, added .env files, and tokens of {warns.length} more services, among them {few(warns.slice(0, 3))}</small></span></div>
       <div class="row"><span class="m"><b>What it can’t do</b><small>It prevents accidents, not intent: a program that runs as you can get around it. Some apps bring their own Git and may never call it. Changes made on the web are not checked. {check.named ? 'A secret without a form of its own is only guessed at from its name, so some are missed.' : 'A secret without a form of its own, such as a password in a setting, is only looked for if you turn on the warning by name.'} Only what a commit adds is looked at, and no provider is asked whether a token is real.</small></span></div>
       <details>

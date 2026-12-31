@@ -144,7 +144,9 @@ fn report(git: &Git, folder: &Path, allowed: Option<Allowed>, check: Check, json
             eprintln!("Take secrets out and keep them in a password manager. If one was ever pushed, replace it.");
         }
         if unpinned {
-            eprintln!("Name one exact version, or the full hash of a commit for a GitHub action or a Git address.");
+            eprintln!(
+                "Name one exact version, the full hash of a commit for a GitHub action or a Git address, or the digest of a container image."
+            );
         }
         eprintln!("Only a person can let one through: in Guardian Shield, under Secrets > Commits.");
         eprintln!("An agent can ask the person: {} commit-check ask <code> \"why it is harmless\"", guardian.display());
