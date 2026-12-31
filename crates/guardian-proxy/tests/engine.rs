@@ -423,6 +423,36 @@ async fn stored_listing_is_used_while_the_registry_is_down() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn new_go_modules_are_refused_in_a_way_that_go_does_not_go_around() {
+    let s = setup().await;
+    let base = "proxy.golang.org/a.io/!b/@v";
+    s.registry.put(&format!("{base}/list"), &[], "v1.0.0\nv1.1.0\nv1.2.0\n");
+    for (v, age) in [("v1.0.0", 30 * DAY), ("v1.1.0", DAY), ("v1.2.0", DAY)] {
+        // The mirror says when it first had a version on these two, not on the list or the `.info`.
+        let dated = [("last-modified", http_date(now() - age))];
+        s.registry.put(&format!("{base}/{v}.mod"), &dated, "module a.io/B");
+        s.registry.put(&format!("{base}/{v}.zip"), &dated, format!("zip {v}"));
+    }
+    // A large one is kept elsewhere, and the mirror says nothing about its age there.
+    let moved = [("status", "302".to_owned()), ("location", format!("https://{STORAGE}/large.zip"))];
+    s.registry.put(&format!("{base}/v1.2.0.zip"), &moved, "");
+
+    assert_eq!(get(&s.client, &format!("{base}/list"), &[]).await.2.unwrap(), "v1.0.0\n");
+    assert_eq!(get(&s.client, &format!("{base}/v1.0.0.zip"), &[]).await.2.unwrap(), "zip v1.0.0");
+    // `go` asks another source after 404 and 410 only.
+    for new in [format!("{base}/v1.1.0.zip"), format!("{base}/v1.2.0.zip")] {
+        let (status, headers, _) = get(&s.client, &new, &[]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{new}");
+        assert!(!headers.contains_key("location"), "{new}");
+    }
+    assert_eq!(get(&s.client, &format!("{base}/v1.1.0.mod"), &[]).await.0, StatusCode::OK, "go reads these to choose");
+    assert_eq!(
+        events(&s.store).iter().map(|(_, v, r)| (v.as_str(), r.as_str())).collect::<Vec<_>>(),
+        [("v1.0.0", "ok"), ("v1.1.0", "too-new"), ("v1.2.0", "too-new")]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn maven_dates_come_from_the_pom() {
     let s = setup().await;
     let base = "repo.maven.apache.org/maven2/org/x/lib";

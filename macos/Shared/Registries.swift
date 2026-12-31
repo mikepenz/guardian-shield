@@ -11,6 +11,7 @@ enum Registries {
         "rubygems.org", "index.rubygems.org", "api.rubygems.org", "www.rubygems.org", "bundler.rubygems.org",
         // Also serves container images. The daemon checks only what Homebrew asks for.
         "ghcr.io",
+        "proxy.golang.org",
     ]
     static let socketPath = "/Library/GuardianShield/extension.sock"
     static let daemonIdentifier = "com.mikepenz.guardianshield.daemon"

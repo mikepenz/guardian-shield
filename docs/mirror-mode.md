@@ -62,7 +62,7 @@ The protection check asks `registry.npmjs.org`, which this mode closes. The serv
 
 ## Tool settings
 
-`guardian setup` writes one marked block for each, shows it first, and takes it out again. A setting of the person is never replaced. npm, pip, Cargo, Maven and Gradle are built (`crates/guardian-setup/src/local.rs` and its `local/` folder, one file for each of Maven and Gradle), with `NO_PROXY=127.0.0.1` in the shell profile.
+`guardian setup` writes one marked block for each, shows it first, and takes it out again. A setting of the person is never replaced. npm, pip, Cargo, Maven, Gradle and, without HTTPS only, Go (`GOPROXY` in the file of `go env -w`) are built (`crates/guardian-setup/src/local.rs` and its `local/` folder, one file for each of Maven and Gradle), with `NO_PROXY=127.0.0.1` in the shell profile.
 
 | Tool | Setting | Lockfiles | Stage |
 |---|---|---|---|

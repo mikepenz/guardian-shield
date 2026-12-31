@@ -6,6 +6,7 @@
 
 mod bun;
 mod cargo;
+mod go;
 mod gradle;
 mod maven;
 mod npm;
@@ -37,6 +38,7 @@ pub const GROUP: Group = Group {
         &gradle::verification::GradleVerification,
         &maven::MavenMirrors,
         &cargo::CargoAge,
+        &go::GoSource,
     ],
 };
 
@@ -61,6 +63,11 @@ mod tests {
             ("bin/mvn", ""),
             ("bin/gradle", ""),
             ("bin/pnpm", ""),
+            ("bin/go", ""),
+            (
+                "me/Library/Application Support/go/env",
+                "GOPROXY=https://SECRET:SECRET@go.corp.test/SECRET|direct\nGOPRIVATE=SECRET.test\nGOFLAGS=SECRET\n",
+            ),
             (
                 "me/.npmrc",
                 "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\n",
@@ -88,7 +95,7 @@ mod tests {
         assert_eq!(found.len(), GROUP.checks.len(), "each of them has read something");
         let all = format!("{found:?}");
         assert!(!all.contains("SECRET"), "{all}");
-        for server in ["npm.corp.test", "pypi.corp.test", "mvn.corp.test", "gradle.corp.test"] {
+        for server in ["npm.corp.test", "pypi.corp.test", "mvn.corp.test", "gradle.corp.test", "go.corp.test"] {
             assert!(all.contains(server), "{server}: {all}");
         }
     }

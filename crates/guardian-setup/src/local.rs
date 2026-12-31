@@ -111,6 +111,18 @@ pub(crate) fn rules(shell: &str) -> Vec<Rule> {
             lines: |folder, address| certificates(folder, address).map(|file| format!("cainfo = \"{file}\"")).into_iter().collect(),
             ..rule
         },
+        // The file that `go env -w` writes, which editors and terminals read alike. Without HTTPS only: `go` trusts what
+        // macOS trusts and takes no list of its own, so it cannot tell that a server with our certificate is ours.
+        Rule {
+            name: "Go",
+            signs: &["go", "Library/Application Support/go", "Library/Caches/go-build"],
+            file: "Library/Application Support/go/env",
+            unmarked: &["GOPROXY="],
+            conflicts: &["GOPROXY"],
+            others: &[".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"],
+            lines: |_, address| address.starts_with("http:").then(|| format!("GOPROXY={address}/_go")).into_iter().collect(),
+            ..rule
+        },
         // These tools send also requests for this Mac to a proxy that is set, which cannot reach our server.
         Rule {
             name: "Proxy exception for this Mac",
@@ -230,6 +242,25 @@ mod tests {
         for file in [".npmrc", PIP, ".cargo/config.toml"] {
             assert!(!dir.path().join(file).exists(), "{file}");
         }
+    }
+
+    #[test]
+    fn go_is_sent_to_the_server_only_without_https() {
+        const ENV: &str = "Library/Application Support/go/env";
+        let dir = home(&[(ENV, "GOFLAGS=-mod=mod\n")]);
+        set_up(dir.path(), TLS);
+        assert_eq!(read(dir.path(), ENV), "GOFLAGS=-mod=mod\n", "go cannot tell that our server is ours");
+        set_up(dir.path(), PLAIN);
+        assert_eq!(set(dir.path(), ENV), ["GOFLAGS=-mod=mod", "GOPROXY=http://127.0.0.1:31999/_go"]);
+        set_up(dir.path(), TLS);
+        assert_eq!(read(dir.path(), ENV), "GOFLAGS=-mod=mod\n");
+        set_up(dir.path(), PLAIN);
+        leave(dir.path(), PLAIN).unwrap();
+        assert_eq!(read(dir.path(), ENV), "GOFLAGS=-mod=mod\n");
+
+        let own = home(&[(ENV, "GOPROXY=https://goproxy.acme.test\n")]);
+        let tools = check(own.path(), "/bin/zsh", Path::new(crate::FOLDER), PLAIN).unwrap();
+        assert!(matches!(tools.iter().find(|t| t.name == "Go").unwrap().state, State::Conflict(_)), "{tools:?}");
     }
 
     #[test]

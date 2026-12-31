@@ -1,0 +1,16 @@
+module example.com/a
+
+go 1.25
+
+require "a.io/q" v1.0.0
+
+require (
+	github.com/BurntSushi/toml v1.4.0 // indirect
+	a.io/b/v2 v2.0.0
+)
+
+replace a.io/b/v2 v2.0.0 => ../b
+
+replace (
+	a.io/q => a.io/fork v1.0.1
+)
