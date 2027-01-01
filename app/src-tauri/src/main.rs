@@ -671,11 +671,13 @@ async fn report() -> Result<String> {
 /// The folders of the known projects that are still there.
 async fn project_folders() -> Vec<PathBuf> {
     // Without the service, the usual places are still worth a look.
-    let projects = service::ask(json!({ "command": "projects" })).await;
-    projects
-        .as_ref()
-        .ok()
-        .and_then(Value::as_array)
+    service::ask(json!({ "command": "projects" })).await.map(|answer| folders_in(&answer)).unwrap_or_default()
+}
+
+/// The folders of the projects in the service's answer, without the deleted ones.
+fn folders_in(answer: &Value) -> Vec<PathBuf> {
+    answer["projects"]
+        .as_array()
         .into_iter()
         .flatten()
         .filter(|p| p["gone"].is_null() || p["gone"] == false)
@@ -1123,6 +1125,12 @@ async fn login(on: bool) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_scans_get_the_folders_of_the_projects() {
+        let answer = json!({ "projects": [{ "path": "/work/a", "gone": false }, { "path": "/work/deleted", "gone": true }, { "path": "not/a/folder" }] });
+        assert_eq!(folders_in(&answer), [PathBuf::from("/work/a")]);
+    }
 
     #[test]
     fn a_held_download_is_told_about_once() {
