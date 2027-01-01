@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8">
     <title>The Guardian Shield app · Guardian Shield</title>
-    <meta name="description" content="A tour of the Guardian Shield app: overview, approvals, packages, this Mac and the menu bar window.">
-    <meta property="og:title" content="The Guardian Shield app"><meta property="og:description" content="A tour of the Guardian Shield app: overview, approvals, packages, this Mac and the menu bar window.">
+    <meta name="description" content="A tour of the Guardian Shield app: overview, news, approvals, projects, packages, this Mac, secrets, GitHub, agents, settings and the menu bar window.">
+    <meta property="og:title" content="The Guardian Shield app"><meta property="og:description" content="A tour of the Guardian Shield app: overview, news, approvals, projects, packages, this Mac, secrets, GitHub, agents, settings and the menu bar window.">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <link rel="icon" type="image/png" href="icon-light.png">
@@ -27,29 +27,51 @@
         <article>
 <h1>The app</h1>
 <p class="lead">Say what happened, and what to do next, in plain words.</p>
-<p>The app lives in the menu bar and opens a window. Screens, from the sidebar: Overview, News, Approvals, Projects, Packages, Look up, This Mac, Secrets, GitHub, Agents, Statistics and Settings. All pictures here show made-up data from the preview build.</p>
+<p>The app lives in the menu bar and opens a window. The sidebar starts with what happens and what needs you (Overview, News, Approvals), then your code (Projects, Packages, Look up), this Mac (This Mac, Secrets, GitHub, Agents), and Statistics and Settings. All pictures here show made-up data from the preview build.</p>
 
 <h2 id="overview">Overview</h2>
-<p>One lane per ecosystem for the last 24 hours. Grey bars passed, amber ones had to wait, red ones were blocked. On the right is what needs you.</p>
+<p>One lane per ecosystem for the last 24 hours. Grey bars passed, amber ones had to wait, red ones were blocked. On the right is what needs you, and what was reported this week for your ecosystems.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/overview-dark.png"><img src="art/overview-light.png" loading="lazy" width="2560" height="1640" alt="Overview screen"></picture><figcaption>Overview</figcaption></figure>
 
+<h2 id="news">News</h2>
+<p>What was reported in the last 7 days, a day at a time. <b>For you</b> comes first: problems in packages your projects use, and news that names a word of your list. Then packages with new problems, malicious packages, and what is being exploited in other software. Matching happens on your Mac.</p>
+<p>Two feeds add attacks and breaches, both <b>off until you turn them on</b>: <a href="https://pwn.watch">pwn.watch</a> (asked hourly) and <a href="https://haveibeenpwned.com">Have I Been Pwned</a> (once a day, leaked accounts of services). Under <b>Alerts and feeds</b> you say what to be notified about: words such as a product or service, and the lowest rating for your list and for everything else. Problems in your own packages and malware are told as before. If macOS does not let the app notify you, it says so and helps you turn it on.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/news-dark.png"><img src="art/news-light.png" loading="lazy" width="2560" height="1640" alt="The News screen: what concerns your projects, then what was reported today"></picture><figcaption>News</figcaption></figure>
+
 <h2 id="approvals">Approvals</h2>
-<p>Versions that wait, with how long. <b>Allow this version</b> is the main button. <b>Allow once</b> lets one install through and leaves no rule behind. You can also always trust a package or never allow it. A version that was refused for a critical problem (or a high one, if you block those) is listed here too, and can be allowed the same way. The age line, from just published to 7 days, appears wherever a package waits.</p>
+<p>Versions that wait, with how long. <b>Allow this version</b> is the main button. <b>Allow once</b> lets one install through and leaves no rule behind. You can also always trust a package or never allow it. A version that was refused for a critical problem (or a high one, if you block those) is listed here too, and can be allowed the same way. The age line, from just published to 7 days, appears wherever a package waits. With <a href="how-it-works.html#allow">Ask before refusing</a>, a download is held while you answer.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/approvals-dark.png"><img src="art/approvals-light.png" loading="lazy" width="2560" height="1640" alt="Approvals screen with the details of one package that waits"></picture><figcaption>Approvals</figcaption></figure>
 
+<h2 id="projects">Projects</h2>
+<p>Which project uses what, and what to fix first, worktrees and scratch folders under the project they belong to. Give a project a name of its own, or say that it belongs to another one. Existing projects can be imported, so that you do not wait for their next install.</p>
+
 <h2 id="packages">Packages</h2>
-<p>Everything your projects have used, checked against new reports. Filter by project, ecosystem or state, and open a package for its details, the version that fixes a problem, and the projects that use it. A problem that several reports are about, such as a GHSA and a PYSEC record with the same CVE number, is shown once: with the highest rating among them, as malware if one of them says so, and with a fixed version that none of them objects to. You can mark a problem as not relevant for one project, which covers all of its reports. A project you are done with can be archived under Projects. Its packages then stay out of this list unless you pick all projects or that one, and only known malware in it is still reported.</p>
+<p>Everything your projects have used, checked against new reports. Filter by project, ecosystem or state, and open a package for its details, the version that fixes a problem, and the projects that use it. A problem that several reports are about, such as a GHSA and a PYSEC record with the same CVE number, is shown once: with the highest rating among them, as malware if one of them says so, and with a fixed version that none of them objects to. You can mark a problem as not relevant for one project, which covers all of its reports. A project you are done with can be archived under Projects. Its packages then stay out of this list unless you pick all projects or that one, and only known malware in it is still reported. Problems on CISA's list of what attackers use right now are marked <b>Exploited</b> and come first.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/packages-dark.png"><img src="art/packages-light.png" loading="lazy" width="2560" height="1640" alt="Packages screen"></picture><figcaption>Packages</figcaption></figure>
+
+<h2 id="lookup">Look up</h2>
+<p>Look up a package, a CVE number or words before you use something. The search runs on your Mac, so nobody learns what you look for. No report means that nothing is known, not that a package is safe.</p>
 
 <h2 id="mac">This Mac</h2>
 <p>How well macOS and your package managers are set up: administrator rights, disk encryption, certificates, registry settings, and the versions of tools. Each finding says why it matters and what to do, with the exact command. <b>Apply fix</b> previews a change to a tool's settings and asks before it writes.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/this-mac-dark.png"><img src="art/this-mac-light.png" loading="lazy" width="2560" height="1640" alt="This Mac screen with checks and steps"></picture><figcaption>This Mac</figcaption></figure>
 
+<h2 id="secrets">Secrets</h2>
+<p>Secrets in files and in your conversations with AI agents, and the check before commits. <a href="secrets.html">More</a>.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/secrets-dark.png"><img src="art/secrets-light.png" loading="lazy" width="2560" height="1640" alt="The Secrets screen with secrets found in files and the steps to move one into a password manager"></picture><figcaption>Secrets</figcaption></figure>
+
 <h2 id="github">GitHub</h2>
 <p>How well the repositories you own are set up. Pick some or all of them; each shows what to change, with the page on GitHub and a command to copy. <a href="github.html">More</a>.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="art/github-dark.png"><img src="art/github-light.png" loading="lazy" width="2560" height="1640" alt="The GitHub screen with repositories and what to change in one of them"></picture><figcaption>GitHub</figcaption></figure>
+
+<h2 id="agents">Agents</h2>
+<p>Which coding agents know how to work with Guardian Shield, and how to connect one over MCP. <a href="agents.html">More</a>.</p>
 
 <h2 id="claude">Send to Claude</h2>
 <p>Findings of This Mac and GitHub, and packages with problems, have a button that writes the task to a temporary file and opens Claude Code with a line that names it. Nothing is sent until you press Return. It opens in the terminal that Claude Code was last used in, or in Rex if you choose that on the Agents screen.</p>
+
+<h2 id="settings">Statistics and Settings</h2>
+<p>Statistics shows what was checked over 7 days, 30 days or a year. Settings has the waiting time, Ask before refusing, whether critical and high problems are blocked, HTTPS, signed packages, <a href="how-it-works.html#mode">how downloads are checked</a>, what you allowed, how you confirm (Touch ID, password or a PIN), the history and removal.</p>
 
 <h2 id="menu">Menu bar window</h2>
 <p>It asks about one package at a time, and says when a download was blocked. A second click on the icon closes it. A shield with a tower means protection is on, with a dot a package waits for an answer, with pause bars the wait is paused, and an empty shield struck through means protection is off or the service is not running.</p>
@@ -60,7 +82,7 @@
       </main>
       <aside class="toc">
         <h3>On this page</h3>
-        <ul><li><a href="#overview">Overview</a></li><li><a href="#approvals">Approvals</a></li><li><a href="#packages">Packages</a></li><li><a href="#mac">This Mac</a></li><li><a href="#github">GitHub</a></li><li><a href="#claude">Send to Claude</a></li><li><a href="#menu">Menu bar window</a></li></ul>
+        <ul><li><a href="#overview">Overview</a></li><li><a href="#news">News</a></li><li><a href="#approvals">Approvals</a></li><li><a href="#projects">Projects</a></li><li><a href="#packages">Packages</a></li><li><a href="#lookup">Look up</a></li><li><a href="#mac">This Mac</a></li><li><a href="#secrets">Secrets</a></li><li><a href="#github">GitHub</a></li><li><a href="#agents">Agents</a></li><li><a href="#claude">Send to Claude</a></li><li><a href="#settings">Settings</a></li><li><a href="#menu">Menu bar window</a></li></ul>
         <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
       </aside>
     </div>

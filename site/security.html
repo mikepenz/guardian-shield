@@ -27,7 +27,7 @@
         <article>
 <h1>Security</h1>
 <p class="lead">What it protects, what you trust when you install it, and where it stops.</p>
-<p>Guardian Shield installs a service that runs as root and a certificate that your Mac trusts. That is a lot of trust for a tool that is new, and not independently audited. This page is a summary. The <a href="https://github.com/mikepenz/guardian-shield/blob/main/docs/threat-model.md">full threat model</a> names the code that does each thing and was written from what the code did on 2026-12-24.</p>
+<p>Guardian Shield installs a service that runs as root and a certificate that your Mac trusts. That is a lot of trust for a tool that is new, and not independently audited. This page is a summary. The <a href="https://github.com/mikepenz/guardian-shield/blob/main/docs/threat-model.md">full threat model</a> names the code that does each thing and names what is not covered for each ecosystem.</p>
 
 <h2 id="protects">What it protects against</h2>
 <table>
@@ -44,6 +44,7 @@
 <li>It stands for package registries and nothing else. The service makes a root, signs ten certificates (one for each year ahead) for exactly the registry hosts, and <b>never writes the key of the root to disk</b>.</li>
 <li>So even someone who has all the files cannot make a certificate for another site. The keys of the ten are readable by root only, and only impersonate the registry hosts to your Mac.</li>
 <li>Removal takes back the trust and deletes the certificate and the keys.</li>
+<li>You can <a href="how-it-works.html#mode">do without a trusted certificate</a>, with limits.</li>
 </ul>
 
 <h2 id="agents">Agents and other programs</h2>
@@ -61,6 +62,9 @@
 <tr><td>The registry hosts and your mirrors</td><td>Your tools download, and the service fetches listings for dates and checksums.</td></tr>
 <tr><td><code>osv-vulnerabilities.storage.googleapis.com</code></td><td>Public advisory data, hourly by default. No package names of yours.</td></tr>
 <tr><td><code>formulae.brew.sh</code></td><td>Once a day, only on a Mac that uses Homebrew.</td></tr>
+<tr><td><code>www.cisa.gov</code></td><td>Once a day, the public list of exploited problems.</td></tr>
+<tr><td><code>pwn.watch</code>, <code>haveibeenpwned.com</code></td><td>Only with their news feed turned on. They learn your IP address and that you fetch their public list.</td></tr>
+<tr><td><code>api.github.com</code></td><td>Only when you ask for the GitHub audit, through your own <code>gh</code>.</td></tr>
 <tr><td><code>keys.openpgp.org</code>, <code>keyserver.ubuntu.com</code></td><td>Only with "Only signed packages" on for Maven.</td></tr>
 </table>
 <p>Everything that Guardian Shield stores is in <code>/Library/GuardianShield</code> (root only), the system keychain (mirror logins) and your home folder (app settings and log).</p>
@@ -70,9 +74,9 @@
 <li>Only the listed hosts and the repositories you added are checked. Other virtual machines than Apple's containers are not.</li>
 <li>A mirror you set up is trusted completely.</li>
 <li>Connections are recognized by the name a program asks macOS for. A program that connects straight to an address can reach a registry unchecked.</li>
-<li>Builds are signed with the key of whoever builds them. Whoever holds that key can make programs that the service accepts. Nothing is notarized and there is no release pipeline yet.</li>
+<li>Whoever holds the signing key of the author can make programs that the service accepts. Releases are built, notarized and attested by a <a href="install.html#verify">public workflow</a>, but cannot be repeated byte for byte.</li>
 </ul>
-<p>Found a problem? Please <a href="https://github.com/mikepenz/guardian-shield/issues">open an issue</a>. For a vulnerability, describe the effect and leave out the steps until there is a fix.</p>
+<p>Found a vulnerability? <a href="https://github.com/mikepenz/guardian-shield/security/advisories/new">Report it privately on GitHub</a>, not in a public issue. For other problems, <a href="https://github.com/mikepenz/guardian-shield/issues">open an issue</a>.</p>
 <div class="pager"><a href="secrets.html">← Secrets</a><span></span></div>
           <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
         </article>

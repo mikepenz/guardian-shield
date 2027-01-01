@@ -17,12 +17,15 @@ OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "site" / "art"
 CHROME = os.environ.get("CHROME") or next(
     (p for p in ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", shutil.which("google-chrome") or "", shutil.which("chromium") or ""] if p and os.path.exists(p)), None)
 
-# name, address inside the preview, window size in points
+# name, address inside the preview, window size in points, and the buttons to press first (by how their words start)
 SHOTS = [
     ("overview", "#overview", (1280, 820)),
     ("approvals", "#approvals", (1280, 820)),
     ("packages", "#packages", (1280, 820)),
     ("this-mac", "#mac", (1280, 820)),
+    ("news", "#news", (1280, 820)),
+    ("secrets", "#secrets", (1280, 820), "Look for secrets"),
+    ("github", "#github", (1280, 820), "List my repositories", "Select all", "Check "),
     ("menu-bar", "#menu", (380, 340)),
 ]
 SCHEMES = ["light", "dark"]
@@ -93,13 +96,19 @@ def main():
             except OSError: time.sleep(0.1)
         ws = Socket(next(p for p in pages if p["type"] == "page")["webSocketDebuggerUrl"])
         ws.call("Page.enable")
-        for name, address, (w, h) in SHOTS:
+        for name, address, (w, h), *presses in SHOTS:
             for scheme in SCHEMES:
                 ws.call("Emulation.setDeviceMetricsOverride", width=w, height=h, deviceScaleFactor=2, mobile=False)
                 ws.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-color-scheme", "value": scheme}, {"name": "prefers-reduced-motion", "value": "reduce"}])
                 ws.call("Page.navigate", url="about:blank")
+                ws.call("Storage.clearDataForOrigin", origin=base.rstrip("/"), storageTypes="local_storage")  # each picture starts as a new app
                 ws.call("Page.navigate", url=f"{base}{address}")
                 time.sleep(1.5)  # the sample data answers at once, but fonts and the first paint need a moment
+                for words in presses:
+                    pressed = ws.call("Runtime.evaluate", returnByValue=True, expression=
+                        f"(() => {{ const b = [...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith({json.dumps(words)})); b?.click(); return !!b; }})()")
+                    if not pressed["result"]["value"]: sys.exit(f"{name}: no button starts with {words!r}")
+                    time.sleep(2.5)  # the sample answers come one after another
                 png = ws.call("Page.captureScreenshot", format="png")["data"]
                 target = OUT / f"{name}-{scheme}.png"
                 target.write_bytes(base64.b64decode(png))

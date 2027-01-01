@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8">
     <title>Guardian Shield: check package downloads on your Mac</title>
-    <meta name="description" content="Guardian Shield is a local proxy for macOS that makes new package versions wait, refuses known malware and compares checksums for npm, PyPI, Cargo, Gradle, Maven and Homebrew.">
-    <meta property="og:title" content="Guardian Shield: check package downloads on your Mac"><meta property="og:description" content="Guardian Shield is a local proxy for macOS that makes new package versions wait, refuses known malware and compares checksums for npm, PyPI, Cargo, Gradle, Maven and Homebrew.">
+    <meta name="description" content="Guardian Shield is a local proxy for macOS that makes new package versions wait and refuses known malware, for npm, PyPI, Cargo, Gradle, Maven, Go, NuGet and more. It also finds secrets and reports known problems in what you use.">
+    <meta property="og:title" content="Guardian Shield: check package downloads on your Mac"><meta property="og:description" content="Guardian Shield is a local proxy for macOS that makes new package versions wait and refuses known malware, for npm, PyPI, Cargo, Gradle, Maven, Go, NuGet and more. It also finds secrets and reports known problems in what you use.">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <link rel="icon" type="image/png" href="icon-light.png">
@@ -31,13 +31,13 @@
 <figure>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="art/hero-dark.svg">
-    <img src="art/hero-light.svg" width="1200" height="420" alt="Package downloads from npm, PyPI, Cargo, Gradle and Homebrew pass through Guardian Shield on your Mac. A version comes through checked, waits until it is old enough, or is blocked as malware.">
+    <img src="art/hero-light.svg" width="1200" height="420" alt="Package downloads from npm, PyPI, Cargo, Gradle, Homebrew, Go, NuGet and more pass through Guardian Shield on your Mac. A version comes through checked, waits until it is old enough, or is blocked as malware.">
   </picture>
 </figure>
 
-<p>Malicious package versions are usually reported within days: a maintainer account is taken over, a bad version is published, and a report follows. Guardian Shield makes your tools wait for that report. A version younger than 7 days (you can change that) is refused until it is old enough, or until you allow it. A version that a public advisory lists as malware is refused, and no approval overrides that.</p>
+<p>Malicious package versions are usually reported within days: a maintainer account is taken over, a bad version is published, and a report follows. Guardian Shield makes your tools wait for that report. A version younger than 7 days (you can change that) is refused until it is old enough, or until you allow it. A version that a public advisory lists as malware is refused, and no approval overrides that. It covers npm, PyPI, Cargo, Maven and Gradle, Go, NuGet, Dart, R, Elixir and Erlang, Haskell, PHP, Homebrew, RubyGems and Swift, each <a href="how-it-works.html#ecosystems">as far as it can</a>.</p>
 
-<div class="note"><b>Early software.</b> Version 0.0.1, macOS only. It runs a service as root and installs a certificate that your Mac trusts. Read the <a href="security.html">security page</a> before you install it.</div>
+<div class="note"><b>Early software.</b> macOS only, and not independently audited. It runs a service as root and installs a certificate that your Mac trusts. Read the <a href="security.html">security page</a> before you install it.</div>
 
 <h2 id="quickstart">Quickstart</h2>
 <p><b>1. Install the app</b> (macOS 15 or later, Apple silicon). With <a href="https://brew.sh">Homebrew</a>:</p>
@@ -50,21 +50,30 @@
 
 <figure class="shot"><a href="app.html"><picture><source media="(prefers-color-scheme: dark)" srcset="art/overview-dark.png"><img src="art/overview-light.png" loading="lazy" width="2560" height="1640" alt="The Overview screen: downloads of the last 24 hours by ecosystem, with the ones that had to wait or were blocked marked, and a list of what needs you"></picture></a><figcaption>The app with made-up data. The pictures on this site are made by <code>scripts/screenshots.sh</code>.</figcaption></figure>
 
+<h2 id="more">More than a proxy</h2>
+<ul>
+<li><a href="app.html#packages">Known problems</a> in everything your projects use, with the version that fixes each. Those that attackers use right now come first.</li>
+<li><a href="app.html#news">News</a> about attacks: what was reported in the last 7 days, and alerts for what you pick.</li>
+<li><a href="secrets.html">Secrets</a> in files and in conversations with AI agents, and a check before commits.</li>
+<li><a href="app.html#mac">Your Mac</a> and your <a href="github.html">GitHub repositories</a>: how they are set up, and what to change.</li>
+</ul>
+
 <h2 id="next">Where next</h2>
 <ul class="cards">
   <li><a href="install.html"><b>Install</b><span>Homebrew, download and check, first run, updating, removal.</span></a></li>
   <li><a href="how-it-works.html"><b>How it works</b><span>What is checked, and the parts that do it.</span></a></li>
-  <li><a href="app.html"><b>The app</b><span>Approvals, packages and the menu bar window.</span></a></li>
+  <li><a href="app.html"><b>The app</b><span>Every screen, from approvals to news and the menu bar window.</span></a></li>
   <li><a href="commands.html"><b>Commands</b><span>The <code>guardian</code> command line tool.</span></a></li>
   <li><a href="agents.html"><b>Coding agents</b><span>MCP server and skill. Agents can ask, never approve.</span></a></li>
-  <li><a href="secrets.html"><b>Secrets</b><span>Find them in files, stop them before a commit.</span></a></li>
+  <li><a href="secrets.html"><b>Secrets</b><span>Find them in files and agent conversations, stop them before a commit.</span></a></li>
+  <li><a href="github.html"><b>GitHub audit</b><span>How well your repositories are set up.</span></a></li>
 </ul>
           <p class="foot"><a href="https://mikepenz.dev">Mike Penz</a> · <a href="https://blog.mikepenz.dev">Blog</a> · <a href="https://mikepenz.dev/privacy.html">Privacy</a> · <a href="https://mikepenz.dev/terms.html">Terms &amp; Legal Notice</a> · AGPL-3.0</p>
         </article>
       </main>
       <aside class="toc">
         <h3>On this page</h3>
-        <ul><li><a href="#quickstart">Quickstart</a></li><li><a href="#next">Where next</a></li></ul>
+        <ul><li><a href="#quickstart">Quickstart</a></li><li><a href="#more">More than a proxy</a></li><li><a href="#next">Where next</a></li></ul>
         <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
       </aside>
     </div>

@@ -12,7 +12,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/art/hero-dark.svg">
-    <img src="site/art/hero-light.svg" width="860" alt="Package downloads from npm, PyPI, Cargo, Gradle and Homebrew pass through Guardian Shield on your Mac. A version comes through checked, waits until it is old enough, or is blocked as malware.">
+    <img src="site/art/hero-light.svg" width="860" alt="Package downloads from npm, PyPI, Cargo, Gradle, Homebrew, Go, NuGet and more pass through Guardian Shield on your Mac. A version comes through checked, waits until it is old enough, or is blocked as malware.">
   </picture>
 </p>
 
@@ -26,16 +26,19 @@
 | | |
 | --- | --- |
 | ⏳ **New versions wait** | A package version younger than 7 days (you choose) is refused until it is old enough, or until you allow it. |
-| 🛑 **Known malware is refused** | Versions that a public advisory lists as malware never get through. No approval overrides it. |
+| 🛑 **Known malware is refused** | Versions that a public advisory lists as malware never get through. No approval overrides it. Versions with a critical problem are refused too, unless you turn that off. |
 | 🔐 **Files are compared** | Checksums for npm, PyPI and crates.io, and signatures for npm, before a file reaches your tool. |
 | 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Go, NuGet, Dart, R, Elixir and Erlang, Haskell, PHP, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
+| 🚨 **Known problems, exploited first** | Everything your projects use is checked against new reports, with the version that fixes each. What attackers use right now comes first. |
+| 📰 **News about attacks** | What was reported in the last 7 days about your packages. Feeds of attacks and breaches, and alerts for words you pick, are optional. |
 | 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |
-| 🔑 **Secrets stay out of commits** | Optional check before a Git commit for tokens and private keys of many services. It also stops new versions and container images that are not pinned. |
+| 🔑 **Secrets** | Finds them in settings files and in your conversations with AI agents, and can remove them from the conversations. An optional check stops a commit with a token or private key, or with a version or container image that is not pinned. |
+| 💻 **Your Mac** | Checks how macOS and your package managers are set up, and says what to change. |
 | 🐙 **Your GitHub repositories** | Optional, read-only check of Actions, branch rules, release tags, secret scanning and workflows with your own `gh`, with what to change. |
 | 🔎 **Releases you can check** | One public workflow builds, signs and notarizes every release, and the Homebrew cask is only updated after the same checks. Each file has a signed build attestation, and the repository is graded in public by the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield). [How to verify](docs/releasing.md#verify-a-release). |
 
 > [!WARNING]
-> **Early software, version 0.0.1.** It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
+> **Early software.** It runs a service as root and installs a certificate that your Mac trusts, for the package registry hosts only. It has not been audited by anyone else. Read the [threat model](docs/threat-model.md) before you install it.
 
 ## Quickstart
 
@@ -104,6 +107,33 @@ All pictures are made from the preview build of the app, with made-up data, by [
 
 <p align="center">
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/art/news-dark.png">
+    <img src="site/art/news-light.png" width="860" alt="News: what concerns your projects, then what was reported in the last days">
+  </picture>
+  <br>
+  <sub><b>News.</b> What concerns you first, then what else was reported.</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/art/secrets-dark.png">
+    <img src="site/art/secrets-light.png" width="860" alt="Secrets: secrets found in files, with the steps to move one into a password manager">
+  </picture>
+  <br>
+  <sub><b>Secrets.</b> Where each one is, never what it is, and how to move it out of the file.</sub>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/art/github-dark.png">
+    <img src="site/art/github-light.png" width="860" alt="GitHub: repositories with what is not safe and the command that changes it">
+  </picture>
+  <br>
+  <sub><b>GitHub.</b> Which of your repositories are open, and what to change.</sub>
+</p>
+
+<p align="center">
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/art/menu-bar-dark.png">
     <img src="site/art/menu-bar-light.png" width="380" alt="The menu bar window asks about one package that waits">
   </picture>
@@ -118,7 +148,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | Topic | Where |
 | --- | --- |
 | Install (Homebrew, download), check a download, first run, removal | [Install](https://mikepenz.github.io/guardian-shield/install.html) |
-| What is checked, and how | [How it works](https://mikepenz.github.io/guardian-shield/how-it-works.html) |
+| What is checked, and how, also without a certificate that macOS trusts | [How it works](https://mikepenz.github.io/guardian-shield/how-it-works.html) |
 | Every screen of the app | [The app](https://mikepenz.github.io/guardian-shield/app.html) |
 | The `guardian` command | [Commands](https://mikepenz.github.io/guardian-shield/commands.html) |
 | Coding agents, MCP, the skill | [Agent setup](https://mikepenz.github.io/guardian-shield/agents.html) |
@@ -153,6 +183,7 @@ scripts/cargo clippy --workspace
 cargo +nightly fuzz run listings     # or openpgp, project_files, secrets, github; needs cargo-fuzz
 cargo fmt                           # CI fails on code that is not formatted (run it in app/src-tauri too)
 scripts/check-version.sh            # the version is the same in every file that has one
+scripts/bench.sh                    # benchmarks, see docs/benchmarks.md
 scripts/screenshots.sh              # preview build in a container, then the screenshots in site/art
 python3 -I scripts/hero.py          # the banner, light and dark, in site/art
 ```
