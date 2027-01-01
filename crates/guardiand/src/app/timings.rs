@@ -63,6 +63,17 @@ fn timings() {
         })
         .collect();
     store.update_advisories(&records).unwrap();
+    // A busy week: some thousand reports and some thousand malicious packages.
+    let recent: Vec<Parsed> = records
+        .into_iter()
+        .step_by(50)
+        .map(|mut r| {
+            let day = store.day(now, rng.below(6) as i64).unwrap();
+            r.entries[0].advisory.published = day;
+            r
+        })
+        .collect();
+    store.update_advisories(&recent).unwrap();
 
     // 120 project folders that exist, as they do on a Mac. Some are worktrees, some are scratch folders.
     let projects: Vec<String> = (0..120)
@@ -164,6 +175,8 @@ fn timings() {
                 .unwrap()
         )
     });
+    let since = store.day(now, 6).unwrap();
+    time("  published_since", || drop(store.published_since(&since).unwrap()));
     time("  judged (findings and what hides them)", || drop(judged(store, None).unwrap()));
     time("  find_owners", || find_owners(store).unwrap());
     time("  tidy", || tidy(store, now).unwrap());
@@ -213,6 +226,7 @@ fn timings() {
     time("projects", || drop(run(json!({ "command": "projects" }))));
     time("statistics, 30 days", || drop(run(json!({ "command": "statistics", "days": 30 }))));
     time("statistics, 365 days", || drop(run(json!({ "command": "statistics", "days": 365 }))));
+    time("feed, all ratings", || drop(run(json!({ "command": "feed", "all": true, "every": true }))));
     time("feed", || drop(run(json!({ "command": "feed" }))));
     time("advisories, all", || drop(run(json!({ "command": "advisories", "search": "" }))));
     time("advisories, search", || drop(run(json!({ "command": "advisories", "search": "package-12" }))));

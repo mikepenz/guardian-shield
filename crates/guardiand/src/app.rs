@@ -1951,6 +1951,24 @@ mod tests {
 
         let details = run(json!({ "command": "details", "ecosystem": "npm", "package": "a", "version": "" }));
         assert_eq!(details["reports"][0]["text"], "All of it");
+
+        // What was worked out from the reports is kept, but not past a change of them or of what is exploited.
+        let rows = || run(json!({ "command": "feed" }))["days"][0]["rows"].clone();
+        assert_eq!(rows(), rows());
+        store.update_advisories(&[record("GHSA-5", "npm", "a", "CRITICAL", &today)]).unwrap();
+        assert_eq!(rows().as_array().unwrap().len(), 2, "a report that just came");
+        let listed = guardian_registry::exploited::Exploited {
+            cve: "GHSA-3".into(),
+            added: today.clone(),
+            vendor: String::new(),
+            product: String::new(),
+            name: String::new(),
+        };
+        store.set_exploited(&[listed]).unwrap();
+        assert!(
+            rows().as_array().unwrap().iter().any(|r| r["package"] == "c" && r["exploited"] == true),
+            "a low one that is exploited now"
+        );
     }
 
     #[test]
