@@ -18,6 +18,7 @@ pub struct Tool {
     rotate: &'static str,
     removal: Option<(&'static str, &'static str)>,
     limit: u64,
+    signs_out: bool,
 }
 
 impl Tool {
@@ -29,7 +30,12 @@ impl Tool {
         instead: &'static [(&'static str, Option<&'static str>)],
         rotate: &'static str,
     ) -> Self {
-        Self { id, title, places, read, instead, rotate, removal: None, limit: files::MAX_SIZE }
+        Self { id, title, places, read, instead, rotate, removal: None, limit: files::MAX_SIZE, signs_out: false }
+    }
+    /// For a tool whose lines to copy under `instead` sign out or revoke.
+    pub const fn signing_out(mut self) -> Self {
+        self.signs_out = true;
+        self
     }
     /// For files that only grow.
     pub const fn large(mut self) -> Self {
@@ -84,7 +90,11 @@ impl Source for Tool {
     fn steps(&self, finding: &Finding, vault: Vault) -> Vec<Step> {
         let item = vault.item(&[self.id, finding.project(), &finding.key]);
         let mut steps = vec![vault.store(&item, &format!("the value of `{}`", finding.key))];
-        steps.extend(self.instead.iter().map(|&(text, copy)| Step { text: text.into(), copy: copy.map(Into::into) }));
+        steps.extend(self.instead.iter().map(|&(text, copy)| match copy {
+            Some(copy) if self.signs_out => Step::copy(text, copy).ending_access(),
+            Some(copy) => Step::copy(text, copy),
+            None => Step::say(text),
+        }));
         steps.push(Step::say(format!("Delete the secret from {}.", finding.file.display())));
         steps
     }

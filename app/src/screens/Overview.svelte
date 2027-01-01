@@ -38,7 +38,7 @@
     isOff() ? 'Packages download unchecked, malware included.'
       : d.status.port_taken ? 'Another program holds the port that your tools ask. It could hand them any package.'
       : d.status.paused_until ? `New versions come through until ${clock(d.status.paused_until)}. Known malware is still blocked.`
-      : d.malware.length ? 'They were downloaded before this was known. Look at them first.'
+      : d.malware.length ? `They were downloaded before this was known. ${d.revoke_warning ?? 'Look at them first.'}`
       : d.moved?.length ? 'A released version should never change. Look before you update.'
       : (total ? `${plural(total, 'download')} came through checked in the last 24 hours.` : 'No package was downloaded in the last 24 hours.')
         + (malware ? ` ${words(malware, 'malware download was', 'malware downloads were')} stopped.` : ''));

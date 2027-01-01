@@ -51,7 +51,7 @@ impl Source for Docker {
                 "In ~/.docker/config.json, set this at the top level, so Docker keeps logins in the keychain of macOS. Docker Desktop includes the helper it needs.",
                 "\"credsStore\": \"osxkeychain\"",
             ),
-            Step::copy("Log out, which removes the login from the file.", format!("docker logout{argument}")),
+            Step::copy("Log out, which removes the login from the file.", format!("docker logout{argument}")).ending_access(),
             match vault {
                 Vault::OnePassword => Step::copy(
                     "Log in again with the secret from the vault. Put your own user name in.",

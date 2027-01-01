@@ -443,7 +443,7 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
             "bad",
             a.clone(),
             format!("{} {} is malware", text(a, "package"), text(a, "version")),
-            "You downloaded it before this was known. See which projects use it.".into(),
+            "You downloaded it before this was known. Don’t revoke tokens or sign out until it is removed.".into(),
         ));
     }
     // Many at once say one thing: have a look.

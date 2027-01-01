@@ -85,6 +85,10 @@
 
 <div class="which"><Seg label="What to look at" value={part} options={[['files', 'In files'], ['conversations', 'Conversations'], ['commits', 'Commits']]} pick={(to) => (app.chosen = to === 'files' ? '' : to)} /></div>
 
+{#if app.data?.revoke_warning && !commits}
+  <div class="callout bad"><Icon name="stop" /><span class="m"><b>Malware was found.</b> {app.data.revoke_warning}</span></div>
+{/if}
+
 {#if offer && part === 'files'}
   <div class="callout">
     <span class="m"><b>Stop secrets before they are committed?</b> Commits that would add a token, a private key or a version that is not pinned are stopped on this Mac.</span>

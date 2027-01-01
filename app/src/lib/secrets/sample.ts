@@ -16,7 +16,7 @@ function steps(f: SecretFinding, vault: Vault): SecretStep[] {
     say(`In the ${one ? '1Password' : 'Proton Pass'} app, make a ${one ? 'Password' : 'login'} item named ${item} in your ${one ? 'Private' : 'Personal'} vault, and put the secret from the file into its password field. If your vault has another name, use that name in the references below.`),
     say('In the file, replace the value with a reference to the item.', `${/^\w+$/.test(f.key) ? f.key : 'TOKEN'}="${reference}"`),
     say('Start what needs the secret through the password manager.', one ? `op run --env-file="${name}" -- YOUR_COMMAND` : `pass-cli run --env-file "${name}" -- YOUR_COMMAND`),
-    say('Replace the secret, because it has been lying around in plain text. Where it was issued, make a new one, put it into the item and revoke the old one.'),
+    { ...say('Replace the secret, because it has been lying around in plain text. If this Mac may have run malware, remove that before you revoke anything. Where it was issued, make a new one, put it into the item and revoke the old one.'), ends_access: true },
   ];
 }
 

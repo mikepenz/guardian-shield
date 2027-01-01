@@ -733,6 +733,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "differing": differing(store, 0)?, "moved": moved(store, 0)?, "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
+        "revoke_warning": revoke::warning(store, findings.iter().any(|f| f.malware), now)?,
     }))
 }
 
@@ -1488,6 +1489,7 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
 
 mod alerts;
 mod feed;
+pub mod revoke;
 #[cfg(test)]
 mod same;
 #[cfg(test)]
@@ -2073,6 +2075,26 @@ mod tests {
         assert_eq!(found["exploited"].as_array().unwrap().len(), 1);
         assert_eq!(found["exploited"][0]["url"], "https://nvd.nist.gov/vuln/detail/CVE-2026-2000");
         assert_eq!(run(json!({ "command": "advisories", "search": "acme", "ecosystem": "npm" }))["exploited"], json!([]));
+    }
+
+    #[test]
+    fn the_revoke_warning_outlives_the_package_for_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let warned = |present, now| revoke::warning(&store, present, now).unwrap().is_some();
+        assert!(!warned(false, 10) && warned(true, 10), "a project still has it");
+        store.record(event("a", "1.0.0", "ok", None));
+        store.flush();
+        let report = |id: &str, at| {
+            let body = format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"npm","name":"a"}},"versions":["1.0.0"]}}]}}"#);
+            store.update_advisories(&[guardian_core::advisory::parse(body.as_bytes()).unwrap()]).unwrap();
+            store.find_alerts(at).unwrap();
+        };
+        report("GHSA-1", 10);
+        assert!(!warned(false, 10), "a vulnerability is no reason to wait");
+        report("MAL-1", 20);
+        assert!(warned(false, 20 + 30 * DAY - 1), "also once the package was removed");
+        assert!(!warned(false, 20 + 30 * DAY));
     }
 
     #[test]
