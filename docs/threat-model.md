@@ -126,7 +126,7 @@ While containers run, the service compares the packet filter with its rules ever
 ### A compromised build or update of Guardian Shield
 
 - **Stops it:** there is no automatic updater. Lockfiles pin dependencies, and the UI dependencies are installed in a container with install scripts off (`scripts/bundle.sh`). Where the service, the extension and the installer verify a program, they require the signature of one developer team.
-- **Remains:** whoever holds that team's signing key can make programs that are accepted. Rust dependencies run build scripts on the build machine. The build script does not notarize, and the repository has no release pipeline or reproducible build. The team ID is written into the code, so building with your own certificate means changing it.
+- **Remains:** whoever holds that team's signing key can make programs that are accepted. Rust dependencies run build scripts on the build machine. Releases are built, notarized and attested by a public workflow ([releasing.md](releasing.md)), but the build cannot be repeated byte for byte. The team ID is written into the code, so building with your own certificate means changing it.
 
 ## The local certificate
 
@@ -246,4 +246,4 @@ The code contains no telemetry, crash reporting or update check. These are the c
 
 ## How to report a vulnerability
 
-> **TODO:** add a private way to report vulnerabilities before this repository is public. Do not report them in public issues.
+Report it privately on GitHub, as [SECURITY.md](../SECURITY.md) says. Do not report vulnerabilities in public issues.

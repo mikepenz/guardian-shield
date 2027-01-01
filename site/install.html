@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8">
     <title>Install Guardian Shield · Guardian Shield</title>
-    <meta name="description" content="Requirements, building Guardian Shield from source, the first run, and how to remove it again.">
-    <meta property="og:title" content="Install Guardian Shield"><meta property="og:description" content="Requirements, building Guardian Shield from source, the first run, and how to remove it again.">
+    <meta name="description" content="Install Guardian Shield with Homebrew or a signed and notarized disk image, check the download, go through the first run, update, and remove it again. Or build it from source.">
+    <meta property="og:title" content="Install Guardian Shield"><meta property="og:description" content="Install Guardian Shield with Homebrew or a signed and notarized disk image, check the download, go through the first run, update, and remove it again. Or build it from source.">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <link rel="icon" type="image/png" href="icon-light.png">
@@ -71,7 +71,7 @@ scripts/bundle.sh</code></pre>
 <p>The app guides you through these steps. Everything changes only after you agree, and each step can be undone.</p>
 <ol>
 <li><b>Service.</b> Installs the background service. This asks for an administrator.</li>
-<li><b>Certificate.</b> macOS is told to trust a local certificate that is valid for the package registry hosts only, so your tools accept the checked connection. <a href="security.html#certificate">How it is made</a>.</li>
+<li><b>Certificate.</b> macOS is told to trust a local certificate that is valid for the package registry hosts only, so your tools accept the checked connection. <a href="security.html#certificate">How it is made</a>. Later you can <a href="how-it-works.html#mode">do without it</a>, with limits.</li>
 <li><b>Network extension.</b> macOS asks you to allow it in System Settings. It sends connections to the registries through the service.</li>
 <li><b>Tools.</b> Some tools keep their own list of certificates (Java, Node, Python and others). The app shows which ones do not accept the certificate yet and changes their settings once you press Apply, with a preview of each change first. For Java this includes the variable <code>JAVA_TOOL_OPTIONS</code>, so that also tests and tools with a Gradle home of their own accept the certificate. Every Java program then starts with a line "Picked up JAVA_TOOL_OPTIONS" on its error output.</li>
 </ol>

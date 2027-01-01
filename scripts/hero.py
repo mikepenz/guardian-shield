@@ -21,8 +21,8 @@ SERIF = "'New York', 'Playfair Display', Georgia, 'Times New Roman', serif"
 MONO = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
 
 def svg(c, name):
-    tools = ["npm", "PyPI", "Cargo", "Gradle", "Homebrew"]
-    layout = [(40, 232, 84), (132, 232, 84), (224, 232, 92), (40, 288, 100), (148, 288, 124)]
+    tools = ["npm", "PyPI", "Cargo", "Gradle", "Homebrew", "Go", "NuGet", "+ more"]
+    layout = [(40, 232, 84), (132, 232, 84), (224, 232, 92), (40, 288, 100), (148, 288, 124), (40, 344, 56), (104, 344, 84), (196, 344, 92)]
     chips = "".join(
         f'<g transform="translate({x},{y})"><rect width="{w}" height="44" rx="10" fill="{c["chip"]}" stroke="{c["line"]}"/>'
         f'<text x="{w // 2}" y="29" text-anchor="middle" font-family="{SANS}" font-size="20" font-weight="600" fill="{c["text"]}">{t}</text></g>'
@@ -40,7 +40,7 @@ def svg(c, name):
     arrow = lambda x1, y1, x2, y2: f'<path d="M{x1} {y1} L{x2} {y2}" stroke="{c["dim"]}" stroke-width="2.5" fill="none" marker-end="url(#a)"/>'
     return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-labelledby="t d">
 <title id="t">Guardian Shield</title>
-<desc id="d">Package downloads from npm, PyPI, Cargo, Gradle and Homebrew pass through Guardian Shield on your Mac. A version either comes through checked, waits until it is old enough, or is blocked as malware.</desc>
+<desc id="d">Package downloads from npm, PyPI, Cargo, Gradle, Homebrew, Go, NuGet and more pass through Guardian Shield on your Mac. A version either comes through checked, waits until it is old enough, or is blocked as malware.</desc>
 <defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="{c["dim"]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
 <rect width="1200" height="420" fill="{c["bg"]}"/>
 <image x="40" y="30" width="60" height="60" href="data:image/png;base64,{ICONS[name]}"/>\n<text x="116" y="82" font-family="{SERIF}" font-size="56" font-weight="700" fill="{c["text"]}">Guardian Shield</text>

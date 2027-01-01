@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8">
     <title>How Guardian Shield works · Guardian Shield</title>
-    <meta name="description" content="What Guardian Shield checks for each package ecosystem, and the service, extension, app and command line tool that do it.">
-    <meta property="og:title" content="How Guardian Shield works"><meta property="og:description" content="What Guardian Shield checks for each package ecosystem, and the service, extension, app and command line tool that do it.">
+    <meta name="description" content="What Guardian Shield checks for each package ecosystem, where its reports come from, how it works without a certificate that macOS trusts, and the parts that do it.">
+    <meta property="og:title" content="How Guardian Shield works"><meta property="og:description" content="What Guardian Shield checks for each package ecosystem, where its reports come from, how it works without a certificate that macOS trusts, and the parts that do it.">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <link rel="icon" type="image/png" href="icon-light.png">
@@ -32,7 +32,7 @@
 <p>A network extension hands connections to the known registry hosts to a service that runs as root. The service answers with a certificate that your Mac trusts for those hosts only, looks at the request, and either passes it on to the real registry or refuses it. Package managers need no setup beyond trusting that certificate.</p>
 <ul>
 <li>A version <b>younger than the waiting time</b> (7 days by default) is refused. A version without a known publish date is refused too.</li>
-<li>A version that a public advisory (<a href="https://osv.dev">OSV</a>) lists as <b>malware</b> is refused. No approval overrides this. A version with a critical vulnerability is refused as well, unless you turn that off, and one with a high one too if you turn that on. You can allow such a version, for good or for one install.</li>
+<li>A version that a public advisory (<a href="https://osv.dev">OSV</a>) lists as <b>malware</b> is refused. No approval overrides this. A version with a critical vulnerability is refused as well, unless you turn that off, and one with a high one too if you turn that on. You can allow such a version, for good or for one install. Go malware that the Go mirror has taken down is refused by name, not reported as missing.</li>
 <li><b>Checksums</b> of npm, PyPI and crates.io files are compared with the published ones. The end of the file is held back until it matches.</li>
 <li><b>Signatures</b> of npm packages are checked. For npm and Maven there is a setting to allow only signed packages.</li>
 <li>A package asked for over <code>http://</code> is refused, unless you turn that off or allow one server. Haskell tools start that way, so theirs is sent on to <code>https://</code> and checked there.</li>
@@ -56,6 +56,19 @@
 <tr><td>Containers</td><td>Networks of Apple's <code>container</code> are redirected to the service, with the certificate in new containers. Other virtual machines are not covered.</td></tr>
 </table>
 
+<h2 id="mode">Without a certificate that macOS trusts</h2>
+<p>If you do not want macOS to trust a certificate of ours, Settings, <b>How downloads are checked</b>, sends your tools to a server on this Mac instead. It covers npm, pip, Cargo, Maven and Gradle, and without HTTPS also Go. The app lists what stops working before you switch:</p>
+<ul>
+<li>Publishing is closed, since the server only hands out packages.</li>
+<li>Tools that are not set up for it cannot download until you let their kind go to the registry directly.</li>
+<li>Private npm packages need your login for the server's address, and fail without HTTPS.</li>
+<li>Repositories you added are not checked.</li>
+</ul>
+<p>Without HTTPS a tool cannot tell who answers: whatever gets the port while the service is gone can hand it any package. <a href="https://github.com/mikepenz/guardian-shield/blob/main/docs/mirror-mode.md">What was tested, and what is still missing</a>.</p>
+
+<h2 id="reports">Where the reports come from</h2>
+<p>Advisories come from <a href="https://osv.dev">OSV</a> and from Homebrew's own list, and are stored on your Mac. CISA's list of exploited problems says which of them attackers use right now. Your package names never leave your Mac for this.</p>
+
 <h2 id="parts">The parts</h2>
 <table>
 <tr><th>Part</th><th>Job</th></tr>
@@ -68,6 +81,7 @@
 
 <h2 id="allow">When a version waits</h2>
 <p>The package shows up under Approvals with its age. <b>Allow this version</b> is the narrowest choice, and it is removed by itself once the version is old enough. You can also trust a package so that its new versions never wait, block it for good, or pause the wait for 15 minutes. Malware can never be approved. Allowing needs a confirmation each time.</p>
+<p>With <b>Ask before refusing</b> (off as installed), a download that you could allow is kept open for 1, 5 or 15 minutes while a notification asks you. After your answer it is checked again from the start. Some tools give up sooner.</p>
 <p>Coding agents may <em>ask</em> for a version. The question appears in the app, and the agent is told to prefer an older version that works. <a href="agents.html">More</a>.</p>
 
 <h2 id="limits">What it does not do</h2>
@@ -84,7 +98,7 @@
       </main>
       <aside class="toc">
         <h3>On this page</h3>
-        <ul><li><a href="#flow">The flow</a></li><li><a href="#ecosystems">What is covered</a></li><li><a href="#parts">The parts</a></li><li><a href="#allow">When a version waits</a></li><li><a href="#limits">What it does not do</a></li></ul>
+        <ul><li><a href="#flow">The flow</a></li><li><a href="#ecosystems">What is covered</a></li><li><a href="#mode">Without a certificate</a></li><li><a href="#reports">Reports</a></li><li><a href="#parts">The parts</a></li><li><a href="#allow">When a version waits</a></li><li><a href="#limits">What it does not do</a></li></ul>
         <div class="more"><a href="https://github.com/mikepenz/guardian-shield">View on GitHub ↗</a></div>
       </aside>
     </div>
