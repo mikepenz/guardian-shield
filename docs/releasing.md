@@ -14,7 +14,9 @@ maintainer sets up once.
 | `release.yml` | a `v*` tag | builds, signs, notarizes, attests and publishes (below) |
 
 Every action in every workflow is pinned to a full commit SHA, the default token can only read, and each job asks for
-the least it needs. Dependabot opens the pull requests that move the pins, and waits 7 days after a new version.
+the least it needs. Renovate opens the pull requests that move the pins, with the
+[shared settings](https://github.com/mikepenz/convention/blob/develop/default.json) of the maintainer's projects: it
+waits 7 days after a new version, except for security fixes, and merges smaller updates itself once the checks pass.
 
 ## What a release does
 
