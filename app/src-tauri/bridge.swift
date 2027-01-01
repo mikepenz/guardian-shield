@@ -39,6 +39,8 @@ private struct Call {
         case "open": call(URL(string: argument).map(NSWorkspace.shared.open) ?? false)
         case "login": login(argument, call)
         case "choose-folder": chooseFolder(call)
+        // Shows what is in the folder. Opening it instead would start a folder that is an app.
+        case "show-folder": call(NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: argument), "the folder is not there")
         case "code": code(argument, call)
         case "dock-icon": dockIcon(call)
         default: call(false, "unknown command")
