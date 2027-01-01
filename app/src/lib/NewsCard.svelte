@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { ask, type Feed, type FeedRow } from './api';
+  import { ask, last, type Feed, type FeedRow } from './api';
   import { dayName } from './days';
   import Level from './Level.svelte';
   import { app, go } from './state.svelte';
   import { level, plural } from './text';
 
-  let data = $state<Feed | null>(null);
+  // The same question as News begins with, so each of them has the other's answer to show at once.
+  const question = { all: false, every: false };
+  let data = $state<Feed | null>(last<Feed>('feed', question));
   // An older service cannot tell, and then there is no card.
-  $effect(() => { void ask<Feed>('feed').then((a) => (data = a)).catch(() => {}); });
+  $effect(() => { void ask<Feed>('feed', question).then((a) => (data = a)).catch(() => {}); });
 
   const worst = (r: FeedRow) => (r.exploited ? 0 : r.severity === 'Critical' ? 1 : 2);
   const top = $derived((data?.days ?? []).flatMap((d) => d.rows.map((r) => ({ ...r, day: d.day }))).sort((a, b) => worst(a) - worst(b)).slice(0, 3));

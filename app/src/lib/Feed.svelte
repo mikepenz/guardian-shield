@@ -7,7 +7,7 @@
 </script>
 
 <script lang="ts">
-  import { ask, explain, type Feed, type FeedDay, type FeedRow, type NewsItem } from './api';
+  import { ask, explain, last, type Feed, type FeedDay, type FeedRow, type NewsItem } from './api';
   import { dayName, dayShort } from './days';
   import Exploited from './Exploited.svelte';
   import Icon from './Icon.svelte';
@@ -21,7 +21,7 @@
   /** What concerns this Mac before it is unfolded. */
   const FIRST = 5;
 
-  let data = $state<Feed | null>(null);
+  let data = $state<Feed | null>(last<Feed>('feed', { all, every }));
   let problem = $state('');
   /** What was unfolded, by the day and what of it. */
   let open = $state<Record<string, boolean>>({});
@@ -34,6 +34,9 @@
     const question = { all, every };
     void reports, found, news;
     let current = true;
+    // What was answered before is there at once, while it is worked out again.
+    const before = last<Feed>('feed', question);
+    if (before) data = before;
     void ask<Feed>('feed', question)
       .then((answer) => { if (current) { data = answer; problem = ''; } })
       .catch((e) => { if (current) problem = explain(e); });

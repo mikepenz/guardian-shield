@@ -1,9 +1,9 @@
 //! What was published lately: the reports of the last days, and the descriptions of them. Older descriptions are not
 //! kept, as all of them together are large.
 
-use super::{Result, Store};
+use super::{Result, Store, advisories};
 use crate::Advisory;
-use guardian_registry::exploited::Exploited;
+use guardian_registry::{Ecosystem, exploited::Exploited};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// The index holds only records that say when they were published.
@@ -48,6 +48,12 @@ impl Store {
             Ok((r.get(0)?, r.get(1)?, a))
         })?
         .collect()
+    }
+
+    /// What [`Store::advisories`] tells, for a report that asks about many packages: it does not take the connection that
+    /// downloads are decided on.
+    pub fn reported_advisories(&self, eco: &dyn Ecosystem, package: &str) -> Result<Vec<Advisory>> {
+        advisories(&self.reports.get(), eco.id(), package)
     }
 
     /// The description of a report, if it is new enough to be kept.

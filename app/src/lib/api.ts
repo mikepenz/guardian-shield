@@ -208,7 +208,7 @@ export async function call<T>(name: string, args: Record<string, unknown> = {}):
   return invoke<T>(name, args);
 }
 /** Questions that only read. What they answered last is shown when a screen is opened again, until the new answer is there. */
-const READS = new Set(['packages', 'projects', 'statistics', 'history']);
+const READS = new Set(['feed', 'packages', 'projects', 'statistics', 'history']);
 const seen = new Map<string, unknown>();
 const MOST_SEEN = 40;
 const keyOf = (command: string, args: Record<string, unknown>) => `${command} ${JSON.stringify(args)}`;

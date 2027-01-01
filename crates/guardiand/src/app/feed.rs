@@ -10,7 +10,11 @@ use guardian_core::{
 use guardian_proxy::Error;
 use guardian_registry::{ALL, Ecosystem, by_id, exploited, news, news::Kind};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    path::PathBuf,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 /// Today and the six days before.
 const BACK: i64 = 6;
@@ -26,6 +30,7 @@ pub struct Ask<'a> {
 }
 
 /// One package on one day.
+#[derive(Clone)]
 struct Row {
     eco: &'static dyn Ecosystem,
     package: String,
@@ -43,7 +48,7 @@ impl Row {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Day {
     rows: HashMap<(&'static str, String), Row>,
     /// Reports that are rated too low to be shown.
@@ -61,50 +66,16 @@ pub fn feed(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
         Some(one) => one == id,
         None => all || used.get(id).copied().unwrap_or_default(),
     };
-    let listed = store.exploited()?;
-
-    let mut days: BTreeMap<String, Day> = BTreeMap::new();
-    let mut packages: HashSet<(&'static str, String)> = HashSet::new();
-    for (eco, package, a) in store.published_since(&since)? {
-        let Some(eco) = by_id(&eco) else { continue };
-        if !wanted(eco.id()) {
-            continue;
-        }
-        if a.malware {
-            days.entry(a.published).or_default().malware.entry(eco.id()).or_default().push(package);
-        } else {
-            packages.insert((eco.id(), package));
-        }
-    }
-    for (id, package) in packages {
-        let Some(eco) = by_id(id) else { continue };
-        let records = store.advisories(eco, &package)?;
-        for p in problems(eco, &records, "") {
-            // Also older problems of the package are here. A malicious one is counted above.
-            if p.malware() || p.published() < since.as_str() {
-                continue;
-            }
-            let day = days.entry(p.published().to_owned()).or_default();
-            let row = row(eco, &package, &p, &listed);
-            if !ask.every && !row.exploited && row.severity < Severity::High {
-                day.hidden += 1;
-                continue;
-            }
-            match day.rows.entry((id, package.clone())) {
-                std::collections::hash_map::Entry::Vacant(free) => {
-                    free.insert(row);
-                }
-                std::collections::hash_map::Entry::Occupied(mut kept) => {
-                    let more = kept.get().more + 1;
-                    if row.urgency() > kept.get().urgency() {
-                        kept.insert(row);
-                    }
-                    kept.get_mut().more = more;
-                }
-            }
-        }
-    }
-
+    let from = From {
+        store: store.path().to_owned(),
+        // Read before the reports are, so that what changes meanwhile is seen the next time.
+        epoch: store.epoch(),
+        since: since.clone(),
+        wanted: ALL.iter().map(|e| e.id()).filter(|id| wanted(id)).collect(),
+        every: ask.every,
+        listed: store.exploited()?,
+    };
+    let mut days = (*reported(store, from)?).clone();
     // What the feeds brought belongs to no ecosystem either. What names a word of the list is shown whatever its rating,
     // as are leaked accounts, which have none.
     let rules = store.alert_rules()?;
@@ -173,6 +144,86 @@ pub fn feed(store: &Store, ask: &Ask, now: i64) -> Result<Value, Error> {
     }))
 }
 
+/// Everything that the reports of the last days are made into rows from.
+#[derive(PartialEq)]
+struct From {
+    store: PathBuf,
+    epoch: u64,
+    since: String,
+    wanted: Vec<&'static str>,
+    every: bool,
+    listed: HashSet<String>,
+}
+
+type Reported = Arc<BTreeMap<String, Day>>;
+
+/// One for each way to ask: my ecosystems or all, and high ratings or all.
+const KEPT: usize = 4;
+
+/// What the reports say, without what is used here or what a feed brought. It is most of the work and only changes with
+/// what it is made from, so it is kept until something of that changes. One asker at a time works it out.
+fn reported(store: &Store, from: From) -> Result<Reported, Error> {
+    static ANSWERS: LazyLock<Mutex<Vec<(From, Reported)>>> = LazyLock::new(Mutex::default);
+    let mut kept = ANSWERS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, days)) = kept.iter().find(|(made, _)| *made == from) {
+        return Ok(days.clone());
+    }
+    let days = Arc::new(read(store, &from)?);
+    // What was made of older reports is of no use anymore.
+    kept.retain(|(made, _)| made.store != from.store || (made.epoch, &made.since) == (from.epoch, &from.since));
+    if kept.len() >= KEPT {
+        kept.remove(0);
+    }
+    kept.push((from, days.clone()));
+    Ok(days)
+}
+
+fn read(store: &Store, from: &From) -> Result<BTreeMap<String, Day>, Error> {
+    let since = from.since.as_str();
+    let mut days: BTreeMap<String, Day> = BTreeMap::new();
+    let mut packages: HashSet<(&'static str, String)> = HashSet::new();
+    for (eco, package, a) in store.published_since(since)? {
+        let Some(eco) = by_id(&eco) else { continue };
+        if !from.wanted.contains(&eco.id()) {
+            continue;
+        }
+        if a.malware {
+            days.entry(a.published).or_default().malware.entry(eco.id()).or_default().push(package);
+        } else {
+            packages.insert((eco.id(), package));
+        }
+    }
+    for (id, package) in packages {
+        let Some(eco) = by_id(id) else { continue };
+        let records = store.reported_advisories(eco, &package)?;
+        for p in problems(eco, &records, "") {
+            // Also older problems of the package are here. A malicious one is counted above.
+            if p.malware() || p.published() < since {
+                continue;
+            }
+            let day = days.entry(p.published().to_owned()).or_default();
+            let row = row(eco, &package, &p, &from.listed);
+            if !from.every && !row.exploited && row.severity < Severity::High {
+                day.hidden += 1;
+                continue;
+            }
+            match day.rows.entry((id, package.clone())) {
+                std::collections::hash_map::Entry::Vacant(free) => {
+                    free.insert(row);
+                }
+                std::collections::hash_map::Entry::Occupied(mut kept) => {
+                    let more = kept.get().more + 1;
+                    if row.urgency() > kept.get().urgency() {
+                        kept.insert(row);
+                    }
+                    kept.get_mut().more = more;
+                }
+            }
+        }
+    }
+    Ok(days)
+}
+
 fn row(eco: &'static dyn Ecosystem, package: &str, p: &Problem, listed: &HashSet<String>) -> Row {
     Row {
         eco,
@@ -197,7 +248,7 @@ fn yours(store: &Store, ask: &Ask, since: &str) -> Result<(Vec<Value>, usize), E
         if ask.eco.is_some_and(|one| one != f.ecosystem) || !(f.malware || concerns(&f.projects, &aside)) {
             continue;
         }
-        let records = store.advisories(eco, &f.package)?;
+        let records = store.reported_advisories(eco, &f.package)?;
         let Some(p) = problems(eco, &records, &f.version).into_iter().find(|p| p.id() == f.advisory) else { continue };
         if p.published() >= since || f.ids.iter().any(|id| listed.contains(id)) {
             new.push(json!({ "ecosystem": f.ecosystem, "name": eco.name(), "package": f.package, "version": f.version, "advisory": f.advisory, "summary": p.summary(),
