@@ -338,7 +338,8 @@ fn every_plan_ends_with_replacing_the_secret() {
         let plan = plan(&finding);
         for steps in [&plan.onepassword, &plan.protonpass] {
             assert!(steps.len() > 3 && steps[0].text.contains("chat with an agent"), "{}", finding.source);
-            assert!(steps.last().unwrap().text.starts_with("Replace the secret"), "{}", finding.source);
+            let last = &steps.last().unwrap().text;
+            assert!(last.starts_with("Replace the secret") && last.contains("may have run malware"), "{}", finding.source);
         }
     }
 }

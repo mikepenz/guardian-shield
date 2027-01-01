@@ -62,9 +62,11 @@
     const all = project ? [project] : [...new Set(d.uses.map((u) => u.project).filter(Boolean))];
     return all.length === 1 ? all[0]! : undefined;
   };
+  /** Said here and to the agent that is asked to fix it, while one of the open reports is about malware. */
+  const warning = $derived(open.some((r) => r.malware) ? app.data?.revoke_warning : null);
   const prompt = (d: Details) => {
     const where = project ? [project] : d.uses.map((u) => u.project).filter(Boolean);
-    return `Fix the known problems of ${d.package} ${d.version} (${d.ecosystem}). ${where.length ? `It is used in:\n${where.map((p) => `- ${p}`).join('\n')}\n` : ''}Guardian Shield found:\n${open.map((r) => `- ${r.id} (${r.severity}): ${r.summary || 'malware'}`).join('\n')}\n${d.update_to ? `${d.update_to} is the lowest version without them.` : open.every((r) => r.fixed_in) && open.length < d.reports.length ? `They are fixed in: ${[...new Set(open.map((r) => r.fixed_in))].join(', ')}.` : 'No version without them is known, so look for a replacement.'} Find out what requires it, update that, and run the tests. If a version is refused because it is too new, do not try to get around that.`;
+    return `Fix the known problems of ${d.package} ${d.version} (${d.ecosystem}). ${where.length ? `It is used in:\n${where.map((p) => `- ${p}`).join('\n')}\n` : ''}Guardian Shield found:\n${open.map((r) => `- ${r.id} (${r.severity}): ${r.summary || 'malware'}`).join('\n')}\n${d.update_to ? `${d.update_to} is the lowest version without them.` : open.every((r) => r.fixed_in) && open.length < d.reports.length ? `They are fixed in: ${[...new Set(open.map((r) => r.fixed_in))].join(', ')}.` : 'No version without them is known, so look for a replacement.'} Find out what requires it, update that, and run the tests. If a version is refused because it is too new, do not try to get around that.${warning ? ` ${warning}` : ''}`;
   };
 </script>
 
@@ -84,6 +86,7 @@
         {#if d.moved}<Moved bind:this={moved} {d} />{/if}
         <!-- A clean verdict below a warning would read as all clear. -->
         {#if d.check && !d.reports.length}<Compared {d} />{:else if !d.moved?.open || d.reports.length}<Verdict {d} {open} where={folder(project)} />{/if}
+        {#if warning}<div class="callout bad"><Icon name="stop" /><span>{warning}</span></div>{/if}
         {#if d.outside && !d.check}<p class="after">This comes from its Git server, not through Guardian Shield. It is only looked at afterwards, in lockfiles, so it is never blocked or made to wait.</p>{/if}
         {#if d.ecosystem === 'composer'}<p class="after">Versions that may not be used are kept out of composer update and require. An install from a composer.lock that already names one isn’t held back.</p>{/if}
         <div class="actions">

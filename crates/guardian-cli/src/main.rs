@@ -421,6 +421,10 @@ fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
 }
 
 fn print(question: &Value, a: &Value) {
+    // Before anything else, as it says what not to do next.
+    if let Some(warning) = a["revoke_warning"].as_str() {
+        println!("WARNING: malware was found. {warning}\n");
+    }
     match text(question, "command") {
         "status" => {
             println!(

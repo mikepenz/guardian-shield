@@ -150,10 +150,13 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
                 "other_machines": store.state(crate::machines::STATE)?.and_then(|n| n.parse::<u32>().ok()).unwrap_or(0),
                 "mirrors": crate::mirrors::list(store)?,
                 "open_alerts": count("SELECT COUNT(*) FROM alert WHERE done = ?1", 0)?,
+                "revoke_warning": crate::app::revoke::warning(store, false, now())?,
             })
         }
         Question::Vulnerabilities { project } => {
-            json!({ "vulnerabilities": crate::app::findings(store, project.as_deref())?, "folders": store.folders()? })
+            let found = crate::app::findings(store, project.as_deref())?;
+            let warning = crate::app::revoke::warning(store, found.iter().any(|f| f.malware), now())?;
+            json!({ "vulnerabilities": found, "folders": store.folders()?, "revoke_warning": warning })
         }
         Question::WhatsNew { since } => {
             store.flush();
@@ -169,7 +172,7 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
             let new = store.query("SELECT eco, package, version, MIN(first) FROM used GROUP BY 1,2,3 HAVING MIN(first) > ?1 AND MAX(count) > 0 ORDER BY 4 DESC LIMIT 500", [since], |r| {
                 Ok(json!({"ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?}))
             })?;
-            json!({ "since": since, "not_set_up": not_set_up(store, since)?, "alerts": alerts, "blocked": blocked, "new_packages": new })
+            json!({ "since": since, "not_set_up": not_set_up(store, since)?, "alerts": alerts, "blocked": blocked, "new_packages": new, "revoke_warning": crate::app::revoke::warning(store, false, now())? })
         }
         Question::Audit { since } => crate::app::history(store, since.unwrap_or(now() - 30 * DAY))?,
         Question::Logs { lines } => {

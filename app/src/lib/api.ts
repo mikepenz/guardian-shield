@@ -29,6 +29,8 @@ export interface Overview {
   /** When the list of approvals was last cleared. Missing while an older service runs. */
   cleared?: number; not_set_up: { tool: string; project: string; host: string; at: number }[];
   problems: number; fixable: number; malware: Problem[];
+  /** Set while malware may be on this Mac: what to know before revoking a token. An older service does not tell. */
+  revoke_warning?: string | null;
   /** Files that are not the ones their source lists. An older service does not look. */
   differing?: { ecosystem: string; name: string; package: string; version: string }[];
   /** Versions that stand for other code than before. */

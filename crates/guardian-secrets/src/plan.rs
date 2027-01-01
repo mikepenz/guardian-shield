@@ -143,10 +143,11 @@ pub fn plan(finding: &Finding) -> Plan {
             }
             steps.extend(committed(finding));
             let rotate = if finding.by_form { formed::rotate() } else { source.rotate(finding) };
-            steps.push(Step {
-                text: format!("Replace the secret, because it has been lying around in plain text. {}", rotate.text),
-                ..rotate
-            });
+            let text = format!(
+                "Replace the secret, because it has been lying around in plain text. {} If this Mac may have run malware, remove that first if you can: some malware reacts to a revoked token by destroying files.",
+                rotate.text
+            );
+            steps.push(Step { text, ..rotate });
         }
         steps
     };

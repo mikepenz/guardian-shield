@@ -51,7 +51,7 @@ impl Source for GitHub {
         ];
         steps.extend(vault.env_file(&item, &format!("{name}={}{host_line}", vault.reference(&item)), "gh repo list"));
         steps.push(Step::copy(
-            "Sign out, which removes the old token from the file. Git over HTTPS may have used it too, so check that pushing still works.",
+            "Sign out, which removes the old token from the file and, since `gh` 2.106, revokes it. If this Mac may have run malware, remove that first, or add `--no-revoke` and revoke later. Git over HTTPS may have used the token too, so check that pushing still works.",
             format!("gh auth logout --hostname {host}"),
         ));
         steps
