@@ -50,18 +50,15 @@ impl Source for GitHub {
             vault.store(&item, "the new token"),
         ];
         steps.extend(vault.env_file(&item, &format!("{name}={}{host_line}", vault.reference(&item)), "gh repo list"));
-        steps.push(
-            Step::copy(
-                "Sign out, which removes the old token from the file and leaves it valid until the last step. A `gh` older than 2.106 does not know `--no-revoke` and never revokes, so leave it out there. Git over HTTPS may have used the token too, so check that pushing still works.",
-                format!("gh auth logout --hostname {host} --no-revoke"),
-            )
-            .ending_access(),
-        );
+        steps.push(Step::copy(
+            "Sign out, which removes the old token from the file and, since `gh` 2.106, revokes it. If this Mac may have run malware, remove that first, or add `--no-revoke` and revoke later. Git over HTTPS may have used the token too, so check that pushing still works.",
+            format!("gh auth logout --hostname {host}"),
+        ));
         steps
     }
     fn rotate(&self, _: &Finding) -> Step {
         Step::say(
-            "Then make sure the old token no longer works: on the website, under Settings, revoke GitHub CLI under Applications, or delete the token under Developer settings if you made it yourself.",
+            "Make sure the old token no longer works. Newer versions of `gh auth logout` revoke it; otherwise revoke GitHub CLI under Settings, Applications on the website.",
         )
     }
 }

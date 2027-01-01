@@ -29,7 +29,7 @@ export interface Overview {
   /** When the list of approvals was last cleared. Missing while an older service runs. */
   cleared?: number; not_set_up: { tool: string; project: string; host: string; at: number }[];
   problems: number; fixable: number; malware: Problem[];
-  /** Set while malware may be on this Mac: what not to do before it is removed. An older service does not tell. */
+  /** Set while malware may be on this Mac: what to know before revoking a token. An older service does not tell. */
   revoke_warning?: string | null;
   /** Files that are not the ones their source lists. An older service does not look. */
   differing?: { ecosystem: string; name: string; package: string; version: string }[];
@@ -161,7 +161,7 @@ export interface SecretFinding {
   hint: string; severity: 'medium' | 'high' | 'critical'; others_can_read: boolean; in_project: boolean;
 }
 export type Vault = 'onepassword' | 'protonpass';
-export interface SecretStep { text: string; copy: string | null; /** Revokes a secret or signs out. */ ends_access?: boolean }
+export interface SecretStep { text: string; copy: string | null }
 export interface Secret { finding: SecretFinding; plan: Record<Vault, SecretStep[]> }
 export interface Secrets { findings: Secret[]; unread: { file: string; why: string }[]; projects: number }
 

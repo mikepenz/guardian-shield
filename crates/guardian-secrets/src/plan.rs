@@ -9,22 +9,14 @@ pub struct Step {
     pub text: String,
     /// A command or a line to copy.
     pub copy: Option<String>,
-    /// Revokes a secret or signs out. Not to be done while malware may be on this Mac: see [`Step::ending_access`].
-    pub ends_access: bool,
 }
 
 impl Step {
     pub(crate) fn say(text: impl Into<String>) -> Self {
-        Self { text: text.into(), copy: None, ends_access: false }
+        Self { text: text.into(), copy: None }
     }
     pub(crate) fn copy(text: impl Into<String>, copy: impl Into<String>) -> Self {
-        Self { text: text.into(), copy: Some(copy.into()), ends_access: false }
-    }
-    /// For a step that takes a token out of use or signs out. Some malware destroys files when that happens to a token
-    /// it stole, so the app holds such a step back while malware is known.
-    pub(crate) fn ending_access(mut self) -> Self {
-        self.ends_access = true;
-        self
+        Self { text: text.into(), copy: Some(copy.into()) }
     }
 }
 
@@ -152,10 +144,10 @@ pub fn plan(finding: &Finding) -> Plan {
             steps.extend(committed(finding));
             let rotate = if finding.by_form { formed::rotate() } else { source.rotate(finding) };
             let text = format!(
-                "Replace the secret, because it has been lying around in plain text. If this Mac may have run malware, remove that before you revoke anything. {}",
+                "Replace the secret, because it has been lying around in plain text. {} If this Mac may have run malware, remove that first if you can: some malware reacts to a revoked token by destroying files.",
                 rotate.text
             );
-            steps.push(Step { text, ..rotate }.ending_access());
+            steps.push(Step { text, ..rotate });
         }
         steps
     };

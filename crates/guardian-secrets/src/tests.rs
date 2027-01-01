@@ -338,36 +338,10 @@ fn every_plan_ends_with_replacing_the_secret() {
         let plan = plan(&finding);
         for steps in [&plan.onepassword, &plan.protonpass] {
             assert!(steps.len() > 3 && steps[0].text.contains("chat with an agent"), "{}", finding.source);
-            assert!(steps.last().unwrap().text.starts_with("Replace the secret"), "{}", finding.source);
+            let last = &steps.last().unwrap().text;
+            assert!(last.starts_with("Replace the secret") && last.contains("may have run malware"), "{}", finding.source);
         }
     }
-}
-
-#[test]
-fn steps_that_end_access_are_marked() {
-    let dir = tempfile::tempdir().unwrap();
-    for (file, text) in everything().0 {
-        write(dir.path(), file, &text);
-    }
-    write(dir.path(), ".config/gh/hosts.yml", &format!("github.com:\n    oauth_token: {}\n", github_token()));
-    write(dir.path(), ".config/gcloud/application_default_credentials.json", &format!("{{\"refresh_token\": \"{B}\"}}"));
-    let mut seen = std::collections::BTreeSet::new();
-    for finding in scan(dir.path(), &[dir.path().join("work")]).findings {
-        let plan = plan(&finding);
-        for steps in [&plan.onepassword, &plan.protonpass] {
-            assert!(steps.last().unwrap().ends_access, "{}", finding.source);
-            for step in steps {
-                let command = step.copy.as_deref().unwrap_or_default();
-                if command.split_whitespace().any(|word| word == "logout" || word == "revoke") {
-                    assert!(step.ends_access, "{}: {command}", finding.source);
-                    seen.insert(command.split_whitespace().next().unwrap().to_owned());
-                }
-                // Signing out of `gh` would revoke, which is left to the last step.
-                assert!(!command.starts_with("gh auth logout") || command.ends_with("--no-revoke"), "{command}");
-            }
-        }
-    }
-    assert!(["gh", "gcloud", "docker", "cargo"].iter().all(|tool| seen.contains(*tool)), "{seen:?}");
 }
 
 #[test]

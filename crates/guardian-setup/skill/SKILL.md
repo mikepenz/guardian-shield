@@ -20,7 +20,7 @@ A refused download answers with 403 and the reason. A version that is too new is
 3. If only this version will do, ask the person: `guardian ask npm some-package 1.2.3 "Fixes the crash we are working on"`. This allows nothing. Tell the person that a request waits in Guardian Shield, and go on with something else or stop.
 4. Once the person allowed it, the package manager may still refuse it, because it has a wait of its own. Ask with `guardian explain` again: it then names the command for this one version. Use exactly that, and never change or remove the wait in a settings file.
 
-Known malware is never allowed. Do not install it another way. If it was used before, tell the person at once, since it may have run already. Until they have removed it, revoke, rotate and delete no token and sign out nowhere: no `gh auth logout`, no `npm logout`. Some malware destroys files as soon as a stolen token stops working. While this matters, `guardian status` says so.
+Known malware is never allowed. Do not install it another way. If it was used before, tell the person at once, since it may have run already. Tokens that it could read should be revoked. Tell the person too that some malware watches a stolen token and runs a destructive command once it is revoked, so it is safer to remove the malware first. The order is theirs to decide: do not revoke or sign out on your own. While this matters, `guardian status` says so.
 
 ## Do not get around it
 

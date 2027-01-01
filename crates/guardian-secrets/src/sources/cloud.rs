@@ -32,8 +32,7 @@ pub const GCLOUD: Tool = Tool::new(
         Some("gcloud auth application-default revoke"),
     )],
     "Revoke the sign-in. A key of a service account is deleted in the console, under the account's keys.",
-)
-.signing_out();
+);
 
 pub const AZURE: Tool = Tool::new(
     "azure",
@@ -42,8 +41,7 @@ pub const AZURE: Tool = Tool::new(
     settings,
     &[("The Azure command line tool keeps these itself. Sign out while nothing needs it.", Some("az logout"))],
     "Sign out everywhere. For a service principal, make a new client secret and delete the old one.",
-)
-.signing_out();
+);
 
 /// Variables of a run and the state that it leaves, which holds what was made in the clear.
 fn is_terraform(name: &str) -> bool {
