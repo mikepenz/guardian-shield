@@ -725,15 +725,20 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     let mut findings = findings(store, None)?;
     let aside = store.archived()?;
     findings.retain(|f| f.malware || concerns(&f.projects, &aside));
+    // A copy of unknown origin is compared with every gallery that could hold it. It is still one thing to remove.
+    let thing = |f: &Finding| by_id(f.ecosystem).and_then(|e| e.add_on()).map_or(f.ecosystem, |a| a.noun);
+    let mut told = HashSet::new();
+    let malware: Vec<&Finding> =
+        findings.iter().filter(|f| f.malware && told.insert((thing(f), &f.package, &f.version, &f.projects))).collect();
     let mut status = control::status(store)?;
     status["off"] = store.policy().off.into();
     status["tools_ask"] = store.state(crate::local::ADDRESS)?.filter(|a| !a.is_empty()).into();
     status["paused_until"] = paused_until(store, now)?.into();
     Ok(json!({
         "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "bytes": bytes, "waiting": waiting, "blocked": blocked, "cleared": store.cleared()?, "not_set_up": control::not_set_up(store, now - DAY)?,
-        "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
-        "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
-        "differing": differing(store, 0)?, "moved": moved(store, 0)?, "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
+        "problems": findings.iter().map(|f| (thing(f), &f.package, &f.version)).collect::<HashSet<_>>().len(),
+        "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (thing(f), &f.package, &f.version)).collect::<HashSet<_>>().len(),
+        "differing": differing(store, 0)?, "moved": moved(store, 0)?, "malware": malware,
         "revoke_warning": revoke::warning(store, findings.iter().any(|f| f.malware), now)?,
     }))
 }
@@ -2109,6 +2114,23 @@ mod tests {
         report("MAL-1", 20);
         assert!(warned(false, 20 + 30 * DAY - 1), "also once the package was removed");
         assert!(!warned(false, 20 + 30 * DAY));
+    }
+
+    #[test]
+    fn an_extension_listed_for_two_galleries_is_one_thing_on_the_overview() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        for (id, gallery) in [("MAL-1", "VSCode"), ("MAL-2", "VSCode:https://open-vsx.org")] {
+            let body =
+                format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"{gallery}","name":"a.b"}},"versions":["1.0.0"]}}]}}"#);
+            store.update_advisories(&[guardian_core::advisory::parse(body.as_bytes()).unwrap()]).unwrap();
+        }
+        for gallery in ["vscode", "openvsx"] {
+            store.import(gallery, "Visual Studio Code", 10, &[("a.b".to_owned(), "1.0.0".to_owned())]).unwrap();
+        }
+        let seen = overview(&store, now()).unwrap();
+        assert_eq!((seen["malware"].as_array().unwrap().len(), seen["problems"].as_u64()), (1, Some(1)));
+        assert_eq!(findings(&store, None).unwrap().len(), 2, "each gallery is still named where packages are listed");
     }
 
     #[test]

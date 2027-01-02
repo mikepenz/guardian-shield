@@ -91,7 +91,7 @@
         <!-- A clean verdict below a warning would read as all clear. -->
         {#if d.check && !d.reports.length}<Compared {d} />{:else if !d.moved?.open || d.reports.length}<Verdict {d} {open} where={folder(project)} />{/if}
         {#if warning}<div class="callout bad"><Icon name="stop" /><span>{warning}</span></div>{/if}
-        {#if d.add_on}<p class="after">Editors download {d.add_on.noun}s on their own, not through Guardian Shield. It is only looked at afterwards, so it is never blocked, and nothing is removed for you.{#if open.length} {d.add_on.remove}{/if}</p>
+        {#if d.add_on}<p class="after">Editors download {d.add_on.noun}s on their own, not through Guardian Shield. It is only looked at afterwards, so it is never blocked, and nothing is removed for you.{open.length ? ` ${d.add_on.remove}` : ''}</p>
         {:else if d.outside && !d.check}<p class="after">This comes from its Git server, not through Guardian Shield. It is only looked at afterwards, in lockfiles, so it is never blocked or made to wait.</p>{/if}
         {#if d.ecosystem === 'composer'}<p class="after">Versions that may not be used are kept out of composer update and require. An install from a composer.lock that already names one isn’t held back.</p>{/if}
         <div class="actions">
