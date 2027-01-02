@@ -28,6 +28,7 @@ fn heading(trigger: Trigger) -> &'static str {
     match trigger {
         Trigger::Folder => "When a folder is opened",
         Trigger::Agent => "When a coding agent starts or works",
+        Trigger::Git => "When Git is used",
     }
 }
 
@@ -37,7 +38,8 @@ fn plain(path: &Path) -> String {
 }
 
 fn item(out: &mut String, i: &Item) {
-    let _ = writeln!(out, "  {}:{}  {}", plain(&i.file), i.line, i.title);
+    let usual = i.usual.map(|what| format!("  (usual: {what})")).unwrap_or_default();
+    let _ = writeln!(out, "  {}:{}  {}{usual}", plain(&i.file), i.line, i.title);
     if !i.command.is_empty() {
         let _ = writeln!(out, "    {}", i.command);
     }

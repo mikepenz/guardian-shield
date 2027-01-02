@@ -3,11 +3,12 @@
 
 mod claude;
 mod frontmatter;
+pub mod git;
 mod mcp;
 mod vscode;
 
 use crate::{
-    entry::{Command, Entry, Trigger},
+    entry::{Command, Entry, Scope, Trigger},
     json::Node,
 };
 use std::path::Path;
@@ -24,7 +25,8 @@ impl File<'_> {
     /// An entry that is written at `at`.
     fn entry(&self, source: &'static str, trigger: Trigger, at: Node, title: String, command: Command) -> Entry {
         let (line, written) = (at.line(), at.written());
-        Entry { source, trigger, file: self.path.to_owned(), line, title, command, written, folder: self.folder.to_owned() }
+        let (file, folder) = (self.path.to_owned(), self.folder.to_owned());
+        Entry { source, trigger, file, line, title, command, written, folder, name: None, scope: Scope::Project }
     }
 
     fn named(&self, end: &str) -> bool {

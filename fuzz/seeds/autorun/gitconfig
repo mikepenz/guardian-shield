@@ -1,0 +1,7 @@
+[core]
+	sshCommand = ssh -o ProxyCommand="a | b"
+	hooksPath = .husky/_
+[alias]
+	x = !f() { echo; }; f
+[includeIf "gitdir:~/a/"]
+	path = ../x

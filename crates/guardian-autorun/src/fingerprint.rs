@@ -15,6 +15,7 @@ pub fn of(entry: &Entry, runs: &[Run]) -> String {
     };
     add(entry.source.as_bytes());
     add(format!("{:?}", entry.trigger).as_bytes());
+    add(entry.name.as_deref().unwrap_or_default().as_bytes());
     let command = entry.command.text();
     add(command.as_bytes());
     if command.is_empty() {

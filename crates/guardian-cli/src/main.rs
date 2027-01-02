@@ -26,8 +26,9 @@ const USAGE: &str = "guardian <command> [--json]
   ask <ecosystem> <package> <version> <reason>
                               asks the person to allow a version that waits. This does not allow it
   check                       how well macOS and your package managers are set up, and what to change
-  autorun [folder]            what runs by itself when a project is opened or a coding agent works in it, by default
-                              in the current folder and those below. Only reads. Exits with 3 if it warns
+  autorun [folder]            what runs by itself when a project is opened, a coding agent works in it or Git is used
+                              there, by default in the current folder and those below. Only reads. Exits with 3 if it
+                              warns
   github                      lists your GitHub repositories, with your `gh`
   github audit <owner/repo>... | --all
                               how well they are set up, and what to change. Only reads. `--all` leaves out forks

@@ -5,7 +5,7 @@ use super::Seen;
 use crate::entry::Family;
 
 pub fn look(seen: &Seen) -> Option<&'static str> {
-    let own = seen.entry.family();
+    let own = seen.entry.family().filter(|_| seen.entry.source != "git")?;
     let runs = seen
         .commands
         .iter()
