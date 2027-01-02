@@ -180,7 +180,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 ```sh
 scripts/cargo test --workspace      # Rust, with a faster nightly Cargo if present
 scripts/cargo clippy --workspace
-cargo +nightly fuzz run listings     # or openpgp, project_files, secrets, github; needs cargo-fuzz
+cargo +nightly fuzz run listings     # or openpgp, project_files, secrets, github, configs; needs cargo-fuzz
 cargo fmt                           # CI fails on code that is not formatted (run it in app/src-tauri too)
 scripts/check-version.sh            # the version is the same in every file that has one
 scripts/bench.sh                    # benchmarks, see docs/benchmarks.md

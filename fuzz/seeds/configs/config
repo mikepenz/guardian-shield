@@ -1,0 +1,7 @@
+[core]
+	hooksPath = .husky # c
+[filter "lfs"]
+	clean = "git-lfs \"clean\"" \
+		%f
+[includeIf "gitdir:~/work/"]
+	path = ~/work.inc
