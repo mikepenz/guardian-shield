@@ -9,15 +9,18 @@ const FILTERS: &[(&str, &[&str])] = &[
 ];
 const HOOKS: &[&str] = &["post-checkout", "post-commit", "post-merge", "pre-push"];
 const NAME: Option<&str> = Some("Git LFS");
+/// What prints the message when `git-lfs` is missing: `echo` in older versions of Git LFS, `printf` in newer ones.
+const SAYS: &[&str] = &["echo >&2 ", r#"printf >&2 "\n%s\n\n" "#];
 
 /// Only the two lines that `git lfs install` writes.
 fn its_hook(text: &str) -> bool {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let [check, call] = lines[..] else { return false };
-    let starts = "command -v git-lfs >/dev/null 2>&1 || { echo >&2 ";
+    let starts = "command -v git-lfs >/dev/null 2>&1 || { ";
     let ends = "; exit 2; }";
     // Between them is one text in quotes, which nothing can be hidden behind.
-    let message = check.strip_prefix(starts).and_then(|rest| rest.strip_suffix(ends));
+    let said = check.strip_prefix(starts).and_then(|rest| SAYS.iter().find_map(|says| rest.strip_prefix(says)));
+    let message = said.and_then(|rest| rest.strip_suffix(ends));
     let quoted =
         message.is_some_and(|m| m.strip_prefix('"').and_then(|m| m.strip_suffix('"')).is_some_and(|m| !m.contains(['"', '$', '`'])));
     quoted && HOOKS.iter().any(|h| call == format!("git lfs {h} \"$@\""))
