@@ -95,6 +95,12 @@ impl Entry {
             return Some(Family::Editor);
         }
         let mcp = self.file.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".mcp.json"));
-        Family::of(&self.file).or(mcp.then_some(Family::Agent))
+        // Copilot keeps its hooks in `.github`, which is not an agent's folder as a whole.
+        match self.source {
+            "copilot" => Some(Family::Agent),
+            // Its folder is an editor's when it runs something, but scripts kept there are anyone's to run.
+            "devcontainer" => Some(Family::Editor),
+            _ => mcp.then_some(Family::Agent).or_else(|| Family::of(&self.file)),
+        }
     }
 }

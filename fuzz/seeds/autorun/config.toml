@@ -1,0 +1,9 @@
+[[hooks.Stop]]
+matcher = "*"
+[[hooks.Stop.hooks]]
+command = '''
+a | b
+'''
+[mcp_servers.a]
+command = "a"
+env = { A = "\u00e9" }

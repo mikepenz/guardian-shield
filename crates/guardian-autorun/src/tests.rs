@@ -1,5 +1,6 @@
 //! Made-up projects: those of attacks and those of a developer with ordinary habits. Nothing here is ever run.
 
+mod agents;
 mod git;
 mod ordinary;
 

@@ -2,6 +2,7 @@
 
 pub mod gitconfig;
 pub mod jsonc;
+pub mod toml_tree;
 
 /// Names and values in the order of the files, so that the last one of a name counts.
 #[derive(Default)]

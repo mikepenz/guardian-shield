@@ -62,7 +62,12 @@ struct Finder<'a> {
 impl Finder<'_> {
     /// Where a word points to, if it can be told without a shell.
     fn path(&self, word: &str) -> Option<PathBuf> {
-        const HERE: &[&str] = &["$CLAUDE_PROJECT_DIR", "${CLAUDE_PROJECT_DIR}", "${workspaceFolder}", "${workspaceRoot}", "${PWD}", "$PWD"];
+        #[rustfmt::skip]
+        const HERE: &[&str] = &[
+            "$CLAUDE_PROJECT_DIR", "${CLAUDE_PROJECT_DIR}", "$CURSOR_PROJECT_DIR", "${CURSOR_PROJECT_DIR}", "$GEMINI_PROJECT_DIR",
+            "${GEMINI_PROJECT_DIR}", "$ZED_WORKTREE_ROOT", "${ZED_WORKTREE_ROOT}", "${workspaceFolder}", "${workspaceRoot}",
+            "${localWorkspaceFolder}", "$PROJECT_DIR$", "$ProjectFileDir$", "${PWD}", "$PWD",
+        ];
         const TOP: &[&str] = &["$(git rev-parse --show-toplevel)", "`git rev-parse --show-toplevel`"];
         const HOME: &[&str] = &["~", "${HOME}", "$HOME", "${userHome}"];
         if word.is_empty() || word.len() > 1024 {

@@ -2,10 +2,19 @@
 //! what in them runs. To add one, write its file and name it in `ALL`.
 
 mod claude;
+mod codex;
+mod copilot;
+mod cursor;
+mod devcontainer;
 mod frontmatter;
+mod gemini;
 pub mod git;
+mod hooks;
+mod jetbrains;
 mod mcp;
 mod vscode;
+mod xml;
+mod zed;
 
 use crate::{
     entry::{Command, Entry, Scope, Trigger},
@@ -18,6 +27,8 @@ pub struct File<'a> {
     pub path: &'a Path,
     /// The folder of the project, where its commands run.
     pub folder: &'a Path,
+    /// How far the links of the project may lead, for files that belong to this one.
+    pub within: &'a Path,
     pub text: &'a str,
 }
 
@@ -42,4 +53,15 @@ pub trait Source: Sync {
     fn read(&self, file: &File) -> Option<Vec<Entry>>;
 }
 
-pub const ALL: &[&dyn Source] = &[&vscode::VsCode, &claude::Claude, &mcp::Mcp];
+pub const ALL: &[&dyn Source] = &[
+    &vscode::VsCode,
+    &devcontainer::DevContainer,
+    &jetbrains::JetBrains,
+    &zed::Zed,
+    &claude::Claude,
+    &codex::Codex,
+    &cursor::Cursor,
+    &gemini::Gemini,
+    &copilot::Copilot,
+    &mcp::Mcp,
+];

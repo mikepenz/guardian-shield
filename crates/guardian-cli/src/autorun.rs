@@ -26,7 +26,7 @@ pub fn run(folder: Option<&str>, json: bool) -> Result<(), Box<dyn Error>> {
 
 fn heading(trigger: Trigger) -> &'static str {
     match trigger {
-        Trigger::Folder => "When a folder is opened",
+        Trigger::Folder => "When a folder is opened or set up in an editor",
         Trigger::Agent => "When a coding agent starts or works",
         Trigger::Git => "When Git is used",
     }

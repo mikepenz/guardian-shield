@@ -30,7 +30,7 @@ pub fn servers(source: &'static str, file: &File, root: Node) -> Vec<Entry> {
             };
             add(title.clone(), command);
         }
-        if let Some(url) = text("url") {
+        if let Some(url) = text("url").or_else(|| text("httpUrl")) {
             add(title.clone(), Command::Address(url));
         }
         if let Some(helper) = text("headersHelper") {
