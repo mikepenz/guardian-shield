@@ -437,6 +437,29 @@ fn ranges(events: Vec<Event>) -> Vec<(String, End)> {
     out
 }
 
+/// The records that one list of an ecosystem stands for, by package. `None` for a file that cannot be read as that list,
+/// and for one that names nothing: an empty answer must not look as if everything was fine now.
+pub fn warned(eco: &dyn Ecosystem, list: &guardian_registry::List, body: &[u8]) -> Option<Vec<(String, Advisory)>> {
+    let all = (list.read)(body)?;
+    let records = all.into_iter().map(|w| {
+        let package = eco.normalize(&w.package);
+        let ranges = if w.versions.is_empty() { vec![(String::new(), End::Open)] } else { Vec::new() };
+        let advisory = Advisory {
+            id: format!("{}{package}", list.prefix),
+            malware: w.malware,
+            severity: Severity::Unknown,
+            ranges,
+            versions: w.versions,
+            summary: w.why,
+            cves: Vec::new(),
+            aliases: Vec::new(),
+            published: String::new(),
+        };
+        (package, advisory)
+    });
+    Some(records.collect::<Vec<_>>()).filter(|r| !r.is_empty())
+}
+
 /// One open file, with a position and a buffer per copy.
 #[derive(Clone)]
 struct Shared {
@@ -712,6 +735,37 @@ mod tests {
                 assert!(read_list(&path, NEVER, |_| ()).is_err());
             }
         }
+    }
+
+    #[test]
+    fn the_extension_galleries_are_ecosystems_of_their_own() {
+        let p = parse(br#"{"id":"MAL-2","affected":[{"package":{"ecosystem":"VSCode","name":"Nrwl.Angular-Console"},"versions":["18.95.0"]},{"package":{"ecosystem":"VSCode:https://open-vsx.org","name":"nrwl.angular-console"},"versions":["18.95.0"]},{"package":{"ecosystem":"VSCode:https://elsewhere.test","name":"a.b"}}]}"#).unwrap();
+        let found: Vec<_> = p.entries.iter().map(|e| (e.eco.id(), e.package.as_str())).collect();
+        assert_eq!(found, [("vscode", "nrwl.angular-console"), ("openvsx", "nrwl.angular-console")]);
+        let (a, eco) = (&p.entries[0].advisory, by_id("vscode").unwrap());
+        assert!(a.malware && a.affects(eco, "18.95.0") && !a.affects(eco, "18.96.0"), "only the release that was taken over");
+    }
+
+    #[test]
+    fn a_list_says_all_versions_or_some() {
+        fn read(_: &[u8]) -> Option<Vec<guardian_registry::Warning>> {
+            let warning = |package: &str, versions: &[&str], malware| guardian_registry::Warning {
+                package: package.into(),
+                versions: versions.iter().map(|v| (*v).to_owned()).collect(),
+                malware,
+                why: "Listed".into(),
+            };
+            Some(vec![warning("A.All", &[], true), warning("a.some", &["1.0.0"], false)])
+        }
+        let list = guardian_registry::List { key: "t", prefix: "TEST-", url: "", page: "", largest: 100, read };
+        let eco = by_id("vscode").unwrap();
+        let all = warned(eco, &list, b"").unwrap();
+        let (all, some) = (&all[0], &all[1]);
+        assert_eq!((all.0.as_str(), all.1.id.as_str()), ("a.all", "TEST-a.all"));
+        assert!(all.1.malware && all.1.affects(eco, "0.0.1") && all.1.affects(eco, "99.0.0"));
+        assert!(!some.1.malware && some.1.affects(eco, "1.0.0") && !some.1.affects(eco, "1.0.1"));
+        let empty = guardian_registry::List { read: |_| Some(Vec::new()), ..list };
+        assert!(warned(eco, &empty, b"").is_none(), "nothing is not all clear");
     }
 
     #[test]
