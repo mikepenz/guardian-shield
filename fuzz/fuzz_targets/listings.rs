@@ -22,6 +22,9 @@ fuzz_target!(|body: &[u8]| {
         eco.localize(body);
         eco.mirror_file(body, "1.0.0", "a-1.0.0.tgz");
         eco.listed(body);
+        for list in eco.warning_lists() {
+            (list.read)(body);
+        }
         let Some(uniform) = eco.uniform(body) else { continue };
         let Some(listing) = eco.parse(&uniform) else { continue };
         for release in listing.releases.iter().take(8) {
