@@ -60,6 +60,9 @@ impl Ecosystem for VsCode {
     fn only_if_used(&self) -> bool {
         true
     }
+    fn galleries(&self) -> &'static [&'static str] {
+        &["marketplace.visualstudio.com"]
+    }
     fn warning_lists(&self) -> &'static [List] {
         &[REMOVED]
     }

@@ -444,6 +444,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
         Command::Projects => projects(store),
         Command::Import { ecosystem, project, at, pins } => {
+            let pins = addons::accepted(by_id(&ecosystem).ok_or("unknown ecosystem")?, &project, pins)?;
             store.import(&eco(&ecosystem)?, &project, at.min(now), &pins)?;
             done
         }
@@ -759,8 +760,8 @@ fn deleted(store: &Store) -> Result<HashMap<String, i64>, Error> {
 /// Lets go of projects some time after their folder was deleted, which is common for scratch folders.
 fn tidy(store: &Store, now: i64) -> Result<(), Error> {
     let mut gone = store.query(
-        "SELECT DISTINCT project FROM used WHERE project != '' UNION SELECT project FROM held WHERE project != ''",
-        [],
+        "SELECT DISTINCT project FROM used WHERE project != '' AND eco NOT IN (SELECT value FROM json_each(?)) UNION SELECT project FROM held WHERE project != ''",
+        [addons::ids()],
         |r| r.get::<_, String>(0),
     )?;
     gone.retain(|p| is_gone(p));
@@ -1487,6 +1488,7 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     )
 }
 
+mod addons;
 mod alerts;
 mod feed;
 pub mod revoke;

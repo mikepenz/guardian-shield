@@ -56,6 +56,10 @@ impl Ecosystem for OpenVsx {
     fn only_if_used(&self) -> bool {
         true
     }
+    /// Cursor asks a server of its own for what Open VSX has.
+    fn galleries(&self) -> &'static [&'static str] {
+        &["open-vsx.org", "marketplace.cursorapi.com"]
+    }
     fn warning_lists(&self) -> &'static [List] {
         &[CONTROL]
     }

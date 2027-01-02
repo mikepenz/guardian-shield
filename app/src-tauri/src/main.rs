@@ -2,6 +2,7 @@
 
 mod bridge;
 mod claude;
+mod editors;
 mod import;
 mod menus;
 mod mode;

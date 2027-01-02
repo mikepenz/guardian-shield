@@ -1,7 +1,7 @@
 //! Finds what was on this Mac before Guardian Shield, and what its lockfiles name now. It runs here and not in the
 //! service, so it reads nothing that the person could not read, and macOS can ask before it opens a private folder.
 
-use crate::{APP, service};
+use crate::{APP, editors, service};
 use guardian_import::{Download, Item, Progress, Read256, Repository, Stamped};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -103,6 +103,7 @@ pub fn repeat(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(60));
         loop {
             check_downloads(&downloads);
+            editors::check(&downloads, false);
             std::thread::sleep(DOWNLOADS);
         }
     });
@@ -127,6 +128,7 @@ fn run(app: &AppHandle) {
     }
     STOP.store(false, Ordering::Relaxed);
     check_downloads(app);
+    editors::check(app, true);
     let result = look(app);
     *RUNNING.lock().unwrap() = false;
     if let Err(e) = &result {

@@ -1,9 +1,10 @@
-//! Collects what is on this Mac already: the versions that lockfiles pin and those that tools keep in their caches, and
-//! the repositories other than the public ones that projects and settings name.
+//! Collects what is on this Mac already: the versions that lockfiles pin and those that tools keep in their caches, the
+//! repositories other than the public ones that projects and settings name, and the [`editors`] with their extensions.
 //!
 //! It runs as the person who is logged in, never as root. It only reads, and it does not follow links.
 
 mod downloads;
+pub mod editors;
 
 pub use downloads::{Download, Read256, downloads};
 
