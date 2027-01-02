@@ -1,4 +1,4 @@
-use super::{FILE, Yarn};
+use super::{CLASSIC, FILE, Yarn, classic_setting};
 use crate::{
     Check, Mac, Outcome,
     edit::{Edit, Form},
@@ -9,14 +9,7 @@ pub struct YarnScripts;
 
 /// Version 1 has a file and a name of its own for this.
 fn classic(mac: &Mac) -> io::Result<Outcome> {
-    let off = mac.read_home(".yarnrc")?.is_some_and(|text| {
-        let unquoted = |w: &str| w.trim_matches('"').to_owned();
-        let last = text
-            .lines()
-            .filter_map(|l| l.trim().split_once([' ', '\t']))
-            .rfind(|(n, _)| unquoted(n).trim_start_matches("--install.") == "ignore-scripts");
-        last.is_some_and(|(_, v)| unquoted(v.trim()) == "true")
-    });
+    let off = mac.read_home(CLASSIC)?.is_some_and(|text| classic_setting(&text, "ignore-scripts").as_deref() == Some("true"));
     if off {
         Outcome::good("Yarn runs no install scripts.")
     } else {
@@ -59,7 +52,7 @@ impl Check for YarnScripts {
     fn edits(&self, mac: &Mac) -> Vec<Edit> {
         match Yarn::read(mac) {
             Ok(y) if y.version.is_some_and(|v| v.0 == 1) && y.settings.get("enableScripts") != Some("true") => {
-                vec![Edit { file: ".yarnrc", form: Form::Words, name: "ignore-scripts", value: Some("true".into()) }]
+                vec![Edit { file: CLASSIC, form: Form::Words, name: "ignore-scripts", value: Some("true".into()) }]
             }
             _ => vec![Edit { file: FILE, form: Form::Yaml, name: "enableScripts", value: Some("false".into()) }],
         }

@@ -4,7 +4,7 @@ pub mod age;
 pub mod scripts;
 pub mod sources;
 
-use super::package;
+use super::{package, proxy::Proxy};
 use crate::Mac;
 use guardian_format::{Settings, npmrc, yaml};
 use std::io;
@@ -46,6 +46,24 @@ impl Pnpm {
     pub fn old(&self) -> bool {
         self.version.is_some_and(|v| v.0 <= 10)
     }
+}
+
+pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
+    if !Pnpm::there(mac) {
+        return Ok(Vec::new());
+    }
+    let pnpm = Pnpm::read(mac)?;
+    let named = |settings: &Settings, names: &[&str]| -> Vec<Proxy> {
+        names.iter().filter_map(|name| Proxy::new("pnpm", settings.get(name)?)).collect()
+    };
+    let mut found = named(&pnpm.settings, &["proxy", "httpProxy", "httpsProxy"]);
+    // Version 11 still takes the proxies of npm's file. Without the version, the file of older ones counts too.
+    let more = [(".npmrc", !pnpm.old()), (OLD, pnpm.version.is_none())];
+    for (file, _) in more.into_iter().filter(|(_, read)| *read) {
+        let own = Settings(mac.read_home(file)?.map_or_else(Vec::new, |t| npmrc(&t).collect()));
+        found.extend(named(&own, &["proxy", "http-proxy", "https-proxy"]));
+    }
+    Ok(found)
 }
 
 /// `minimum-release-age` as `minimumReleaseAge`.

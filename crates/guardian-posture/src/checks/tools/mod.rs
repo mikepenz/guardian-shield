@@ -13,6 +13,7 @@ mod npm;
 mod package;
 mod pip;
 mod pnpm;
+mod proxy;
 mod uv;
 mod wait;
 mod yarn;
@@ -41,6 +42,7 @@ pub const GROUP: Group = Group {
         &maven::MavenMirrors,
         &cargo::CargoAge,
         &go::GoSource,
+        &proxy::Proxies,
     ],
 };
 
@@ -52,9 +54,10 @@ mod tests {
     #[test]
     fn looks_only_at_tools_that_are_there() {
         assert!(look(&Mac::this(), GROUP).is_empty(), "no home folder, no tools");
-        assert!(look(&Person::with(&[]).mac(), GROUP).is_empty());
-        let found = look(&Person::with(&[("bin/bun", "")]).mac(), GROUP);
-        assert_eq!(found.iter().map(|f| f.id).collect::<Vec<_>>(), ["tools-bun-age"]);
+        // A proxy matters for whatever is downloaded, so it is looked for without any tool.
+        let ids = |files: &[(&str, &str)]| look(&Person::with(files).mac(), GROUP).iter().map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!(ids(&[]), ["tools-proxy"]);
+        assert_eq!(ids(&[("bin/bun", "")]), ["tools-bun-age", "tools-proxy"]);
     }
 
     #[test]
@@ -72,7 +75,7 @@ mod tests {
             ),
             (
                 "me/.npmrc",
-                "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\nallow-git=SECRET\nallow-remote=SECRET\n",
+                "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\nallow-git=SECRET\nallow-remote=SECRET\nhttps-proxy=http://SECRET:SECRET@proxy.corp.test:8/SECRET\n",
             ),
             (
                 "me/.config/pip/pip.conf",
@@ -90,6 +93,8 @@ mod tests {
             ("me/.yarnrc.yml", "npmAuthToken: SECRET\nenableScripts: SECRET\nnpmMinimalAgeGate: SECRET\n"),
             ("me/.config/uv/uv.toml", "exclude-newer = \"SECRET\"\n"),
             ("me/.bunfig.toml", "[install]\nminimumReleaseAge = \"SECRET\"\n"),
+            ("me/.zshrc", "export HTTPS_PROXY=http://SECRET:SECRET@shell.corp.test SECRET\nexport TOKEN=SECRET\n"),
+            ("me/.profile", "export ALL_PROXY=http://SECRET:pa/SECRET@h.test\n"),
             ("me/.cargo/config.toml", "[registry]\ntoken = \"SECRET\"\nglobal-min-publish-age = \"SECRET\"\n"),
             ("me/Library/Preferences/pnpm/config.yaml", "minimumReleaseAge: SECRET\nblockExoticSubdeps: SECRET\n"),
         ]);
@@ -97,7 +102,9 @@ mod tests {
         assert_eq!(found.len(), GROUP.checks.len(), "each of them has read something");
         let all = format!("{found:?}");
         assert!(!all.contains("SECRET"), "{all}");
-        for server in ["npm.corp.test", "pypi.corp.test", "mvn.corp.test", "gradle.corp.test", "go.corp.test"] {
+        for server in
+            ["npm.corp.test", "pypi.corp.test", "mvn.corp.test", "gradle.corp.test", "go.corp.test", "proxy.corp.test", "shell.corp.test"]
+        {
             assert!(all.contains(server), "{server}: {all}");
         }
     }

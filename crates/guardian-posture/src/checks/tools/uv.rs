@@ -1,8 +1,8 @@
 //! uv. The file of the person wins over the one of the Mac.
 
-use super::wait;
+use super::{proxy::Proxy, wait};
 use crate::{Check, Mac, Outcome};
-use guardian_format::toml;
+use guardian_format::{Settings, toml};
 use std::io;
 
 const USER: &str = ".config/uv/uv.toml";
@@ -23,11 +23,21 @@ fn minutes(value: &str) -> Option<f64> {
     Some(f64::from(count.parse::<u32>().ok()?) * factor)
 }
 
+fn settings(mac: &Mac) -> io::Result<Settings> {
+    let mut all = toml(&mac.read(SYSTEM)?.unwrap_or_default());
+    all.0.extend(toml(&mac.read_home(USER)?.unwrap_or_default()).0);
+    Ok(all)
+}
+
+pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
+    let settings = settings(mac)?;
+    Ok(["http-proxy", "https-proxy"].iter().filter_map(|name| Proxy::new("uv", settings.get(name)?)).collect())
+}
+
 /// `None` if uv does not wait, which is how it should be: it writes the limit of a person into every `uv.lock` and refuses
 /// those that were made without it. So this is nothing to recommend, and Guardian Shield waits for uv.
 fn limit(mac: &Mac) -> io::Result<Option<String>> {
-    let mut all = toml(&mac.read(SYSTEM)?.unwrap_or_default());
-    all.0.extend(toml(&mac.read_home(USER)?.unwrap_or_default()).0);
+    let all = settings(mac)?;
     Ok(all.get("exclude-newer").filter(|v| !["", "false"].contains(v)).map(str::to_owned))
 }
 

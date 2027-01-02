@@ -6,7 +6,7 @@ pub mod scripts;
 pub mod sources;
 pub mod version;
 
-use super::package;
+use super::{package, proxy::Proxy};
 use crate::Mac;
 use guardian_format::{Settings, npmrc};
 use std::{io, path::PathBuf};
@@ -47,6 +47,14 @@ impl Npm {
         own.0 = [builtin, pairs(global), user].concat();
         Ok(Self { version: package.map(|p| p.version), settings: own })
     }
+}
+
+pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
+    if !Npm::there(mac) {
+        return Ok(Vec::new());
+    }
+    let settings = Npm::read(mac)?.settings;
+    Ok(["https-proxy", "proxy"].iter().filter_map(|name| Proxy::new("npm", settings.get(name)?)).collect())
 }
 
 #[cfg(test)]

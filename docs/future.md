@@ -91,7 +91,7 @@ All of this can be matched on the Mac, without sending package names away.
 - **A signature made with Touch ID for each change**, so the service has proof for a fingerprint as it has for the PIN.
 - **Straight to an address:** look at the encrypted connections of package managers only, by program instead of by name. To try: finding `node` and `java` reliably, and the cost.
 - **What came around us:** compare caches and lockfiles with the downloads we saw, from a first look on. Expect false alarms with private repositories and copied caches.
-- **Settings that lead around us:** proxies in the settings of npm, pip and others, and in macOS.
+- **Settings that lead around us:** the app tells of proxies. Left: to test whether what a proxy on this Mac fetches is checked, NuGet's `http_proxy` setting, and variables of running terminals.
 - **A sign of life elsewhere:** the time, the number of entries and the last checksum of the history, sent to a place the person chooses. Root cannot take that back. Silence is an alert.
 - **An agent that uses `sudo`:** from the log of macOS, linked to the agent by its process.
 - **Endpoint Security** of Apple sees every start of a program and can guard our files. It needs a permission from Apple.

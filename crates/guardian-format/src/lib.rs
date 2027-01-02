@@ -240,12 +240,30 @@ pub fn unencrypted(address: &str) -> Option<&str> {
         return None;
     }
     let Some(host) = server(address) else { return Some("a server") };
-    let name = if host.starts_with('[') { host.split_inclusive(']').next()? } else { host.split(':').next()? };
-    let local = name.eq_ignore_ascii_case("localhost")
+    (!local(host)).then_some(host)
+}
+
+/// Whether a server, as [`server`] names it, is this Mac itself.
+pub fn local(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(inner) => inner.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    name.eq_ignore_ascii_case("localhost")
         || name.ends_with(".localhost")
-        || name == "[::1]"
-        || (name.starts_with("127.") && name.chars().all(|c| c.is_ascii_digit() || c == '.'));
-    (!local).then_some(host)
+        || name == "::1"
+        || (name.starts_with("127.") && name.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// The files that the usual shells read as they start, in the home folder.
+pub const PROFILES: [&str; 6] = [".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"];
+
+/// The value of the last line of a shell profile that sets this variable, `export NAME=value` or without `export`,
+/// without the quotes around it. The shell is not run, so a value that is built from others stays as it is written.
+pub fn exported<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let lines = text.lines().map(|l| l.trim().strip_prefix("export ").unwrap_or(l.trim()));
+    let value = lines.filter_map(|l| l.strip_prefix(name)?.strip_prefix('=')).next_back()?;
+    Some(value.trim().trim_matches(['"', '\'']))
 }
 
 #[cfg(test)]
@@ -290,6 +308,18 @@ mod tests {
         assert_eq!(xml("a<!-- b -->c<!-- d"), "ac");
         assert_eq!(elements("<a> 1 </a><b/><a>2</a><a>", "a").collect::<Vec<_>>(), ["1", "2"]);
         assert_eq!(script("a '//' /* b */ \"\\\"//\" // c\nd"), "a '//'  \"\\\"//\" \nd");
+    }
+
+    #[test]
+    fn reads_what_a_shell_profile_sets() {
+        let text = "# export A=1\nexport A='x'\n  B=\"y z\"\nexport AB=2\nA=3 # why\n";
+        assert_eq!((exported(text, "A"), exported(text, "B"), exported(text, "C")), (Some("3 # why"), Some("y z"), None));
+        for host in ["localhost:8", "a.localhost", "127.0.0.1", "[::1]:4"] {
+            assert!(local(host), "{host}");
+        }
+        for host in ["a.test:8", "127.evil.test", "[fe80::1]", "localhost.test"] {
+            assert!(!local(host), "{host}");
+        }
     }
 
     #[test]

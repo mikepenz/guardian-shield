@@ -2,6 +2,7 @@
 //! Git 2.54 and newer run a hook set up like this next to those of each repository, so no repository changes.
 
 use crate::{block::Block, read, write};
+use guardian_format::{PROFILES, exported};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -63,15 +64,11 @@ impl Places {
 /// The last `export NAME=value` of the usual shell profiles, with the home folder filled in.
 fn in_profiles(home: &Path, name: &str) -> Option<PathBuf> {
     let mut found = None;
-    for profile in [".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"] {
+    for profile in PROFILES {
         let Ok(Some(text)) = read(&home.join(profile)) else { continue };
-        for line in text.lines() {
-            let line = line.trim().strip_prefix("export ").unwrap_or(line.trim());
-            let Some(value) = line.strip_prefix(name).and_then(|l| l.strip_prefix('=')) else { continue };
-            let value = value.trim().trim_matches(['"', '\'']);
-            let below = ["~/", "$HOME/", "${HOME}/"].iter().find_map(|p| value.strip_prefix(p));
-            found = Some(below.map_or_else(|| PathBuf::from(value), |rest| home.join(rest)));
-        }
+        let Some(value) = exported(&text, name) else { continue };
+        let below = ["~/", "$HOME/", "${HOME}/"].iter().find_map(|p| value.strip_prefix(p));
+        found = Some(below.map_or_else(|| PathBuf::from(value), |rest| home.join(rest)));
     }
     found
 }

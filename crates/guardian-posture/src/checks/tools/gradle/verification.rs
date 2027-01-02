@@ -1,4 +1,4 @@
-use super::there;
+use super::{PROPERTIES, property, there};
 use crate::{
     Check, Mac, Outcome,
     edit::{Edit, Form},
@@ -24,11 +24,9 @@ impl Check for GradleVerification {
     }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
-        let text = mac.read_home(".gradle/gradle.properties")?.unwrap_or_default();
-        let lines = text.lines().map(str::trim_start).filter(|l| !l.starts_with(['#', '!']));
-        let value = lines.filter_map(|l| l.strip_prefix(NAME)?.strip_prefix([' ', '\t', '=', ':'])).next_back();
+        let text = mac.read_home(PROPERTIES)?.unwrap_or_default();
         let fix = "Remove the line org.gradle.dependency.verification from ~/.gradle/gradle.properties.";
-        match value.map(|v| v.trim_matches([' ', '\t', '=', ':']).to_ascii_lowercase()).as_deref() {
+        match property(&text, NAME).map(str::to_ascii_lowercase).as_deref() {
             Some("off") => Outcome::bad("Gradle verifies no dependency (org.gradle.dependency.verification).", fix),
             Some("lenient") => Outcome::weak("Gradle only warns about a dependency that fails verification.", fix),
             _ => Outcome::good("Nothing of yours turns off the verification that a project asks for."),
@@ -36,6 +34,6 @@ impl Check for GradleVerification {
     }
 
     fn edits(&self, _: &Mac) -> Vec<Edit> {
-        vec![Edit { file: ".gradle/gradle.properties", form: Form::Properties, name: NAME, value: None }]
+        vec![Edit { file: PROPERTIES, form: Form::Properties, name: NAME, value: None }]
     }
 }

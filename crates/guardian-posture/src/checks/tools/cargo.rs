@@ -1,6 +1,6 @@
 //! Cargo. Build scripts always run there, so the wait before new versions is what helps.
 
-use super::wait;
+use super::{proxy::Proxy, wait};
 use crate::{
     Check, Mac, Outcome,
     early::{Early, Release},
@@ -45,6 +45,18 @@ fn settings(mac: &Mac) -> io::Result<Settings> {
     Ok(toml(&text.unwrap_or_default()))
 }
 
+/// Whether there is something of Cargo.
+fn there(mac: &Mac) -> bool {
+    FILES.iter().any(|f| mac.has(f)) || mac.program("cargo").is_some()
+}
+
+pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
+    if !there(mac) {
+        return Ok(Vec::new());
+    }
+    Ok(settings(mac)?.get("http.proxy").and_then(|address| Proxy::new("Cargo", address)).into_iter().collect())
+}
+
 /// The wait in minutes.
 fn age(settings: &Settings) -> io::Result<f64> {
     // The one for crates.io alone wins.
@@ -63,7 +75,7 @@ impl Check for CargoAge {
         wait::WHY
     }
     fn applies(&self, mac: &Mac) -> bool {
-        FILES.iter().any(|f| mac.has(f)) || mac.program("cargo").is_some()
+        there(mac)
     }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
