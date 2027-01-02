@@ -13,6 +13,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+guardian-format = { path = "../crates/guardian-format" }
 guardian-github = { path = "../crates/guardian-github" }
 guardian-import = { path = "../crates/guardian-import" }
 guardian-pgp = { path = "../crates/guardian-pgp" }
@@ -58,6 +59,13 @@ bench = false
 [[bin]]
 name = "github"
 path = "fuzz_targets/github.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "configs"
+path = "fuzz_targets/configs.rs"
 test = false
 doc = false
 bench = false
