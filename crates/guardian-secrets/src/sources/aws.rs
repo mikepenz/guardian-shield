@@ -1,4 +1,5 @@
 use super::{Hit, Place, Source};
+use crate::reach::Rank;
 use crate::{
     Finding, Kind, parse,
     plan::{Step, Vault},
@@ -53,6 +54,9 @@ impl Source for Aws {
         steps.extend(vault.env_file(&item, &lines, "aws sts get-caller-identity"));
         steps.push(Step::say(format!("Delete the two key lines of the profile {profile} from {file}.")));
         steps
+    }
+    fn rank(&self) -> Rank {
+        Rank::Cloud
     }
     fn rotate(&self, finding: &Finding) -> Step {
         Step::say(if finding.kind == Kind::SessionToken {

@@ -27,6 +27,7 @@ mod tool;
 use crate::{
     Finding, Kind, files,
     plan::{Step, Vault},
+    reach::Rank,
     values,
 };
 use std::path::{Path, PathBuf};
@@ -103,6 +104,10 @@ pub trait Source: Sync {
     fn steps(&self, finding: &Finding, vault: Vault) -> Vec<Step>;
     /// How to replace the secret.
     fn rotate(&self, finding: &Finding) -> Step;
+    /// How urgent replacing it is once malware may have read it.
+    fn rank(&self) -> Rank {
+        Rank::Rest
+    }
     /// Larger files are told as unread.
     fn limit(&self) -> u64 {
         files::MAX_SIZE

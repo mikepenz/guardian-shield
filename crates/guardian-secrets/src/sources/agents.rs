@@ -4,6 +4,7 @@ use super::{
     Place,
     tool::{Tool, settings},
 };
+use crate::reach::Rank;
 
 fn names_servers(name: &str) -> bool {
     matches!(name, "mcp.json" | ".mcp.json" | "settings.local.json")
@@ -33,5 +34,5 @@ pub const AGENTS: Tool = Tool::new(
         None,
     )],
     "Where the secret was issued, make a new one, put it into the item and revoke the old one.",
-)
+).ranked(Rank::Paid)
 .large();

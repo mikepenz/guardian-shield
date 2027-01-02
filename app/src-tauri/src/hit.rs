@@ -4,7 +4,10 @@
 use crate::{import, project_folders, service};
 use guardian_sweep::{Places, Report};
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::atomic::AtomicBool};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
 use tauri::{AppHandle, Manager};
 
 type Ask = dyn Fn(&Value) -> Result<Value, String>;
@@ -23,6 +26,17 @@ pub async fn am_i_hit(app: AppHandle, ran: bool, said: bool) -> Result<Value, St
         let _ = service::ask(json!({ "command": "open-incident", "causes": causes })).await;
     }
     Ok(answer)
+}
+
+/// What code that ran could have reached, with how to replace each. Like the list of secrets, only for the window and
+/// only when a person asks: neither the service nor agents get it, as it says where to look.
+#[tauri::command]
+pub async fn within_reach() -> Result<Value, String> {
+    let folders = project_folders().await;
+    let home = crate::home()?;
+    let list = move || guardian_secrets::within_reach(&home, Path::new("/"), &folders);
+    let reach = tauri::async_runtime::spawn_blocking(list).await.map_err(|e| e.to_string())?;
+    serde_json::to_value(reach).map_err(|e| e.to_string())
 }
 
 /// What the window gets, and what is worth noting as a reason for an incident.

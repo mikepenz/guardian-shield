@@ -68,6 +68,7 @@ fn main() {
             open_pane,
             report,
             hit::am_i_hit,
+            hit::within_reach,
             secrets,
             conversation_secrets,
             remove_conversation_secret,

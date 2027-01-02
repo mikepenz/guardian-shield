@@ -195,6 +195,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
     : args.ecosystem === 'npm' ? [{ tool: 'npm', file: null, code: `npm install ${args.package}@${args.version} --min-release-age-exclude=${args.package}`, note: 'It becomes a direct dependency of the project.' }, { tool: 'pnpm', file: 'pnpm-workspace.yaml', code: `minimumReleaseAgeExclude:\n  - '${args.package}@${args.version}'`, note: 'Then add or update it as usual. It is only about this version, so it can stay.' }] : [];
   if (name === 'secrets') return secrets(flag);
   if (name === 'am_i_hit') return hit.check(flag);
+  if (name === 'within_reach') return hit.reach;
   if (name === 'conversation_secrets') return conversations(flag);
   if (name === 'remove_conversation_secret') return removeLeak(args.id);
   if (name === 'claude_terminals') return ['rex'];

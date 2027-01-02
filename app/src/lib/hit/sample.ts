@@ -1,5 +1,5 @@
 // Made-up answers for the preview. `?state=hit` has a package and a token monitor, any other state finds nothing.
-import type { Answer, Incident } from './hit';
+import type { Answer, Incident, Reach } from './hit';
 
 const at = Date.now() / 1000;
 const not_checked = ['caches that cannot be searched by name: /Users/me/Library/pnpm/store', 'copies of packages of other ecosystems than npm and PyPI, and caches that a setting moved elsewhere', 'hooks and tasks in the settings of coding agents and editors, and traces that are not in our list', 'unknown or new malware, and what only ran in memory', 'files and processes that only an administrator can see, and other accounts', 'containers, virtual machines and CI', 'whether data was already sent'];
@@ -34,3 +34,15 @@ const hit: Answer = {
 const nothing: Answer = { warning: null, problem: null, steps: [], report: { at, matched: true, checked, not_checked, hits: [], traces: [] } };
 
 export const check = (state: string | null) => (state === 'hit' ? hit : nothing);
+
+const item = (id: string, rank: number, title: string, replace: string, misuse: string, place: string | null = null, line: number | null = null) => ({ id, rank, title, place, line, replace, misuse });
+export const reach: Reach = {
+  groups: [{ rank: 1, title: 'What gives access to everything else. Do this from another device' }, { rank: 2, title: 'Registry tokens, as they can spread the malware in your name' }, { rank: 3, title: 'Code hosting' }],
+  items: [
+    item('reach:email', 1, 'Email', 'Change the password and sign out all other sessions, from another device. Whoever reads your email can reset most other passwords.', 'Rules that forward or hide mail, new app passwords and devices, and the list of sign-ins.'),
+    item('reach:browsers', 1, 'Signed-in browser sessions', 'On the websites that matter, sign out all sessions from another device. A stolen session works without your password or second factor.', 'The list of sessions and devices on each website.'),
+    item('0000', 2, 'npm: //registry.npmjs.org/:_authToken', 'Delete the token on the website and make a new one.', 'Where this secret gives access: sign-ins, changes and usage that you don’t know.', '/Users/me/.npmrc', 3),
+    item('reach:github', 3, 'GitHub', 'In your settings on GitHub: revoke applications and personal access tokens, and remove SSH and signing keys that you don’t need or know.', 'New repositories, workflows, self-hosted runners, deploy keys, releases and the security log of your account and organisations.', '/Users/me/.config/gh/hosts.yml'),
+  ],
+  unread: [],
+};

@@ -26,3 +26,7 @@ export function causes(all: Cause[]): string {
   if (all.some((c) => c.kind === 'said')) parts.push('you said that you ran something');
   return parts.join(', ');
 }
+
+/** Something that code which ran could have reached, and how to replace it. Never a value. */
+export interface Item { id: string; rank: number; title: string; place: string | null; line: number | null; replace: string; misuse: string }
+export interface Reach { groups: { rank: number; title: string }[]; items: Item[]; unread: { file: string; why: string }[] }

@@ -1,4 +1,5 @@
 use super::{Hit, Place, Source};
+use crate::reach::Rank;
 use crate::{
     Finding, Kind, keys,
     plan::{Step, Vault, quote},
@@ -58,6 +59,9 @@ impl Source for Ssh {
         ));
         steps.push(Step::copy("Then delete the file. The public key (.pub) can stay.", format!("rm {path}.old")));
         steps
+    }
+    fn rank(&self) -> Rank {
+        Rank::Servers
     }
     fn rotate(&self, _: &Finding) -> Step {
         Step::say(

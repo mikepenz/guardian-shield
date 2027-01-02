@@ -193,6 +193,8 @@ Next to some findings a button hands the finding to Claude Code (`app/src-tauri/
 - **In the app**, Am I hit? runs the same check when a person asks and shows what to do in order, with commands to run by hand. Guardian Shield runs none of them. The commands move files and never delete one, a path is one quoted word, and no command is offered for a name that had to be changed to be shown, or for a file or process of which only the name fits.
 - **An incident** is a note of the service that malware may be on this Mac. It is opened when a malware report matches what was used here, when a check finds a copy or a sure trace, or when a person says that they ran something. It holds package names and versions and the names of indicators, no path. While it is open the warning about revoking stays. Opening one only warns more, so nothing is asked, and only the app and the service can do it. **Closing one needs a person to confirm.** Nothing is locked while it is open: revoking a token and every other step stays with the person.
 
+- **Secrets within reach**, on the same screen and only when asked, lists what code that ran as you could have read: what the secret scan finds, and other sign-ins, for which it only looks whether a file or folder is there. It opens none of those, asks no keychain and shows no value. The list goes to the window only: not to the service, agents or `guardian hit`, as it says where to look. Which items you ticked is kept by the app. It is not complete: a secret can lie anywhere.
+
 ## Data
 
 | Stored | Where | Who can read it |

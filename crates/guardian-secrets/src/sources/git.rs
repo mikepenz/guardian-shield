@@ -2,6 +2,7 @@
 //! of repositories.
 
 use super::{Hit, Place, tool::Tool};
+use crate::reach::Rank;
 use crate::{Kind, values};
 
 /// The password of each address on a line, under the name of its server.
@@ -58,4 +59,5 @@ pub const GIT: Tool = Tool::new(
         ),
     ],
     "On the server, revoke the token or change the password, and put the new one into the item.",
-);
+)
+.ranked(Rank::Code);
