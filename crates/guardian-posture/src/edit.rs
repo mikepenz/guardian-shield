@@ -1,6 +1,7 @@
 //! Fixes that the app can make: one setting of one file is set or taken out. Every check names its own edits. They are
 //! offered only if they are known to work: the check is run on the changed text first, and nothing else may change.
 
+mod git;
 mod json;
 
 use crate::{Check, Mac, State};
@@ -23,6 +24,8 @@ pub enum Form {
     Words,
     /// An entry of the outer object of JSON with comments. The value is JSON, and nothing is ever taken out.
     Json,
+    /// `name = value` in the section with this name of a settings file of Git. Nothing is ever taken out.
+    Git(&'static str),
 }
 
 pub struct Edit {
@@ -56,7 +59,7 @@ impl Form {
         match self {
             Self::Npmrc | Self::Properties => format!("{name}={value}"),
             Self::Yaml => format!("{name}: {value}"),
-            Self::Toml(_) => format!("{name} = {value}"),
+            Self::Toml(_) | Self::Git(_) => format!("{name} = {value}"),
             Self::Words => format!("{name} {value}"),
             Self::Json => format!("\"{name}\": {value}"),
         }
@@ -72,8 +75,8 @@ impl Form {
             Self::Yaml => rest.trim_start().starts_with(':'),
             Self::Properties => rest.starts_with(['=', ':', ' ', '\t']),
             Self::Words => rest.starts_with([' ', '\t']),
-            // Not written line by line, see `json`.
-            Self::Json => false,
+            // Not written line by line, see `json` and `git`.
+            Self::Json | Self::Git(_) => false,
         }
     }
 
@@ -87,7 +90,7 @@ impl Form {
             Self::Npmrc => npmrc(text).collect(),
             Self::Yaml => yaml(text).0,
             Self::Toml(_) => toml(text).0,
-            Self::Properties | Self::Words | Self::Json => {
+            Self::Properties | Self::Words | Self::Json | Self::Git(_) => {
                 text.lines().filter(|l| !l.trim().is_empty() && !self.sets(l, name)).map(|l| (l.to_owned(), String::new())).collect()
             }
         };
@@ -123,6 +126,10 @@ impl Edit {
                 // Only the entry itself is shown, since its line can hold others.
                 let shown = |old: String| self.form.line(self.name, if usual(&old) { &old } else { "…" });
                 Some((after, old.map(shown).into_iter().collect()))
+            }
+            Form::Git(section) => {
+                let (after, old) = git::set(text, section, self.name, self.value.as_deref()?)?;
+                Some((after, old.map(|line| self.shown(&line)).into_iter().collect()))
             }
             _ => self.apply_to_lines(text),
         }
@@ -198,9 +205,9 @@ pub fn plan(mac: &Mac, check: &dyn Check) -> (Vec<Change>, Vec<Shown>) {
         };
         let now = then.changed.get(&file).or(before.as_ref()).map(String::as_str).unwrap_or_default();
         let Some((after, remove)) = edit.apply(now) else { continue };
-        // Which table it goes into is worth knowing.
+        // Which table or section it goes into is worth knowing.
         let table = match edit.form {
-            Form::Toml(t) if !t.is_empty() => format!(" [{t}]"),
+            Form::Toml(t) | Form::Git(t) if !t.is_empty() => format!(" [{t}]"),
             _ => String::new(),
         };
         shown.push(Shown {

@@ -6,6 +6,7 @@
 
 mod checks {
     pub mod editors;
+    pub mod git;
     pub mod mac;
     pub mod sudo;
     pub mod tools;
@@ -111,15 +112,17 @@ pub const SUDO: Group = checks::sudo::GROUP;
 pub const MAC: Group = checks::mac::GROUP;
 /// How the package managers of a person are set up. Needs a `Mac` with a home folder.
 pub const TOOLS: Group = checks::tools::GROUP;
+/// How Git treats folders that others wrote. Needs a `Mac` with a home folder.
+pub const GIT: Group = checks::git::GROUP;
 /// How the editors of a person treat code of others. Needs a `Mac` with a home folder.
 pub const EDITORS: Group = checks::editors::GROUP;
 /// The groups about the settings of a person, which the app may offer to fix.
-const PERSONAL: [Group; 2] = [TOOLS, EDITORS];
+const PERSONAL: [Group; 3] = [TOOLS, GIT, EDITORS];
 
 /// The wait before new versions that tools should have, if the person chose none.
 pub const USUAL_WAIT: u32 = 7;
 
-/// What a person can read about their own Mac: macOS, and the package managers and editors they use. `wait` is in days,
+/// What a person can read about their own Mac: macOS, and the package managers, Git and editors they use. `wait` is in days,
 /// the one that the person chose for Guardian Shield.
 pub fn mine(home: &Path, wait: u32) -> Vec<Finding> {
     let mac = Mac::of(home, wait);

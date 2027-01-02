@@ -46,7 +46,7 @@ fn tools() -> Value {
         ),
         tool(
             "check_mac",
-            "How well macOS, the package managers and the editors of this person are set up, with what to change and what that costs. Explain what you find. Leave settings of macOS to the person, and change a settings file of a tool or editor only if they ask for it.",
+            "How well macOS, the package managers, Git and the editors of this person are set up, with what to change and what that costs. Explain what you find. Leave settings of macOS to the person, and change a settings file of a tool, Git or an editor only if they ask for it.",
             json!({}),
             json!([]),
             true
