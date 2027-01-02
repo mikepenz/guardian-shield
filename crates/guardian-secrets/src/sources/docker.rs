@@ -1,4 +1,5 @@
 use super::{Hit, Place, Source};
+use crate::reach::Rank;
 use crate::{
     Finding, Kind,
     plan::{Step, Vault, is_plain},
@@ -63,6 +64,9 @@ impl Source for Docker {
                 ),
             },
         ]
+    }
+    fn rank(&self) -> Rank {
+        Rank::Publish
     }
     fn rotate(&self, _: &Finding) -> Step {
         Step::say(

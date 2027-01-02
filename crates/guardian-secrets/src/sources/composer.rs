@@ -4,6 +4,7 @@ use super::{
     Place,
     tool::{Tool, settings},
 };
+use crate::reach::Rank;
 
 fn is_auth(name: &str) -> bool {
     name == "auth.json"
@@ -19,4 +20,4 @@ pub const COMPOSER: Tool = Tool::new(
         None,
     )],
     "On the server of the repository, make a new token or password, put it into the item and revoke the old one.",
-);
+).ranked(Rank::Publish);

@@ -1,6 +1,7 @@
 //! Gradle's init scripts, where passwords of repositories are written into code.
 
 use super::{Hit, Place, tool::Tool};
+use crate::reach::Rank;
 use crate::{Kind, named};
 
 fn read(text: &str) -> Vec<Hit> {
@@ -24,4 +25,5 @@ pub const GRADLE_SCRIPTS: Tool = Tool::new(
         None,
     )],
     "Where the secret was issued, make a new one, put it into the item and revoke the old one.",
-);
+)
+.ranked(Rank::Publish);

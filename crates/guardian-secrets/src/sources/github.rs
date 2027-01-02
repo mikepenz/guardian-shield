@@ -1,4 +1,5 @@
 use super::{Hit, Place, Source};
+use crate::reach::Rank;
 use crate::{
     Finding, Kind, parse,
     plan::{Step, Vault, is_plain},
@@ -55,6 +56,9 @@ impl Source for GitHub {
             format!("gh auth logout --hostname {host}"),
         ));
         steps
+    }
+    fn rank(&self) -> Rank {
+        Rank::Code
     }
     fn rotate(&self, _: &Finding) -> Step {
         Step::say(

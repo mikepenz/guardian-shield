@@ -1,6 +1,7 @@
 //! The properties files of a project that build scripts read themselves, most of them for Android.
 
 use super::{Hit, Place, Source, gradle};
+use crate::reach::Rank;
 use crate::{
     Finding,
     plan::{Step, Vault, variable},
@@ -35,6 +36,9 @@ impl Source for Android {
         ));
         steps.push(Step::say(format!("Delete the line from {}.", finding.file.display())));
         steps
+    }
+    fn rank(&self) -> Rank {
+        Rank::Publish
     }
     fn rotate(&self, _: &Finding) -> Step {
         Step::say(

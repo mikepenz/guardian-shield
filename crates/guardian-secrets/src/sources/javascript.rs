@@ -4,6 +4,7 @@ use super::{
     Hit, Place,
     tool::{Tool, settings},
 };
+use crate::reach::Rank;
 use crate::{Kind, parse, values};
 
 /// Also the login that Yarn keeps under a name that does not say so.
@@ -26,7 +27,8 @@ pub const YARN: Tool = Tool::new(
     with_ident,
     &[("Yarn fills in variables. Put this in place of the value.", Some("npmAuthToken: \"${NPM_TOKEN}\""))],
     "On the website of the registry, make a new token, put it into the item and delete the old one.",
-);
+)
+.ranked(Rank::Publish);
 
 fn is_bunfig(name: &str) -> bool {
     matches!(name, "bunfig.toml" | ".bunfig.toml")
@@ -39,4 +41,5 @@ pub const BUN: Tool = Tool::new(
     settings,
     &[("Bun fills in variables. Put this in place of the value.", Some("token = \"$NPM_TOKEN\""))],
     "On the website of the registry, make a new token, put it into the item and delete the old one.",
-);
+)
+.ranked(Rank::Publish);

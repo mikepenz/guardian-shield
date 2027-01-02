@@ -1,4 +1,5 @@
 use super::{Hit, Place, Source};
+use crate::reach::Rank;
 use crate::{
     Finding, Kind, parse,
     plan::{Step, Vault},
@@ -44,6 +45,9 @@ impl Source for Pypi {
         }
         steps.push(Step::say("Delete the `password` line from ~/.pypirc."));
         steps
+    }
+    fn rank(&self) -> Rank {
+        Rank::Publish
     }
     fn rotate(&self, _: &Finding) -> Step {
         Step::say(

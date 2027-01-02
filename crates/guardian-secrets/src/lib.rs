@@ -3,6 +3,9 @@
 //! AI agents, which a person asks for.
 //!
 //! Every kind of place has a file of its own in `sources`. To add one, write that file and name it in `ALL`.
+//! [`within_reach`] ranks what is found, for when malware may have read it, and adds the sign-ins that keep their secrets
+//! elsewhere, of which it only looks whether they are there.
+//!
 //! Nothing that comes out of this crate holds a secret: what is kept of one is a masked hint. Only the look through
 //! `conversations` with AI agents holds the values found in files, in memory, to find their copies.
 
@@ -16,6 +19,7 @@ mod known;
 pub mod named;
 mod parse;
 mod plan;
+mod reach;
 mod rules;
 mod sources;
 #[cfg(test)]
@@ -24,6 +28,7 @@ mod values;
 
 pub use conversations::{Cache, Conversations, Leak, Removed, Spot, StillIn, conversations, remove as remove_from_conversations};
 pub use plan::{Plan, Step, plan};
+pub use reach::{Group, Item, Reach, within_reach};
 pub use sources::is_env_file;
 
 use known::Known;

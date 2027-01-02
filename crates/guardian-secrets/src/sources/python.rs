@@ -4,6 +4,7 @@ use super::{
     Place,
     tool::{Tool, settings},
 };
+use crate::reach::Rank;
 
 pub const PIP: Tool = Tool::new(
     "pip",
@@ -15,7 +16,7 @@ pub const PIP: Tool = Tool::new(
         Some("pip config set global.keyring-provider subprocess"),
     )],
     "On the server of the index, make a new token or password, put it into the item and remove the old one.",
-);
+).ranked(Rank::Publish);
 
 pub const UV: Tool = Tool::new(
     "uv",
@@ -27,4 +28,4 @@ pub const UV: Tool = Tool::new(
         Some("export UV_PREVIEW_FEATURES=native-auth"),
     )],
     "On the server of the index, make a new token or password, put it into the item and remove the old one.",
-);
+).ranked(Rank::Publish);

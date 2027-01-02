@@ -4,6 +4,7 @@ use super::{
     Hit, Place,
     tool::{Tool, settings},
 };
+use crate::reach::Rank;
 
 pub const KUBERNETES: Tool = Tool::new(
     "kubernetes",
@@ -15,7 +16,7 @@ pub const KUBERNETES: Tool = Tool::new(
         None,
     )],
     "Issue a new token or certificate for the cluster and revoke the old one, or remove what it gave access to.",
-);
+).ranked(Rank::Cloud);
 
 /// The secret of gcloud's own sign-in is the same for everyone who uses gcloud.
 fn without_the_public_secret(text: &str) -> Vec<Hit> {
@@ -32,7 +33,8 @@ pub const GCLOUD: Tool = Tool::new(
         Some("gcloud auth application-default revoke"),
     )],
     "Revoke the sign-in. A key of a service account is deleted in the console, under the account's keys.",
-);
+)
+.ranked(Rank::Cloud);
 
 pub const AZURE: Tool = Tool::new(
     "azure",
@@ -41,7 +43,8 @@ pub const AZURE: Tool = Tool::new(
     settings,
     &[("The Azure command line tool keeps these itself. Sign out while nothing needs it.", Some("az logout"))],
     "Sign out everywhere. For a service principal, make a new client secret and delete the old one.",
-);
+)
+.ranked(Rank::Cloud);
 
 /// Variables of a run and the state that it leaves, which holds what was made in the clear.
 fn is_terraform(name: &str) -> bool {
@@ -58,5 +61,5 @@ pub const TERRAFORM: Tool = Tool::new(
         None,
     )],
     "Where the secret was issued, make a new one and revoke the old one. Old states and their backups still hold it.",
-)
+).ranked(Rank::Cloud)
 .large();

@@ -1,9 +1,22 @@
 // Nothing is read until a person asks. What is found stays until the app quits.
 import { call } from '../api';
 import { app, refresh } from '../state.svelte';
-import type { Answer } from './hit';
+import type { Answer, Reach } from './hit';
 
-export const session = $state({ answer: null as Answer | null, busy: false, error: '', said: false });
+export const session = $state({ answer: null as Answer | null, busy: false, error: '', said: false, reach: null as Reach | null, listing: false });
+
+/** Lists what was within reach. It reads the same files as the Secrets screen. */
+export async function list() {
+  if (session.listing) return;
+  session.listing = true;
+  try {
+    session.reach = await call<Reach>('within_reach');
+    session.error = '';
+  } catch (e) {
+    session.error = String(e);
+  }
+  session.listing = false;
+}
 
 export async function check(said = false) {
   if (session.busy) return;
@@ -21,15 +34,15 @@ export async function check(said = false) {
   await refresh();
 }
 
-// Only which steps a person ticked is kept, for one incident.
-const KEY = 'hit-done';
-export function ticked(incident: number): string[] {
+// Only which boxes a person ticked is kept, for one incident. Ids say nothing about a secret.
+export type List = 'hit-done' | 'hit-replaced';
+export function ticked(list: List, incident: number): string[] {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-    const { id, steps } = (kept ?? {}) as { id?: unknown; steps?: unknown };
-    return id === incident && Array.isArray(steps) ? steps.filter((s) => typeof s === 'string') : [];
+    const kept: unknown = JSON.parse(localStorage.getItem(list) ?? 'null');
+    const { id, done } = (kept ?? {}) as { id?: unknown; done?: unknown };
+    return id === incident && Array.isArray(done) ? done.filter((d) => typeof d === 'string') : [];
   } catch { return []; }
 }
-export function keep(incident: number, steps: string[]) {
-  try { localStorage.setItem(KEY, JSON.stringify({ id: incident, steps })); } catch {}
+export function keep(list: List, incident: number, done: string[]) {
+  try { localStorage.setItem(list, JSON.stringify({ id: incident, done })); } catch {}
 }

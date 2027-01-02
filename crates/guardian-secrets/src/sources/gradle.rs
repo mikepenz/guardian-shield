@@ -1,4 +1,5 @@
 use super::{Hit, Place, Source};
+use crate::reach::Rank;
 use crate::{
     Finding,
     plan::{Step, Vault},
@@ -75,6 +76,9 @@ impl Source for Gradle {
         steps.extend(vault.env_file(&item, &format!("{name}={}", vault.reference(&item)), "./gradlew publish"));
         steps.push(Step::say(format!("Delete the line from {}.", finding.file.display())));
         steps
+    }
+    fn rank(&self) -> Rank {
+        Rank::Publish
     }
     fn rotate(&self, _: &Finding) -> Step {
         Step::say(

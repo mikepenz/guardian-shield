@@ -1,4 +1,5 @@
 use super::{Hit, Place, Source};
+use crate::reach::Rank;
 use crate::{
     Finding, Kind,
     plan::{Step, Vault, variable},
@@ -78,6 +79,9 @@ impl Source for Maven {
             Step::copy(format!("In ~/.m2/settings.xml, replace the {tag} with the variable."), format!("<{tag}>${{env.{name}}}</{tag}>")),
         );
         steps
+    }
+    fn rank(&self) -> Rank {
+        Rank::Publish
     }
     fn rotate(&self, _: &Finding) -> Step {
         Step::say(

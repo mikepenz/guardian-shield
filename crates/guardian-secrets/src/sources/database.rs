@@ -4,6 +4,7 @@ use super::{
     Hit, Place,
     tool::{Tool, settings},
 };
+use crate::reach::Rank;
 use crate::{Kind, values};
 
 /// `host:port:database:user:password`, where a `\` takes the colon after it literally.
@@ -33,7 +34,8 @@ pub const POSTGRES: Tool = Tool::new(
     pgpass,
     &[("The PostgreSQL tools take the password from the variable `PGPASSWORD`. Give it from the password manager.", None)],
     "On the database server, change the password and put the new one into the item.",
-);
+)
+.ranked(Rank::Servers);
 
 pub const MYSQL: Tool = Tool::new(
     "mysql",
@@ -42,4 +44,5 @@ pub const MYSQL: Tool = Tool::new(
     settings,
     &[("The MySQL tools take the password from the variable `MYSQL_PWD`. Give it from the password manager.", None)],
     "On the database server, change the password and put the new one into the item.",
-);
+)
+.ranked(Rank::Servers);

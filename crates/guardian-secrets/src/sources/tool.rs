@@ -5,6 +5,7 @@ use super::{Hit, Place, Source};
 use crate::{
     Finding, files, parse,
     plan::{Step, Vault},
+    reach::Rank,
     values,
 };
 
@@ -18,6 +19,7 @@ pub struct Tool {
     rotate: &'static str,
     removal: Option<(&'static str, &'static str)>,
     limit: u64,
+    rank: Rank,
 }
 
 impl Tool {
@@ -29,7 +31,11 @@ impl Tool {
         instead: &'static [(&'static str, Option<&'static str>)],
         rotate: &'static str,
     ) -> Self {
-        Self { id, title, places, read, instead, rotate, removal: None, limit: files::MAX_SIZE }
+        Self { id, title, places, read, instead, rotate, removal: None, limit: files::MAX_SIZE, rank: Rank::Rest }
+    }
+    pub const fn ranked(mut self, rank: Rank) -> Self {
+        self.rank = rank;
+        self
     }
     /// For files that only grow.
     pub const fn large(mut self) -> Self {
@@ -80,6 +86,9 @@ impl Source for Tool {
     }
     fn limit(&self) -> u64 {
         self.limit
+    }
+    fn rank(&self) -> Rank {
+        self.rank
     }
     fn steps(&self, finding: &Finding, vault: Vault) -> Vec<Step> {
         let item = vault.item(&[self.id, finding.project(), &finding.key]);
