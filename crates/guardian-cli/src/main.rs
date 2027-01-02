@@ -3,6 +3,7 @@
 #[macro_use]
 mod pipe;
 mod commit_check;
+mod extensions;
 mod github;
 mod mcp;
 
@@ -25,6 +26,7 @@ const USAGE: &str = "guardian <command> [--json]
   ask <ecosystem> <package> <version> <reason>
                               asks the person to allow a version that waits. This does not allow it
   check                       how well macOS and your package managers are set up, and what to change
+  extensions                  what your editors and IDEs have installed, and what is known about it
   github                      lists your GitHub repositories, with your `gh`
   github audit <owner/repo>... | --all
                               how well they are set up, and what to change. Only reads. `--all` leaves out forks
@@ -69,8 +71,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (flags, args) = split(all);
     // These change files of the person. As root, a link among them could lead to a file of the system.
     let own_files = args.first().is_some_and(|a| a == "setup" || a == "skill") || args.starts_with(&["command".into(), "container".into()]);
-    // As root, `gh` would not find the sign-in of the person, and the tools of theirs would run with all rights.
-    let as_person = own_files || args.first().is_some_and(|a| a == "github");
+    // As root, `gh` would not find the sign-in of the person, and the tools of theirs would run with all rights. The
+    // folders of editors are of the person too.
+    let as_person = own_files || args.first().is_some_and(|a| a == "github" || a == "extensions");
     if as_person && guardian_setup::service::is_root() {
         return Err("Run this without sudo.".into());
     }
@@ -87,6 +90,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["mcp"] => return mcp::serve(),
+        ["extensions"] => return extensions::run(flags.iter().any(|f| f == "--json")),
         ["command", what @ ("install" | "remove")] => {
             if !guardian_setup::service::is_root() {
                 return Err(format!("This needs an administrator: sudo '{}' command {what}", std::env::current_exe()?.display()).into());

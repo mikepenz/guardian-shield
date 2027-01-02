@@ -17,6 +17,13 @@ fn tools() -> Value {
     });
     let mut request = package.clone();
     request["reason"] = text("Why this version is needed now, in one sentence. The person reads it");
+    // Extensions and plugins can be asked about, but nothing of them waits for an approval.
+    let mut explained = package;
+    if let Some(ecosystems) = explained["ecosystem"]["enum"].as_array_mut() {
+        ecosystems.extend(["vscode", "openvsx", "jetbrains"].map(Value::from));
+    }
+    explained["ecosystem"]["description"] =
+        "maven is also used by Gradle. vscode and openvsx are extensions of editors, jetbrains plugins of IDEs".into();
     let tool = |name: &str, description: &str, properties: Value, required: Value, read: bool| {
         json!({ "name": name, "description": description, "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             "annotations": { "readOnlyHint": read, "destructiveHint": false, "openWorldHint": false } })
@@ -25,15 +32,15 @@ fn tools() -> Value {
         tool("status", "Whether package downloads on this Mac are checked, and how long new versions wait.", json!({}), json!([]), true),
         tool(
             "list_vulnerabilities",
-            "Known problems in packages that were downloaded on this Mac, worst first, with the version that fixes each.",
+            "Known problems in packages that were downloaded on this Mac, and in extensions and plugins that its editors have installed, worst first, with the version that fixes each.",
             json!({ "project": text("Absolute path of a project folder. Without it, all projects") }),
             json!([]),
             true
         ),
         tool(
             "explain_block",
-            "Why a package version was refused or is missing, and which version can be used instead. Use this when an install fails with 403 or cannot find a version.",
-            package,
+            "Why a package version was refused or is missing, and which version can be used instead. Use this when an install fails with 403 or cannot find a version. Also says what is known about a version of an editor extension or IDE plugin.",
+            explained,
             json!(["ecosystem", "package", "version"]),
             true
         ),

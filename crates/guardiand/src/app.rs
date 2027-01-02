@@ -725,15 +725,20 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
     let mut findings = findings(store, None)?;
     let aside = store.archived()?;
     findings.retain(|f| f.malware || concerns(&f.projects, &aside));
+    // A copy of unknown origin is compared with every gallery that could hold it. It is still one thing to remove.
+    let thing = |f: &Finding| by_id(f.ecosystem).and_then(|e| e.add_on()).map_or(f.ecosystem, |a| a.noun);
+    let mut told = HashSet::new();
+    let malware: Vec<&Finding> =
+        findings.iter().filter(|f| f.malware && told.insert((thing(f), &f.package, &f.version, &f.projects))).collect();
     let mut status = control::status(store)?;
     status["off"] = store.policy().off.into();
     status["tools_ask"] = store.state(crate::local::ADDRESS)?.filter(|a| !a.is_empty()).into();
     status["paused_until"] = paused_until(store, now)?.into();
     Ok(json!({
         "now": now, "folders": store.folders()?, "status": status, "lanes": lanes, "bytes": bytes, "waiting": waiting, "blocked": blocked, "cleared": store.cleared()?, "not_set_up": control::not_set_up(store, now - DAY)?,
-        "problems": findings.iter().map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
-        "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
-        "differing": differing(store, 0)?, "moved": moved(store, 0)?, "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
+        "problems": findings.iter().map(|f| (thing(f), &f.package, &f.version)).collect::<HashSet<_>>().len(),
+        "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (thing(f), &f.package, &f.version)).collect::<HashSet<_>>().len(),
+        "differing": differing(store, 0)?, "moved": moved(store, 0)?, "malware": malware,
         "revoke_warning": revoke::warning(store, findings.iter().any(|f| f.malware), now)?,
     }))
 }
@@ -950,6 +955,8 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
         [since],
         |r| Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? })),
     )?;
+    let mut alerts = alerts;
+    addons::describe(store, &mut alerts)?;
     Ok(
         json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "news": alerts::since(store, since, now)?, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
@@ -1176,7 +1183,7 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     }
     Ok(
         json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "moved": moved, "versioned": versioned, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
-        "reports": reports }),
+        "add_on": addons::kind(eco), "reports": reports }),
     )
 }
 
@@ -1246,7 +1253,12 @@ fn projects(store: &Store) -> Result<Value, Error> {
             .filter(|m| m.sights.iter().any(|s| s.projects.contains(&path)))
             .map(|m| json!({ "ecosystem": m.ecosystem, "name": name(&m.ecosystem), "package": m.package, "version": m.version }))
             .collect();
-        projects.push(json!({ "path": path, "archived": archived.contains(&path), "moved": moved, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
+        let add_on = addons::of(&ecos);
+        let packages = match add_on {
+            Some(_) => addons::count(store, &path)?,
+            None => packages,
+        };
+        projects.push(json!({ "path": path, "add_on": add_on, "archived": archived.contains(&path), "moved": moved, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
     }
     Ok(json!({ "projects": projects }))
 }
@@ -1450,6 +1462,10 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     // By the same name as everywhere else, whichever record the decision happened to meet.
     let named = |id: &str| problems(eco, &bad, version).iter().find(|p| p.is(id)).map_or(id, |p| p.id()).to_owned();
     let safe = older.into_iter().filter(|v| !bad.iter().any(|a| a.affects(eco, v))).max_by(|a, b| eco.compare(a, b));
+    if let Some(add_on) = eco.add_on() {
+        let text = addons::explain(store, eco, add_on, &package, version)?;
+        return Ok(json!({ "explanation": text, "allowed_at": null, "used_before_and_fine": safe }));
+    }
     if !eco.passes_through() {
         let moved = store.moved(Some((eco.id(), &package, version)))?.iter().any(Moved::open);
         let text = if moved {
@@ -1492,6 +1508,7 @@ mod addons;
 mod alerts;
 mod feed;
 pub mod revoke;
+pub use addons::{Wanted, asked_about};
 #[cfg(test)]
 mod same;
 #[cfg(test)]
@@ -2097,6 +2114,23 @@ mod tests {
         report("MAL-1", 20);
         assert!(warned(false, 20 + 30 * DAY - 1), "also once the package was removed");
         assert!(!warned(false, 20 + 30 * DAY));
+    }
+
+    #[test]
+    fn an_extension_listed_for_two_galleries_is_one_thing_on_the_overview() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        for (id, gallery) in [("MAL-1", "VSCode"), ("MAL-2", "VSCode:https://open-vsx.org")] {
+            let body =
+                format!(r#"{{"id":"{id}","affected":[{{"package":{{"ecosystem":"{gallery}","name":"a.b"}},"versions":["1.0.0"]}}]}}"#);
+            store.update_advisories(&[guardian_core::advisory::parse(body.as_bytes()).unwrap()]).unwrap();
+        }
+        for gallery in ["vscode", "openvsx"] {
+            store.import(gallery, "Visual Studio Code", 10, &[("a.b".to_owned(), "1.0.0".to_owned())]).unwrap();
+        }
+        let seen = overview(&store, now()).unwrap();
+        assert_eq!((seen["malware"].as_array().unwrap().len(), seen["problems"].as_u64()), (1, Some(1)));
+        assert_eq!(findings(&store, None).unwrap().len(), 2, "each gallery is still named where packages are listed");
     }
 
     #[test]

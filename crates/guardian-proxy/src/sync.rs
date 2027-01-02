@@ -342,6 +342,13 @@ impl Sync {
     }
 }
 
+/// Whether everything that is known about an ecosystem was downloaded at least once, from OSV and from its lists. Until
+/// then, nothing found against something does not say that nothing is known.
+pub fn loaded(store: &Store, eco: &dyn Ecosystem) -> bool {
+    let full = |key: String| store.state(&key).ok().flatten().as_deref() == Some(advisory::FORM);
+    (eco.osv().is_empty() || full(format!("osv_form:{}", eco.id()))) && eco.warning_lists().iter().all(|l| full(list_state("form", eco, l)))
+}
+
 /// Where OSV has a file of an ecosystem.
 fn osv_url(eco: &dyn Ecosystem, file: &str) -> String {
     format!("https://{HOST}/{}/{file}", eco.osv_folder())

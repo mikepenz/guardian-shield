@@ -84,7 +84,7 @@
   }
   /** What a project can belong to: every other one that does not belong to something itself. */
   const owners = $derived([...new Set([...(projects ?? []).map((p) => p.path), ...(app.data?.folders ?? []).map((f) => f.part_of)])]
-    .filter((p) => p && p !== editing && !known(p)?.part_of).map((p) => ({ id: p, name: own(p), note: home(p) })));
+    .filter((p) => p && p !== editing && !known(p)?.part_of && !projects?.some((q) => q.path === p && q.add_on)).map((p) => ({ id: p, name: own(p), note: home(p) })));
   const parent = $derived(projects?.some((p) => known(p.path)?.part_of === editing) ?? false);
 </script>
 
@@ -112,7 +112,7 @@
     <div><div class="card list" role="listbox" tabindex="-1" aria-label="Projects" bind:this={list} onkeydown={arrows}>
       {#each rows as { p, inner } (p.path)}
         <button class="row" class:inner role="option" aria-selected={p === current} tabindex={p === current ? 0 : -1} onclick={() => (app.chosen = p.path)}>
-          <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, 'package')}</small><small>{p.archived ? 'Archived' : p.gone ? deleted(p) : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
+          <span class="m"><b>{own(p.path)}</b>{#if relation(p.path)}<small>{relation(p.path)}</small>{/if}<small>{p.ecosystems.join(', ')}, {plural(p.packages, p.add_on ?? 'package')}</small><small>{p.archived ? 'Archived' : p.gone ? deleted(p) : `Active ${ago(p.last, app.data?.now ?? p.last)}`}</small></span>
           {#if p.moved?.length}<span class="st held">Moved</span>{/if}
           {#if p.problems.length}{@render fix(p.problems)}{/if}
         </button>
@@ -127,11 +127,11 @@
           <div class="acts"><button class="btn sm primary">Save</button><button type="button" class="btn sm ghost" onclick={() => (editing = '')}>Cancel</button></div>
         </form>
       {:else}
-        <div class="titled"><h2>{own(current.path)}</h2><button class="icon" title="Change name" aria-label="Change the name of {own(current.path)}" onclick={() => edit(current.path)}><Icon name="edit" size={16} /></button></div>
+        <div class="titled"><h2>{own(current.path)}</h2>{#if !current.add_on}<button class="icon" title="Change name" aria-label="Change the name of {own(current.path)}" onclick={() => edit(current.path)}><Icon name="edit" size={16} /></button>{/if}</div>
       {/if}
-      <p class="lead path">{home(current.path)}</p>
+      <p class="lead path">{current.add_on ? `An editor on this Mac. Its ${current.add_on}s are only looked at after they are installed.` : home(current.path)}</p>
       {#if relation(current.path)}<p class="key">{relation(current.path)}</p>{/if}
-      <div class="acts" style="margin:14px 0 22px; align-items:center"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, 'package')}</button>{#if current.path.startsWith('/') && !current.gone}<button class="btn sm" onclick={() => call('show_folder', { path: current!.path }).catch(fail)}><Icon name="projects" size={14} />Open in Finder</button>{/if}{#if !withOwner(current.path)}<button class="btn sm ghost" title={current.archived ? 'Show it and its packages again' : 'You are done with it: leave it and its packages out of the lists'} onclick={() => archive(current.path, !current.archived)}>{current.archived ? 'Unarchive' : 'Archive'}</button>{/if}{#if current.problems.length}{@render fix(current.problems)}{/if}</div>
+      <div class="acts" style="margin:14px 0 22px; align-items:center"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, current.add_on ?? 'package')}</button>{#if current.path.startsWith('/') && !current.gone}<button class="btn sm" onclick={() => call('show_folder', { path: current!.path }).catch(fail)}><Icon name="projects" size={14} />Open in Finder</button>{/if}{#if !withOwner(current.path)}<button class="btn sm ghost" title={current.archived ? 'Show it and its packages again' : 'You are done with it: leave it and its packages out of the lists'} onclick={() => archive(current.path, !current.archived)}>{current.archived ? 'Unarchive' : 'Archive'}</button>{/if}{#if current.problems.length}{@render fix(current.problems)}{/if}</div>
       {#if current.moved?.length}
         <section class="sec">
           <header><h3>Versions that moved</h3></header>

@@ -102,6 +102,7 @@ fn main() {
             login,
             choose_folder,
             show_folder,
+            editors::installed_extensions,
             import::import_state,
             import::import_run,
             import::import_stop,
@@ -439,7 +440,11 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
         let body = format!("The downloaded file is not the one {} lists. It was not blocked.", text(d, "name"));
         out.push(("bad", json!({ "screen": "packages" }), title, body));
     }
-    let alerts = list("alerts");
+    // What is about an extension has words of its own.
+    let (add_ons, alerts): (Vec<_>, Vec<_>) = list("alerts").into_iter().partition(|a| a["noun"].is_string());
+    for (about, title, body) in editors::notices(&add_ons).into_iter().take(3) {
+        out.push(("bad", about, title, body));
+    }
     for a in alerts.iter().filter(|a| a["malware"] == true).take(3) {
         out.push((
             "bad",
@@ -450,13 +455,20 @@ async fn notice(app: &AppHandle, running: bool) -> (&'static str, usize) {
         ));
     }
     // Many at once say one thing: have a look.
-    let rest = alerts.iter().filter(|a| a["malware"] != true).count();
+    let quiet = |all: &[Value]| all.iter().filter(|a| a["malware"] != true).count();
+    let (packages, extensions) = (quiet(&alerts), quiet(&add_ons));
+    let rest = packages + extensions;
     if rest > 0 {
+        let place = match (packages, extensions) {
+            (_, 0) => "In packages your projects use.",
+            (0, _) => "About extensions and plugins of your editors. Nothing was removed.",
+            _ => "In packages your projects use, and about extensions and plugins of your editors.",
+        };
         out.push((
             "bad",
             json!({ "screen": "packages" }),
             format!("{rest} new known {}", if rest == 1 { "problem" } else { "problems" }),
-            "In packages your projects use.".into(),
+            place.into(),
         ));
     }
     // What a person asked to be told about of what the feeds bring.

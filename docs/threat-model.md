@@ -129,6 +129,7 @@ While containers run, the service compares the packet filter with its rules ever
 - **Stops it:** nothing. Editors and IDEs download them on their own, and none of that passes through Guardian Shield.
 - **What helps you notice:** the app reads, as you, which extensions and plugins are installed, and the service compares them with public lists. It does this when it starts, and within about ten minutes after something was installed or removed. Nothing is run, changed or followed through a link, and sizes are limited (`crates/guardian-import/src/editors`).
 - **Remains:** it runs as you, with the editor, before any list names it. It can change its own files, so that it is not recognized, and so can any program that runs as you. Whoever can write those files can cause a false warning. Names and versions are untrusted input: the service checks them for length and control characters again.
+- **Who sees it:** `guardian extensions` reads the same folders as whoever runs it, so an agent with a shell can learn what is installed and what of it is reported. It asks the service, which only reads (`crates/guardian-cli/src/extensions.rs`). The MCP server has no tool that lists them.
 
 ### A compromised build or update of Guardian Shield
 

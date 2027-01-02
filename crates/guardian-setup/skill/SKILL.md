@@ -1,6 +1,6 @@
 ---
 name: guardian-shield
-description: Work with Guardian Shield, which checks every npm, PyPI, Cargo, Go, NuGet, Dart, R, Elixir, Haskell and Maven/Gradle download on this Mac, and what Composer (PHP) updates to. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret or a version that is not pinned, and for installs inside Apple containers.
+description: Work with Guardian Shield, which checks every npm, PyPI, Cargo, Go, NuGet, Dart, R, Elixir, Haskell and Maven/Gradle download on this Mac, and what Composer (PHP) updates to. Use it when an install or build fails with 403, a certificate error or a version that cannot be found; before adding or updating a dependency; and when asked about vulnerable, malicious or outdated packages or how to fix them. Also use it when a commit is stopped because it contains a secret or a version that is not pinned, for installs inside Apple containers, and when asked whether an editor extension or IDE plugin is safe.
 ---
 
 # Guardian Shield
@@ -42,6 +42,12 @@ A refusal is a decision about safety, not an error to work around. Do not:
 Swift packages are only listed from `Package.resolved` and never blocked. `guardian explain swift github.com/owner/name 1.2.3` says whether a version moved, which means that it now stands for another commit than before. Then do not update to it, and tell the person.
 
 If a problem cannot matter for a project, for example because the package only runs while building, explain why. The person can mark it as not relevant in the app. You cannot.
+
+## Editor extensions and IDE plugins
+
+Editors download these on their own, so nothing of them is blocked or made to wait. The app compares what is installed with public lists afterwards. `guardian extensions` shows what VS Code, the editors built on it and the JetBrains IDEs have installed, and what is reported. `guardian explain vscode publisher.name 1.2.3` says why one is reported, with `openvsx` for editors that use Open VSX and `jetbrains` for plugins, named by their ID.
+
+For a malicious one, tell the person at once and say how to remove it in the editor, since it may have run already. Do not uninstall, delete or change extensions yourself unless the person asks. A warning that is not about malware is theirs to decide. One that was installed from a file is compared with both galleries, so check that the publisher is the one meant.
 
 ## Before adding a dependency
 

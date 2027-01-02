@@ -51,6 +51,8 @@ export interface Details {
   ecosystem: string; name: string; package: string; version: string; page: string; update_to: string | null; reports: Report[];
   /** It comes from a server that we do not cover. `check` is there for one version of a download that can be compared. */
   outside?: boolean; check?: Compared | null;
+  /** Set for an extension of an editor or a plugin of an IDE: what it is called and how a person removes one. */
+  add_on?: { noun: string; remove: string } | null;
   moved?: { open: boolean; sights: Sight[] } | null;
   /** Not so for a branch or a commit, which reports of known problems cannot name. */
   versioned?: boolean;
@@ -79,7 +81,10 @@ export interface Feed {
 export interface Import { folders: string[]; usual: string[]; at: number | null; projects: number; packages: number; running: boolean }
 /** A problem that a person marked as not relevant. `from` is the project it was marked in, which also covers what belongs to it. */
 export type Marked = Problem & { reason: string; from: string };
-export interface Project { path: string; archived?: boolean; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[]; moved?: Version[] }
+/** One installed copy of an extension or plugin. `installed` is in Unix seconds. */
+export interface Copy { editor: string; version: string; installed: number | null; from_file: boolean; folder: string }
+/** `add_on` is set if this is an editor and not a folder, with what it holds. */
+export interface Project { path: string; add_on?: string | null; archived?: boolean; gone?: boolean; kept_until?: number | null; ecosystems: string[]; packages: number; last: number; problems: Problem[]; not_relevant?: Marked[]; moved?: Version[] }
 /** What comes through right now. `seconds` are the last two minutes, the newest last. `recent` are the latest downloads, the newest first. */
 export interface Live {
   now: number;

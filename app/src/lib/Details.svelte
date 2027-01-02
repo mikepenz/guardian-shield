@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ask, type Details } from './api';
   import Compared from './details/Compared.svelte';
+  import Installed from './details/Installed.svelte';
   import { counting } from './details/marks';
   import Moved from './details/Moved.svelte';
   import Reports from './details/Reports.svelte';
@@ -59,14 +60,17 @@
   }
   /** The one project that the package is in, where Claude Code can start. */
   const only = (d: Details) => {
-    const all = project ? [project] : [...new Set(d.uses.map((u) => u.project).filter(Boolean))];
+    // Only a folder can be opened. An editor is named, not a folder.
+    const all = (project ? [project] : [...new Set(d.uses.map((u) => u.project))]).filter((p) => p.startsWith('/'));
     return all.length === 1 ? all[0]! : undefined;
   };
   /** Said here and to the agent that is asked to fix it, while one of the open reports is about malware. */
   const warning = $derived(open.some((r) => r.malware) ? app.data?.revoke_warning : null);
   const prompt = (d: Details) => {
     const where = project ? [project] : d.uses.map((u) => u.project).filter(Boolean);
-    return `Fix the known problems of ${d.package} ${d.version} (${d.ecosystem}). ${where.length ? `It is used in:\n${where.map((p) => `- ${p}`).join('\n')}\n` : ''}Guardian Shield found:\n${open.map((r) => `- ${r.id} (${r.severity}): ${r.summary || 'malware'}`).join('\n')}\n${d.update_to ? `${d.update_to} is the lowest version without them.` : open.every((r) => r.fixed_in) && open.length < d.reports.length ? `They are fixed in: ${[...new Set(open.map((r) => r.fixed_in))].join(', ')}.` : 'No version without them is known, so look for a replacement.'} Find out what requires it, update that, and run the tests. If a version is refused because it is too new, do not try to get around that.${warning ? ` ${warning}` : ''}`;
+    const found = open.map((r) => `- ${r.id} (${r.severity}): ${r.summary || 'malware'}`).join('\n');
+    if (d.add_on) return `Look into the ${d.add_on.noun} ${d.package} ${d.version} (${d.ecosystem})${where.length ? `, installed in ${[...new Set(where)].join(', ')}` : ''}. Guardian Shield found:\n${found}\nCheck with \`guardian extensions\` where it is installed, and tell me how to remove or replace it. Do not uninstall, delete or change anything before I agree.${warning ? ` ${warning}` : ''}`;
+    return `Fix the known problems of ${d.package} ${d.version} (${d.ecosystem}). ${where.length ? `It is used in:\n${where.map((p) => `- ${p}`).join('\n')}\n` : ''}Guardian Shield found:\n${found}\n${d.update_to ? `${d.update_to} is the lowest version without them.` : open.every((r) => r.fixed_in) && open.length < d.reports.length ? `They are fixed in: ${[...new Set(open.map((r) => r.fixed_in))].join(', ')}.` : 'No version without them is known, so look for a replacement.'} Find out what requires it, update that, and run the tests. If a version is refused because it is too new, do not try to get around that.${warning ? ` ${warning}` : ''}`;
   };
 </script>
 
@@ -87,17 +91,19 @@
         <!-- A clean verdict below a warning would read as all clear. -->
         {#if d.check && !d.reports.length}<Compared {d} />{:else if !d.moved?.open || d.reports.length}<Verdict {d} {open} where={folder(project)} />{/if}
         {#if warning}<div class="callout bad"><Icon name="stop" /><span>{warning}</span></div>{/if}
-        {#if d.outside && !d.check}<p class="after">This comes from its Git server, not through Guardian Shield. It is only looked at afterwards, in lockfiles, so it is never blocked or made to wait.</p>{/if}
+        {#if d.add_on}<p class="after">Editors download {d.add_on.noun}s on their own, not through Guardian Shield. It is only looked at afterwards, so it is never blocked, and nothing is removed for you.{open.length ? ` ${d.add_on.remove}` : ''}</p>
+        {:else if d.outside && !d.check}<p class="after">This comes from its Git server, not through Guardian Shield. It is only looked at afterwards, in lockfiles, so it is never blocked or made to wait.</p>{/if}
         {#if d.ecosystem === 'composer'}<p class="after">Versions that may not be used are kept out of composer update and require. An install from a composer.lock that already names one isn’t held back.</p>{/if}
         <div class="actions">
           {#if d.version && open.length}
             <button class="btn primary main-act" onclick={() => copy(prompt(d!), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button>
             <SendToClaude prompt={() => prompt(d!)} folder={only(d!)} />
           {/if}
-          <button class="btn" onclick={() => link(d!.page)}><Icon name="open" size={14} />Package page</button>
+          <button class="btn" onclick={() => link(d!.page)}><Icon name="open" size={14} />{d.add_on ? `${d.add_on.noun[0]!.toUpperCase()}${d.add_on.noun.slice(1)}` : 'Package'} page</button>
           {#if !d.outside}<button class="btn" onclick={() => deny(d!.ecosystem, d!.package)}><Icon name="stop" size={14} />Never allow</button>{/if}
         </div>
-        <Uses uses={d.uses} versions={!d.version} now={app.data?.now ?? Math.floor(Date.now() / 1000)} />
+        {#if d.add_on}<Installed {d} />
+        {:else}<Uses uses={d.uses} versions={!d.version} now={app.data?.now ?? Math.floor(Date.now() / 1000)} />{/if}
         {#if d.reports.length}<Reports bind:this={reports} {d} {project} {advisory} />{/if}
       {/if}
     </div>
