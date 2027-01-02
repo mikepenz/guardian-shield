@@ -1,5 +1,8 @@
 //! The settings files of the tools, read only as far as they are needed here. Text in, text out.
 
+pub mod gitconfig;
+pub mod jsonc;
+
 /// Names and values in the order of the files, so that the last one of a name counts.
 #[derive(Default)]
 pub struct Settings(pub Vec<(String, String)>);

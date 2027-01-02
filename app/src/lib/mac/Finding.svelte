@@ -33,7 +33,7 @@
   }
   const show = () => (app.sheet = {
     title: `Fix “${f.title}”?`, button: 'Apply fix', done: apply,
-    text: `Only this changes, and then it is checked again. Settings of single projects can still say something else.${f.fix.includes('It needs') ? ` ${f.fix.slice(f.fix.indexOf('It needs'))}` : ''}`,
+    text: `Only this changes, and then it is checked again. Settings of single projects can still say something else.${f.caveat ? ` ${f.caveat}` : ''}${f.fix.includes('It needs') ? ` ${f.fix.slice(f.fix.indexOf('It needs'))}` : ''}`,
     lines: f.changes,
   });
 </script>
@@ -54,6 +54,7 @@
       {#if f.fix}
         <h5>What to do</h5>
         <p>{f.fix}</p>
+        {#if f.caveat}<p class="note">{f.caveat}</p>{/if}
         {#if guide}
           <ol class="steps">
             {#each guide.steps as step}

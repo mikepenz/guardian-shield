@@ -50,6 +50,9 @@ impl Check for NpmSources {
     fn why(&self) -> &'static str {
         "A dependency can name a Git repository or a web address instead of a version. Guardian Shield does not check what comes from there. A project can allow this again in its own .npmrc."
     }
+    fn caveat(&self) -> &'static str {
+        "What your own package.json names still installs. An install fails where another package names a Git repository or web address. With allow-remote, it can also fail where a dependency of a dependency is downloaded from somewhere else than your registry, as with some private registries and lockfiles made with another one."
+    }
     fn applies(&self, mac: &Mac) -> bool {
         Npm::there(mac) && Npm::read(mac).map_or(true, |npm| limits(&npm).next().is_some())
     }
@@ -62,10 +65,7 @@ impl Check for NpmSources {
             let lines: Vec<_> = open.iter().map(|s| format!("{}=root", s.name)).collect();
             return Outcome::weak(
                 format!("npm lets any package in a project bring code from {}.", what.join(" and ")),
-                format!(
-                    "Set {} in ~/.npmrc. What your own package.json names still installs. An install fails where another package names such a source. With allow-remote, it can also fail where a dependency of a dependency is downloaded from somewhere else than your registry, as with some private registries and lockfiles made with another one.",
-                    lines.join(" and ")
-                ),
+                format!("Set {} in ~/.npmrc.", lines.join(" and ")),
             );
         }
         if limits(&npm).any(|(_, open)| open.is_none()) {

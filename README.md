@@ -33,7 +33,7 @@
 | 📰 **News about attacks** | What was reported in the last 7 days about your packages. Feeds of attacks and breaches, and alerts for words you pick, are optional. |
 | 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |
 | 🔑 **Secrets** | Finds them in settings files and in your conversations with AI agents, and can remove them from the conversations. An optional check stops a commit with a token or private key, or with a version or container image that is not pinned. |
-| 💻 **Your Mac** | Checks how macOS and your package managers are set up, and says what to change. |
+| 💻 **Your Mac** | Checks how macOS, your package managers and your editors are set up, and says what to change. |
 | 🐙 **Your GitHub repositories** | Optional, read-only check of Actions, branch rules, release tags, secret scanning and workflows with your own `gh`, with what to change. |
 | 🔎 **Releases you can check** | One public workflow builds, signs and notarizes every release, and the Homebrew cask is only updated after the same checks. Each file has a signed build attestation, and the repository is graded in public by the [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/mikepenz/guardian-shield). [How to verify](docs/releasing.md#verify-a-release). |
 
@@ -180,7 +180,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 ```sh
 scripts/cargo test --workspace      # Rust, with a faster nightly Cargo if present
 scripts/cargo clippy --workspace
-cargo +nightly fuzz run listings     # or openpgp, project_files, secrets, github; needs cargo-fuzz
+cargo +nightly fuzz run listings     # or openpgp, project_files, secrets, github, configs; needs cargo-fuzz
 cargo fmt                           # CI fails on code that is not formatted (run it in app/src-tauri too)
 scripts/check-version.sh            # the version is the same in every file that has one
 scripts/bench.sh                    # benchmarks, see docs/benchmarks.md

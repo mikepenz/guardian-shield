@@ -24,7 +24,7 @@ const USAGE: &str = "guardian <command> [--json]
                               why a version was refused, and what to use instead
   ask <ecosystem> <package> <version> <reason>
                               asks the person to allow a version that waits. This does not allow it
-  check                       how well macOS and your package managers are set up, and what to change
+  check                       how well macOS, your package managers and editors are set up, and what to change
   github                      lists your GitHub repositories, with your `gh`
   github audit <owner/repo>... | --all
                               how well they are set up, and what to change. Only reads. `--all` leaves out forks
@@ -460,8 +460,10 @@ fn print(question: &Value, a: &Value) {
         "check" => {
             for f in list(a, "findings") {
                 println!("{:8} {}: {}", text(f, "state"), text(f, "title"), text(f, "text"));
-                if !text(f, "fix").is_empty() {
-                    println!("         {}", text(f, "fix"));
+                for told in ["fix", "caveat"] {
+                    if !text(f, told).is_empty() {
+                        println!("         {}", text(f, told));
+                    }
                 }
             }
             println!("How administrator rights are given is shown only in the app.");

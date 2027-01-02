@@ -47,7 +47,7 @@ impl Person {
 
     /// `None` if the check does not apply.
     pub fn check(&self, id: &str) -> Option<(State, String)> {
-        finding(&self.mac(), crate::TOOLS, id)
+        finding(&self.mac(), crate::personal(id)?.0, id)
     }
 }
 
@@ -55,8 +55,8 @@ impl Person {
 pub fn fixed(files: &[(&str, &str)], id: &str) -> Vec<(String, String)> {
     let person = Person::with(files);
     let mac = person.mac();
-    let check = crate::TOOLS.checks.iter().find(|c| c.id() == id).unwrap();
-    let changes = crate::edit::plan(&mac, *check).0;
+    let check = crate::personal(id).unwrap().1;
+    let changes = crate::edit::plan(&mac, check).0;
     let mut all = Vec::new();
     for change in &changes {
         let file = mac.path(&change.file);

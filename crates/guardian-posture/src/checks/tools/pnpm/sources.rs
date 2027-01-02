@@ -25,6 +25,9 @@ impl Check for PnpmSources {
     fn why(&self) -> &'static str {
         "A dependency can name a Git repository or a web address instead of a version. Guardian Shield does not check what comes from there. A project can allow this again in its own settings."
     }
+    fn caveat(&self) -> &'static str {
+        "What your own package.json names still installs. An install fails where another package names a Git repository or web address."
+    }
     fn applies(&self, mac: &Mac) -> bool {
         Pnpm::there(mac) && Pnpm::read(mac).map_or(true, |p| p.version.is_none_or(|v| v >= SINCE))
     }
@@ -38,12 +41,7 @@ impl Check for PnpmSources {
             "Remove the line blockExoticSubdeps: false from ~/Library/Preferences/pnpm/config.yaml."
         };
         let weak = || {
-            Outcome::weak(
-                "pnpm lets any package in a project bring code from a Git repository or web address (blockExoticSubdeps).",
-                format!(
-                    "{fix} What your own package.json names still installs. An install fails where another package names such a source."
-                ),
-            )
+            Outcome::weak("pnpm lets any package in a project bring code from a Git repository or web address (blockExoticSubdeps).", fix)
         };
         match (pnpm.settings.get(NAME), pnpm.version) {
             (Some("true"), _) => good(),

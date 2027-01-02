@@ -5,6 +5,7 @@
 //! the list of the group.
 
 mod checks {
+    pub mod editors;
     pub mod mac;
     pub mod sudo;
     pub mod tools;
@@ -20,7 +21,8 @@ use serde::Serialize;
 use std::{
     borrow::Cow,
     collections::HashMap,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -82,6 +84,10 @@ pub trait Check: Sync {
         true
     }
     fn run(&self, mac: &Mac) -> io::Result<Outcome>;
+    /// What a person gives up by following the advice. Empty if nothing worth telling.
+    fn caveat(&self) -> &'static str {
+        ""
+    }
     /// What the app can change to fix it. Only for a setting that a person can take back without harm.
     fn edits(&self, _: &Mac) -> Vec<Edit> {
         Vec::new()
@@ -105,31 +111,42 @@ pub const SUDO: Group = checks::sudo::GROUP;
 pub const MAC: Group = checks::mac::GROUP;
 /// How the package managers of a person are set up. Needs a `Mac` with a home folder.
 pub const TOOLS: Group = checks::tools::GROUP;
+/// How the editors of a person treat code of others. Needs a `Mac` with a home folder.
+pub const EDITORS: Group = checks::editors::GROUP;
+/// The groups about the settings of a person, which the app may offer to fix.
+const PERSONAL: [Group; 2] = [TOOLS, EDITORS];
 
 /// The wait before new versions that tools should have, if the person chose none.
 pub const USUAL_WAIT: u32 = 7;
 
-/// What a person can read about their own Mac: macOS, and the package managers they use. `wait` is in days, the one that
-/// the person chose for Guardian Shield.
+/// What a person can read about their own Mac: macOS, and the package managers and editors they use. `wait` is in days,
+/// the one that the person chose for Guardian Shield.
 pub fn mine(home: &Path, wait: u32) -> Vec<Finding> {
-    [look(&Mac::this(), MAC), look(&Mac::of(home, wait), TOOLS)].into_iter().flatten().collect()
+    let mac = Mac::of(home, wait);
+    let own = PERSONAL.into_iter().flat_map(|group| look(&mac, group));
+    look(&Mac::this(), MAC).into_iter().chain(own).collect()
+}
+
+/// The check with this key, with its group, among those about the settings of a person.
+fn personal(id: &str) -> Option<(Group, &'static dyn Check)> {
+    PERSONAL.into_iter().flat_map(|group| group.checks.iter().map(move |c| (group, *c))).find(|(_, c)| c.id() == id)
 }
 
 /// What has to change in the files of a person to fix this, and how that is shown. Empty if the app cannot do it.
 pub fn fix(home: &Path, wait: u32, id: &str) -> (Vec<Change>, Vec<Shown>) {
     let mac = Mac::of(home, wait);
-    TOOLS.checks.iter().find(|c| c.id() == id).map(|c| edit::plan(&mac, *c)).unwrap_or_default()
+    personal(id).map(|(_, c)| edit::plan(&mac, c)).unwrap_or_default()
 }
 
 /// One check of what a person can read.
 pub fn again(home: &Path, wait: u32, id: &str) -> Option<Finding> {
     let mac = Mac::of(home, wait);
-    TOOLS.checks.iter().find(|c| c.id() == id && c.applies(&mac)).map(|c| find(&mac, TOOLS, *c))
+    personal(id).filter(|(_, c)| c.applies(&mac)).map(|(group, c)| find(&mac, group, c))
 }
 
 /// The page of System Settings for a check.
 pub fn pane(id: &str) -> Option<&'static str> {
-    [SUDO, MAC, TOOLS].iter().flat_map(|g| g.checks).find(|c| c.id() == id)?.pane()
+    [SUDO, MAC].into_iter().chain(PERSONAL).flat_map(|g| g.checks).find(|c| c.id() == id)?.pane()
 }
 
 /// Where a program of the person with this home folder is, with links followed. `None` if it is not installed.
@@ -222,6 +239,22 @@ impl Mac {
             None => read(&self.path(absolute.as_ref())),
         }
     }
+    /// Like [`Self::read`], but an error for a file that is larger than one of its kind can sensibly be.
+    fn read_most(&self, absolute: &Path, most: u64) -> io::Result<Option<String>> {
+        if let Some(text) = self.changed.get(absolute) {
+            return Ok(Some(text.clone()));
+        }
+        let file = match fs::File::open(self.path(absolute)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            file => file?,
+        };
+        let mut bytes = Vec::new();
+        file.take(most + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > most {
+            return Err(io::Error::other("a settings file is too large to read"));
+        }
+        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    }
     /// `None` if there is no such file, or no home folder.
     fn read_home(&self, relative: &str) -> io::Result<Option<String>> {
         self.home(relative).map_or(Ok(None), |p| self.read(p))
@@ -247,6 +280,9 @@ pub struct Finding {
     pub why: &'static str,
     /// Whether System Settings has a page for it.
     pub pane: bool,
+    /// What a change costs, for a finding that asks for one.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub caveat: &'static str,
     /// What the app changes to fix it, if it can.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<Shown>,
@@ -259,7 +295,8 @@ fn find(mac: &Mac, group: Group, c: &dyn Check) -> Finding {
         c.run(mac).unwrap_or_else(|e| Outcome { state: State::Unknown, text: format!("This could not be checked: {e}."), fix: "".into() });
     let wrong = matches!(outcome.state, State::Weak | State::Bad);
     let changes = if wrong { edit::plan(mac, c).1 } else { Vec::new() };
-    Finding { id: c.id(), group: group.id, title: c.title(), why: c.why(), pane: c.pane().is_some(), changes, outcome }
+    let caveat = if wrong { c.caveat() } else { "" };
+    Finding { id: c.id(), group: group.id, title: c.title(), why: c.why(), pane: c.pane().is_some(), caveat, changes, outcome }
 }
 
 pub fn look(mac: &Mac, group: Group) -> Vec<Finding> {
@@ -276,7 +313,7 @@ mod tests {
 
     #[test]
     fn every_check_has_words_and_a_key_of_its_own() {
-        let all: Vec<_> = [SUDO, MAC, TOOLS].iter().flat_map(|g| g.checks.iter().map(|c| (g.id, *c))).collect();
+        let all: Vec<_> = [SUDO, MAC].into_iter().chain(PERSONAL).flat_map(|g| g.checks.iter().map(move |c| (g.id, *c))).collect();
         for (i, (group, c)) in all.iter().enumerate() {
             assert!(c.id().starts_with(group) && !c.title().is_empty() && c.why().ends_with('.'), "{}", c.id());
             assert!(all[..i].iter().all(|(_, o)| o.id() != c.id()));

@@ -1,6 +1,8 @@
 //! Fixes that the app can make: one setting of one file is set or taken out. Every check names its own edits. They are
 //! offered only if they are known to work: the check is run on the changed text first, and nothing else may change.
 
+mod json;
+
 use crate::{Check, Mac, State};
 use guardian_format::{npmrc, toml, yaml};
 use serde::Serialize;
@@ -19,6 +21,8 @@ pub enum Form {
     Properties,
     /// `name value`, as in version 1 of Yarn.
     Words,
+    /// An entry of the outer object of JSON with comments. The value is JSON, and nothing is ever taken out.
+    Json,
 }
 
 pub struct Edit {
@@ -54,6 +58,7 @@ impl Form {
             Self::Yaml => format!("{name}: {value}"),
             Self::Toml(_) => format!("{name} = {value}"),
             Self::Words => format!("{name} {value}"),
+            Self::Json => format!("\"{name}\": {value}"),
         }
     }
 
@@ -67,6 +72,8 @@ impl Form {
             Self::Yaml => rest.trim_start().starts_with(':'),
             Self::Properties => rest.starts_with(['=', ':', ' ', '\t']),
             Self::Words => rest.starts_with([' ', '\t']),
+            // Not written line by line, see `json`.
+            Self::Json => false,
         }
     }
 
@@ -80,12 +87,19 @@ impl Form {
             Self::Npmrc => npmrc(text).collect(),
             Self::Yaml => yaml(text).0,
             Self::Toml(_) => toml(text).0,
-            Self::Properties | Self::Words => {
+            Self::Properties | Self::Words | Self::Json => {
                 text.lines().filter(|l| !l.trim().is_empty() && !self.sets(l, name)).map(|l| (l.to_owned(), String::new())).collect()
             }
         };
         all.into_iter().filter(|(n, _)| *n != full).collect()
     }
+}
+
+/// Whether a value is one of those that a setting usually has. Something else may be a password in the wrong place.
+fn usual(value: &str) -> bool {
+    let bare = value.trim_matches(['"', '\'']);
+    ["true", "false", "on", "off", "lenient", "allow", "all", "none", "root"].contains(&bare)
+        || (bare.len() <= 12 && bare.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// The name of the table that a line of TOML starts.
@@ -94,18 +108,28 @@ fn table(line: &str) -> Option<&str> {
 }
 
 impl Edit {
-    /// A line of the file for a person to see. Something else than a usual value may be a password in the wrong place.
+    /// A line of the file for a person to see.
     fn shown(&self, line: &str) -> String {
         let line = line.trim();
         let value = line[self.name.len()..].trim_start_matches([' ', '\t', '=', ':']);
-        let bare = value.trim_matches(['"', '\'']);
-        let usual = ["true", "false", "on", "off", "lenient", "allow", "all", "none", "root"].contains(&bare)
-            || (bare.len() <= 12 && bare.starts_with(|c: char| c.is_ascii_digit()));
-        if usual { line.to_owned() } else { format!("{}…", &line[..line.len() - value.len()]) }
+        if usual(value) { line.to_owned() } else { format!("{}…", &line[..line.len() - value.len()]) }
     }
 
     /// The changed text and the lines that went. `None` if nothing changes or something else would.
     fn apply(&self, text: &str) -> Option<(String, Vec<String>)> {
+        match self.form {
+            Form::Json => {
+                let (after, old) = json::set(text, self.name, self.value.as_deref()?)?;
+                // Only the entry itself is shown, since its line can hold others.
+                let shown = |old: String| self.form.line(self.name, if usual(&old) { &old } else { "…" });
+                Some((after, old.map(shown).into_iter().collect()))
+            }
+            _ => self.apply_to_lines(text),
+        }
+    }
+
+    /// For the forms that keep one setting on one line.
+    fn apply_to_lines(&self, text: &str) -> Option<(String, Vec<String>)> {
         let (mut lines, mut removed, mut place) = (Vec::new(), Vec::new(), None);
         // The tables of TOML, and where a line that is new to a table goes.
         let (mut present, mut start, mut first) = ("", None, None);
@@ -149,9 +173,13 @@ impl Edit {
     }
 }
 
-/// The changes that make this check good, one for each file, and how to show them. Empty if there are none that surely do.
-/// No more edits are made than it takes, so a longer wait of a person is not made shorter.
+/// The changes that make this check good, one for each file, and how to show them. Empty if there are none that surely do,
+/// or if the check is good already. No more edits are made than it takes, so a longer wait of a person is not made shorter.
 pub fn plan(mac: &Mac, check: &dyn Check) -> (Vec<Change>, Vec<Shown>) {
+    // A value that is set here could be weaker than what makes it good now.
+    if check.run(mac).is_ok_and(|o| o.state == State::Good) {
+        return Default::default();
+    }
     let (mut changes, mut shown): (Vec<Change>, Vec<Shown>) = Default::default();
     let mut then = Mac {
         changed: HashMap::new(),
