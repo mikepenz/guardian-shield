@@ -111,6 +111,7 @@ While containers run, the service compares the packet filter with its rules ever
 
 - **Stops it:** the feed cannot shorten the waiting time or add approvals.
 - **Remains:** it can block good packages with false malware entries, and unblock bad ones by withdrawing entries. The data is protected by HTTPS only; it is not signed (`crates/guardian-proxy/src/sync.rs`).
+- **Lists about editor extensions and plugins** (see `crates/guardian-registry`) can only cause or take away a warning, since nothing of these passes through the service. A list that cannot be read, names nothing or is larger than its limit replaces nothing. Each replaces only its own records, not those of OSV or of another list.
 
 ### A container
 
@@ -205,6 +206,8 @@ The code contains no telemetry, crash reporting or update check. These are the c
 | Your mirrors | In place of a public registry, for listings and files | The same, plus the mirror login |
 | `keys.openpgp.org` and `keyserver.ubuntu.com` | Only with "Only signed packages" on for Maven: once a week for each key | Your IP address and the keys, which tell whose libraries you use |
 | `osv-vulnerabilities.storage.googleapis.com` | On a schedule, hourly by default | Your IP address and that you fetch the public advisory data; no package names of yours |
+| `raw.githubusercontent.com` | Once a day, only on a Mac on which extensions of VS Code, or of an editor built on it, were found | Your IP address and that you fetch the public lists of Microsoft's Marketplace and of Open VSX about removed and malicious extensions; not which you have |
+| `downloads.marketplace.jetbrains.com` | Once a day, only on a Mac on which plugins of a JetBrains IDE were found | Your IP address and that you fetch JetBrains' public list of plugin versions not to load; not which you have |
 | `www.cisa.gov` | Once a day | Your IP address and that you fetch the public list of exploited problems |
 | `pwn.watch` | Only with its feed turned on: hourly | Your IP address and that you fetch its public list of incidents |
 | `haveibeenpwned.com` | Only with its feed turned on: once a day | Your IP address and that you fetch its public list of breaches; no account or address of yours |

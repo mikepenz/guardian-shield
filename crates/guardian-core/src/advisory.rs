@@ -8,6 +8,7 @@ use serde::{
 use serde_json::value::RawValue;
 use std::{
     borrow::{Borrow, Cow},
+    collections::{BTreeMap, btree_map},
     fmt,
     fs::File,
     io::{self, BufRead, Read, Seek, SeekFrom},
@@ -440,9 +441,29 @@ fn ranges(events: Vec<Event>) -> Vec<(String, End)> {
 /// The records that one list of an ecosystem stands for, by package. `None` for a file that cannot be read as that list,
 /// and for one that names nothing: an empty answer must not look as if everything was fine now.
 pub fn warned(eco: &dyn Ecosystem, list: &guardian_registry::List, body: &[u8]) -> Option<Vec<(String, Advisory)>> {
-    let all = (list.read)(body)?;
-    let records = all.into_iter().map(|w| {
-        let package = eco.normalize(&w.package);
+    // A list may name a package more than once. Malware counts over a warning, and neither widens the other.
+    let mut by_package = BTreeMap::new();
+    for w in (list.read)(body)? {
+        match by_package.entry(eco.normalize(&w.package)) {
+            btree_map::Entry::Vacant(e) => drop(e.insert(w)),
+            btree_map::Entry::Occupied(mut e) => {
+                let known = e.get_mut();
+                if w.malware && !known.malware {
+                    *known = w;
+                } else if w.malware == known.malware {
+                    // No versions at all means all of them.
+                    if known.versions.is_empty() || w.versions.is_empty() {
+                        known.versions.clear();
+                    } else {
+                        known.versions.extend(w.versions);
+                    }
+                }
+            }
+        }
+    }
+    let records = by_package.into_iter().map(|(package, mut w)| {
+        w.versions.sort_unstable();
+        w.versions.dedup();
         let ranges = if w.versions.is_empty() { vec![(String::new(), End::Open)] } else { Vec::new() };
         let advisory = Advisory {
             id: format!("{}{package}", list.prefix),
@@ -744,6 +765,34 @@ mod tests {
         assert_eq!(found, [("vscode", "nrwl.angular-console"), ("openvsx", "nrwl.angular-console")]);
         let (a, eco) = (&p.entries[0].advisory, by_id("vscode").unwrap());
         assert!(a.malware && a.affects(eco, "18.95.0") && !a.affects(eco, "18.96.0"), "only the release that was taken over");
+    }
+
+    #[test]
+    fn a_package_named_twice_is_one_record() {
+        fn read(_: &[u8]) -> Option<Vec<guardian_registry::Warning>> {
+            let warning = |package: &str, versions: &[&str], malware, why: &str| guardian_registry::Warning {
+                package: package.into(),
+                versions: versions.iter().map(|v| (*v).to_owned()).collect(),
+                malware,
+                why: why.into(),
+            };
+            Some(vec![
+                warning("a.more", &["2"], false, "first"),
+                warning("A.More", &["1", "2"], false, "second"),
+                warning("a.worse", &[], false, "spam"),
+                warning("a.worse", &["1"], true, "malware"),
+                warning("a.worse", &[], false, "spam"),
+                warning("a.all", &["1"], false, "one"),
+                warning("a.all", &[], false, "all"),
+            ])
+        }
+        let list = guardian_registry::List { key: "t", prefix: "TEST-", url: "", page: "", largest: 100, read };
+        let records = warned(by_id("vscode").unwrap(), &list, b"").unwrap();
+        let records: Vec<_> = records.iter().map(|(p, a)| (p.as_str(), a.versions.join(","), a.malware, a.summary.as_str())).collect();
+        assert_eq!(
+            records,
+            [("a.all", String::new(), false, "one"), ("a.more", "1,2".into(), false, "first"), ("a.worse", "1".into(), true, "malware")]
+        );
     }
 
     #[test]

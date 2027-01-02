@@ -12,7 +12,7 @@ use crate::{Error, Upstream, body::Body, now};
 use bytes::Bytes;
 use flate2::read::GzDecoder;
 use guardian_core::{Store, advisory, advisory::Parsed, store::Alert};
-use guardian_registry::{ALL, Ecosystem, exploited};
+use guardian_registry::{ALL, Ecosystem, List, exploited};
 use http::{Request, StatusCode, header};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
@@ -48,6 +48,8 @@ pub enum Kind {
     Advisories,
     /// The checksums of downloads that do not pass through us.
     Checksums,
+    /// One of the lists of warnings, by its key.
+    Warnings(&'static str),
 }
 
 #[derive(Debug, PartialEq)]
@@ -66,7 +68,7 @@ impl Sync {
     pub async fn run(self, alert: impl Fn(Vec<Alert>)) {
         loop {
             // What is kept of a record changed, so do not wait for the next round.
-            let old = ALL.iter().any(|e| !self.complete(*e));
+            let old = ALL.iter().any(|e| !self.complete(*e) || e.warning_lists().iter().any(|l| !self.list_complete(*e, l)));
             let last =
                 if old { 0 } else { self.store.state("osv_checked").ok().flatten().and_then(|t| t.parse::<i64>().ok()).unwrap_or(0) };
             // The clock was wrong then.
@@ -102,6 +104,11 @@ impl Sync {
             if let Err(e) = self.checksums(*eco).await {
                 failed = Some(format!("{}: {e}", eco.name()));
             }
+            for list in eco.warning_lists() {
+                if let Err(e) = self.warnings(*eco, list).await {
+                    failed = Some(format!("{}: {e}", eco.name()));
+                }
+            }
         }
         // It only changes the order, so its failure does not hold up the rest.
         if let Err(e) = self.exploited().await {
@@ -118,7 +125,16 @@ impl Sync {
     }
 
     fn wanted(&self, eco: &dyn Ecosystem) -> bool {
-        !eco.osv().is_empty() && (!eco.only_if_used() || self.store.is_used(eco).unwrap_or(true))
+        !eco.osv().is_empty() && self.needed(eco)
+    }
+
+    /// Whether what is known about an ecosystem is worth fetching on this Mac.
+    fn needed(&self, eco: &dyn Ecosystem) -> bool {
+        !eco.only_if_used() || self.store.is_used(eco).unwrap_or(true)
+    }
+
+    fn list_complete(&self, eco: &dyn Ecosystem, list: &List) -> bool {
+        !self.needed(eco) || self.store.state(&list_state("form", eco, list)).ok().flatten().as_deref() == Some(advisory::FORM)
     }
 
     /// Whether the stored records have everything that this version reads.
@@ -184,6 +200,19 @@ impl Sync {
         let update = self.daily(Kind::Advisories, eco, url, &keys, self.complete(eco)).await?;
         if update == Update::Complete {
             self.store.set_state(&format!("osv_form:{}", eco.id()), advisory::FORM)?;
+        }
+        Ok(update)
+    }
+
+    /// One list of warnings, besides what OSV has.
+    pub async fn warnings(&self, eco: &dyn Ecosystem, list: &List) -> Result<Update, Error> {
+        if !self.needed(eco) {
+            return Ok(Update::Unchanged);
+        }
+        let keys = [list_state("seen", eco, list), list_state("etag", eco, list)];
+        let update = self.daily(Kind::Warnings(list.key), eco, list.url, &keys, self.list_complete(eco, list)).await?;
+        if update == Update::Complete {
+            self.store.set_state(&list_state("form", eco, list), advisory::FORM)?;
         }
         Ok(update)
     }
@@ -259,14 +288,27 @@ impl Sync {
 
     /// Replaces all records of an ecosystem with the ones in an answer.
     async fn replace(&self, kind: Kind, eco: &dyn Ecosystem, mut r: http::Response<Incoming>) -> Result<(), Error> {
-        let path = self.store.path().with_file_name(format!("{}-{}", if kind == Kind::Checksums { "sums" } else { "osv" }, eco.id()));
+        let (name, most) = match kind {
+            Kind::Advisories => (format!("osv-{}", eco.id()), usize::MAX),
+            Kind::Checksums => (format!("sums-{}", eco.id()), usize::MAX),
+            Kind::Warnings(key) => {
+                let list = eco.warning_lists().iter().find(|l| l.key == key).ok_or("unknown list")?;
+                (format!("list-{}-{key}", eco.id()), list.largest)
+            }
+        };
+        let path = self.store.path().with_file_name(name);
         let result = async {
             if r.status() != StatusCode::OK {
                 return Err(format!("the archive answered {}", r.status()).into());
             }
             let mut file = std::io::BufWriter::with_capacity(1 << 18, std::fs::File::create(&path)?);
+            let mut size = 0;
             while let Some(frame) = r.body_mut().frame().await {
                 if let Ok(data) = frame?.into_data() {
+                    size += data.len();
+                    if size > most {
+                        return Err("the file is larger than it should be".into());
+                    }
                     file.write_all(&data)?;
                 }
             }
@@ -303,6 +345,11 @@ impl Sync {
 /// Where OSV has a file of an ecosystem.
 fn osv_url(eco: &dyn Ecosystem, file: &str) -> String {
     format!("https://{HOST}/{}/{file}", eco.osv_folder())
+}
+
+/// Where something about a list is kept.
+fn list_state(what: &str, eco: &dyn Ecosystem, list: &List) -> String {
+    format!("list_{what}:{}:{}", eco.id(), list.key)
 }
 
 pub(crate) fn etag<B>(r: &http::Response<B>) -> String {
