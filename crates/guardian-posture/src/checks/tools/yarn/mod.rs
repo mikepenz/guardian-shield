@@ -1,6 +1,7 @@
 //! The settings of Yarn. Version 1 and the later ones share little but the name.
 
 pub mod age;
+pub mod connection;
 pub mod scripts;
 
 use super::{package, proxy::Proxy};

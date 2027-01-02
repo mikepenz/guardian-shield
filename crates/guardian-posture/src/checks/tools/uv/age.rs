@@ -1,12 +1,8 @@
-//! uv. The file of the person wins over the one of the Mac.
+//! The wait of uv before new versions.
 
-use super::{proxy::Proxy, wait};
+use super::{super::wait, settings};
 use crate::{Check, Mac, Outcome};
-use guardian_format::{Settings, toml};
 use std::io;
-
-const USER: &str = ".config/uv/uv.toml";
-const SYSTEM: &str = "/etc/uv/uv.toml";
 
 pub struct UvAge;
 
@@ -21,17 +17,6 @@ fn minutes(value: &str) -> Option<f64> {
         _ => return None,
     };
     Some(f64::from(count.parse::<u32>().ok()?) * factor)
-}
-
-fn settings(mac: &Mac) -> io::Result<Settings> {
-    let mut all = toml(&mac.read(SYSTEM)?.unwrap_or_default());
-    all.0.extend(toml(&mac.read_home(USER)?.unwrap_or_default()).0);
-    Ok(all)
-}
-
-pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
-    let settings = settings(mac)?;
-    Ok(["http-proxy", "https-proxy"].iter().filter_map(|name| Proxy::new("uv", settings.get(name)?)).collect())
 }
 
 /// `None` if uv does not wait, which is how it should be: it writes the limit of a person into every `uv.lock` and refuses

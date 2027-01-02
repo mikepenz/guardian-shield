@@ -33,8 +33,10 @@ pub const GROUP: Group = Group {
         &pnpm::sources::PnpmSources,
         &yarn::scripts::YarnScripts,
         &yarn::age::YarnAge,
+        &yarn::connection::YarnConnection,
         &bun::BunAge,
-        &uv::UvAge,
+        &uv::age::UvAge,
+        &uv::connection::UvConnection,
         &pip::connection::PipConnection,
         &pip::index::PipIndex,
         &gradle::connection::GradleConnection,
@@ -91,7 +93,10 @@ mod tests {
             ),
             ("me/.gradle/gradle.properties", "org.gradle.dependency.verification=SECRET\ntoken=SECRET\n"),
             ("me/.yarnrc.yml", "npmAuthToken: SECRET\nenableScripts: SECRET\nnpmMinimalAgeGate: SECRET\n"),
-            ("me/.config/uv/uv.toml", "exclude-newer = \"SECRET\"\n"),
+            (
+                "me/.config/uv/uv.toml",
+                "exclude-newer = \"SECRET\"\nhttps-proxy = \"http://SECRET@proxy.corp.test:8\"\nallow-insecure-host = [\"SECRET@uv.corp.test\"]\n",
+            ),
             ("me/.bunfig.toml", "[install]\nminimumReleaseAge = \"SECRET\"\n"),
             ("me/.zshrc", "export HTTPS_PROXY=http://SECRET:SECRET@shell.corp.test SECRET\nexport TOKEN=SECRET\n"),
             ("me/.profile", "export ALL_PROXY=http://SECRET:pa/SECRET@h.test\n"),
@@ -102,9 +107,16 @@ mod tests {
         assert_eq!(found.len(), GROUP.checks.len(), "each of them has read something");
         let all = format!("{found:?}");
         assert!(!all.contains("SECRET"), "{all}");
-        for server in
-            ["npm.corp.test", "pypi.corp.test", "mvn.corp.test", "gradle.corp.test", "go.corp.test", "proxy.corp.test", "shell.corp.test"]
-        {
+        for server in [
+            "npm.corp.test",
+            "pypi.corp.test",
+            "mvn.corp.test",
+            "gradle.corp.test",
+            "go.corp.test",
+            "uv.corp.test",
+            "proxy.corp.test",
+            "shell.corp.test",
+        ] {
             assert!(all.contains(server), "{server}: {all}");
         }
     }
@@ -136,6 +148,8 @@ mod tests {
             ("yarn", yarn("4.12.0"), "tools-yarn-age", ".yarnrc.yml", "", Some("npmMinimalAgeGate: 10080\n")),
             ("yarn", yarn("4.2.0"), "tools-yarn-age", ".yarnrc.yml", "", None),
             ("yarn", yarn("4.2.0"), "tools-yarn-scripts", ".yarnrc.yml", "enableScripts: true\n", Some("enableScripts: false\n")),
+            ("yarn", yarn("4.12.0"), "tools-yarn-connection", ".yarnrc.yml", "enableStrictSsl: false\na: b\n", Some("a: b\n")),
+            ("yarn", yarn("1.22.22"), "tools-yarn-connection", ".yarnrc", "strict-ssl false\n", Some("")),
             ("yarn", yarn("1.22.22"), "tools-yarn-scripts", ".yarnrc", "# mine\n", Some("# mine\nignore-scripts true\n")),
             ("npm", npm("12.2.3"), "tools-npm-sources", ".npmrc", "allow-git=all\n", Some("allow-git=root\n")),
             ("npm", npm("11.21.3"), "tools-npm-sources", ".npmrc", "", Some("allow-git=root\nallow-remote=root\n")),
