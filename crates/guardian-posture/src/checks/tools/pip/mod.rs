@@ -3,6 +3,7 @@
 pub mod connection;
 pub mod index;
 
+use super::proxy::Proxy;
 use crate::Mac;
 use guardian_format::pip;
 use std::{io, path::PathBuf};
@@ -40,6 +41,14 @@ impl Pip {
         let last = |section: &str| self.0.iter().rev().find(|(n, _)| n.split_once('.') == Some((section, name))).map(|(_, v)| v.as_str());
         last("install").or_else(|| last("global")).unwrap_or_default().split_whitespace().collect()
     }
+}
+
+pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
+    if !Pip::there(mac) {
+        return Ok(Vec::new());
+    }
+    let pip = Pip::read(mac)?;
+    Ok(pip.list("proxy").into_iter().filter_map(|address| Proxy::new("pip", address)).collect())
 }
 
 #[cfg(test)]

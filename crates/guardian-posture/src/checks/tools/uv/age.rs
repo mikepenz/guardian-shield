@@ -1,12 +1,8 @@
-//! uv. The file of the person wins over the one of the Mac.
+//! The wait of uv before new versions.
 
-use super::wait;
+use super::{super::wait, settings};
 use crate::{Check, Mac, Outcome};
-use guardian_format::toml;
 use std::io;
-
-const USER: &str = ".config/uv/uv.toml";
-const SYSTEM: &str = "/etc/uv/uv.toml";
 
 pub struct UvAge;
 
@@ -26,8 +22,7 @@ fn minutes(value: &str) -> Option<f64> {
 /// `None` if uv does not wait, which is how it should be: it writes the limit of a person into every `uv.lock` and refuses
 /// those that were made without it. So this is nothing to recommend, and Guardian Shield waits for uv.
 fn limit(mac: &Mac) -> io::Result<Option<String>> {
-    let mut all = toml(&mac.read(SYSTEM)?.unwrap_or_default());
-    all.0.extend(toml(&mac.read_home(USER)?.unwrap_or_default()).0);
+    let all = settings(mac)?;
     Ok(all.get("exclude-newer").filter(|v| !["", "false"].contains(v)).map(str::to_owned))
 }
 

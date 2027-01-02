@@ -1,6 +1,7 @@
 //! The mirrors of Maven, from its own settings and those of the person. Maven itself blocks other repositories without
 //! encryption since version 3.8.1, but a mirror is taken as it is.
 
+use super::proxy::Proxy;
 use crate::{Check, Mac, Outcome};
 use guardian_format::{elements, unencrypted, xml};
 use std::io;
@@ -17,6 +18,38 @@ fn mirrors(text: &str) -> Vec<(String, Option<String>)> {
         (first("id").to_owned(), (first("blocked") != "true").then(|| first("url").to_owned()))
     };
     elements(&text, "mirror").map(mirror).collect()
+}
+
+/// Id and address of every proxy that is active, which it is unless it says otherwise.
+fn active(text: &str) -> Vec<(String, Option<String>)> {
+    let text = xml(text);
+    let proxy = |p| {
+        let first = |name| elements(p, name).next().unwrap_or_default();
+        let port = Some(first("port")).filter(|port| !port.is_empty()).map(|port| format!(":{port}")).unwrap_or_default();
+        let address = (first("active") != "false" && !first("host").is_empty()).then(|| format!("{}{port}", first("host")));
+        (first("id").to_owned(), address)
+    };
+    elements(&text, "proxy").map(proxy).collect()
+}
+
+fn there(mac: &Mac) -> bool {
+    mac.has(".m2") || mac.program("mvn").is_some()
+}
+
+pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
+    if !there(mac) {
+        return Ok(Vec::new());
+    }
+    let own = active(&mac.read_home(FILE)?.unwrap_or_default());
+    let all = both(own, active(&global(mac)?.unwrap_or_default()));
+    Ok(all.into_iter().filter_map(|(_, address)| Proxy::new("Maven", &address?)).collect())
+}
+
+/// An entry of the person replaces the one with the same id that came with Maven.
+fn both(mut own: Vec<(String, Option<String>)>, global: Vec<(String, Option<String>)>) -> Vec<(String, Option<String>)> {
+    let ids: Vec<_> = own.iter().map(|(id, _)| id.clone()).collect();
+    own.extend(global.into_iter().filter(|(id, _)| !ids.contains(id)));
+    own
 }
 
 /// The settings that came with Maven.
@@ -43,14 +76,12 @@ impl Check for MavenMirrors {
         "Without encryption, someone on the network can swap what a build downloads and runs."
     }
     fn applies(&self, mac: &Mac) -> bool {
-        mac.has(".m2") || mac.program("mvn").is_some()
+        there(mac)
     }
 
     fn run(&self, mac: &Mac) -> io::Result<Outcome> {
-        let mut all = mirrors(&mac.read_home(FILE)?.unwrap_or_default());
-        // A mirror of the person replaces the one with the same id.
-        let own: Vec<_> = all.iter().map(|(id, _)| id.clone()).collect();
-        all.extend(mirrors(&global(mac)?.unwrap_or_default()).into_iter().filter(|(id, _)| !own.contains(id)));
+        let own = mirrors(&mac.read_home(FILE)?.unwrap_or_default());
+        let all = both(own, mirrors(&global(mac)?.unwrap_or_default()));
         match all.iter().filter_map(|(_, url)| url.as_deref()).find_map(unencrypted) {
             Some(server) => Outcome::bad(
                 format!("Maven gets packages without encryption from {server}."),

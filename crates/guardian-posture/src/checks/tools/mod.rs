@@ -13,6 +13,7 @@ mod npm;
 mod package;
 mod pip;
 mod pnpm;
+mod proxy;
 mod uv;
 mod wait;
 mod yarn;
@@ -32,8 +33,10 @@ pub const GROUP: Group = Group {
         &pnpm::sources::PnpmSources,
         &yarn::scripts::YarnScripts,
         &yarn::age::YarnAge,
+        &yarn::connection::YarnConnection,
         &bun::BunAge,
-        &uv::UvAge,
+        &uv::age::UvAge,
+        &uv::connection::UvConnection,
         &pip::connection::PipConnection,
         &pip::index::PipIndex,
         &gradle::connection::GradleConnection,
@@ -41,6 +44,7 @@ pub const GROUP: Group = Group {
         &maven::MavenMirrors,
         &cargo::CargoAge,
         &go::GoSource,
+        &proxy::Proxies,
     ],
 };
 
@@ -52,9 +56,10 @@ mod tests {
     #[test]
     fn looks_only_at_tools_that_are_there() {
         assert!(look(&Mac::this(), GROUP).is_empty(), "no home folder, no tools");
-        assert!(look(&Person::with(&[]).mac(), GROUP).is_empty());
-        let found = look(&Person::with(&[("bin/bun", "")]).mac(), GROUP);
-        assert_eq!(found.iter().map(|f| f.id).collect::<Vec<_>>(), ["tools-bun-age"]);
+        // A proxy matters for whatever is downloaded, so it is looked for without any tool.
+        let ids = |files: &[(&str, &str)]| look(&Person::with(files).mac(), GROUP).iter().map(|f| f.id).collect::<Vec<_>>();
+        assert_eq!(ids(&[]), ["tools-proxy"]);
+        assert_eq!(ids(&[("bin/bun", "")]), ["tools-bun-age", "tools-proxy"]);
     }
 
     #[test]
@@ -72,7 +77,7 @@ mod tests {
             ),
             (
                 "me/.npmrc",
-                "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\nallow-git=SECRET\nallow-remote=SECRET\n",
+                "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\nallow-git=SECRET\nallow-remote=SECRET\nhttps-proxy=http://SECRET:SECRET@proxy.corp.test:8/SECRET\n",
             ),
             (
                 "me/.config/pip/pip.conf",
@@ -88,8 +93,13 @@ mod tests {
             ),
             ("me/.gradle/gradle.properties", "org.gradle.dependency.verification=SECRET\ntoken=SECRET\n"),
             ("me/.yarnrc.yml", "npmAuthToken: SECRET\nenableScripts: SECRET\nnpmMinimalAgeGate: SECRET\n"),
-            ("me/.config/uv/uv.toml", "exclude-newer = \"SECRET\"\n"),
+            (
+                "me/.config/uv/uv.toml",
+                "exclude-newer = \"SECRET\"\nhttps-proxy = \"http://SECRET@proxy.corp.test:8\"\nallow-insecure-host = [\"SECRET@uv.corp.test\"]\n",
+            ),
             ("me/.bunfig.toml", "[install]\nminimumReleaseAge = \"SECRET\"\n"),
+            ("me/.zshrc", "export HTTPS_PROXY=http://SECRET:SECRET@shell.corp.test SECRET\nexport TOKEN=SECRET\n"),
+            ("me/.profile", "export ALL_PROXY=http://SECRET:pa/SECRET@h.test\n"),
             ("me/.cargo/config.toml", "[registry]\ntoken = \"SECRET\"\nglobal-min-publish-age = \"SECRET\"\n"),
             ("me/Library/Preferences/pnpm/config.yaml", "minimumReleaseAge: SECRET\nblockExoticSubdeps: SECRET\n"),
         ]);
@@ -97,7 +107,16 @@ mod tests {
         assert_eq!(found.len(), GROUP.checks.len(), "each of them has read something");
         let all = format!("{found:?}");
         assert!(!all.contains("SECRET"), "{all}");
-        for server in ["npm.corp.test", "pypi.corp.test", "mvn.corp.test", "gradle.corp.test", "go.corp.test"] {
+        for server in [
+            "npm.corp.test",
+            "pypi.corp.test",
+            "mvn.corp.test",
+            "gradle.corp.test",
+            "go.corp.test",
+            "uv.corp.test",
+            "proxy.corp.test",
+            "shell.corp.test",
+        ] {
             assert!(all.contains(server), "{server}: {all}");
         }
     }
@@ -129,6 +148,8 @@ mod tests {
             ("yarn", yarn("4.12.0"), "tools-yarn-age", ".yarnrc.yml", "", Some("npmMinimalAgeGate: 10080\n")),
             ("yarn", yarn("4.2.0"), "tools-yarn-age", ".yarnrc.yml", "", None),
             ("yarn", yarn("4.2.0"), "tools-yarn-scripts", ".yarnrc.yml", "enableScripts: true\n", Some("enableScripts: false\n")),
+            ("yarn", yarn("4.12.0"), "tools-yarn-connection", ".yarnrc.yml", "enableStrictSsl: false\na: b\n", Some("a: b\n")),
+            ("yarn", yarn("1.22.22"), "tools-yarn-connection", ".yarnrc", "strict-ssl false\n", Some("")),
             ("yarn", yarn("1.22.22"), "tools-yarn-scripts", ".yarnrc", "# mine\n", Some("# mine\nignore-scripts true\n")),
             ("npm", npm("12.2.3"), "tools-npm-sources", ".npmrc", "allow-git=all\n", Some("allow-git=root\n")),
             ("npm", npm("11.21.3"), "tools-npm-sources", ".npmrc", "", Some("allow-git=root\nallow-remote=root\n")),

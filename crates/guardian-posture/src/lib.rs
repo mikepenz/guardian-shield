@@ -57,6 +57,10 @@ impl Outcome {
     fn bad(text: impl Into<String>, fix: impl Into<Cow<'static, str>>) -> io::Result<Self> {
         Ok(Self { state: State::Bad, text: text.into(), fix: fix.into() })
     }
+    /// For what is there, although it cannot be told whether that is fine.
+    fn unknown(text: impl Into<String>) -> io::Result<Self> {
+        Ok(Self { state: State::Unknown, text: text.into(), fix: "".into() })
+    }
 }
 
 /// For an answer that nobody expected.

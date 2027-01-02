@@ -1,14 +1,42 @@
 //! The settings of Yarn. Version 1 and the later ones share little but the name.
 
 pub mod age;
+pub mod connection;
 pub mod scripts;
 
-use super::package;
+use super::{package, proxy::Proxy};
 use crate::Mac;
-use guardian_format::{Settings, yaml};
+use guardian_format::{Settings, yaml, yaml_tree};
 use std::io;
 
 const FILE: &str = ".yarnrc.yml";
+/// The file of version 1.
+const CLASSIC: &str = ".yarnrc";
+
+/// A setting of version 1: words, each of which can be in quotes. The last one counts.
+fn classic_setting(text: &str, name: &str) -> Option<String> {
+    let unquoted = |w: &str| w.trim_matches('"').to_owned();
+    let mut lines = text.lines().filter_map(|l| l.trim().split_once([' ', '\t']));
+    let (_, value) = lines.rfind(|(n, _)| unquoted(n).trim_start_matches("--install.") == name)?;
+    Some(unquoted(value.trim()))
+}
+
+pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
+    let mut found = Vec::new();
+    if !Yarn::there(mac) && !mac.has(CLASSIC) {
+        return Ok(found);
+    }
+    // Also those for single servers, which are nested.
+    for (names, value) in yaml_tree(&mac.read_home(FILE)?.unwrap_or_default()) {
+        if matches!(names.last(), Some(&("httpProxy" | "httpsProxy"))) {
+            found.extend(Proxy::new("Yarn", value));
+        }
+    }
+    if let Some(text) = mac.read_home(CLASSIC)? {
+        found.extend(["proxy", "https-proxy"].iter().filter_map(|name| Proxy::new("Yarn", &classic_setting(&text, name)?)));
+    }
+    Ok(found)
+}
 
 pub struct Yarn {
     /// `None` if it could not be read, as with a program that starts the version a project asks for.
