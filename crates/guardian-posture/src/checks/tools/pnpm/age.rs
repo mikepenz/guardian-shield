@@ -64,9 +64,11 @@ impl Check for PnpmAge {
         // Without the version there is no telling which file counts.
         match Pnpm::read(mac) {
             Ok(p) if p.version.is_none() => Vec::new(),
-            Ok(p) if p.old() => {
-                vec![Edit { file: OLD, form: Form::Npmrc, name: "minimum-release-age", value: Some(wait::minutes(mac).to_string()) }]
-            }
+            // A line in the file of npm would win, so it has to go.
+            Ok(p) if p.old() => vec![
+                Edit { file: OLD, form: Form::Npmrc, name: "minimum-release-age", value: Some(wait::minutes(mac).to_string()) },
+                Edit { file: ".npmrc", form: Form::Npmrc, name: "minimum-release-age", value: None },
+            ],
             Ok(_) => vec![Edit { file: NEW, form: Form::Yaml, name: "minimumReleaseAge", value: Some(wait::minutes(mac).to_string()) }],
             Err(_) => Vec::new(),
         }

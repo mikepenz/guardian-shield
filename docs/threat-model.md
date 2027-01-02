@@ -59,6 +59,7 @@ While containers run, the service compares the packet filter with its rules ever
 
 - **Stops it:** the waiting time, and refusal of versions listed as malware, which no approval overrides (`crates/guardian-core/src/policy.rs`, `advisory.rs`). A version without a known date is refused.
 - **Remains:** malware that stays unreported longer than the wait passes. Packages you trust skip the wait. A pause skips the wait for all packages. An approval of a package skips both the wait and the vulnerability block. Approvals apply to all projects. One that was given because a version was too new is removed once the version is old enough, unless another check would then stop it.
+- **Dependencies from Git or a web address:** what they bring is not checked, unless it is the address of a registry. npm 12 and pnpm 11 refuse those that only another package names, unless a setting allows them. The app checks that setting, and offers it for npm 11.9 and pnpm 10.27 (`crates/guardian-posture`). A project can allow them again in its own settings, and what your own project names is still taken.
 
 ### A changed or replaced file
 

@@ -2,6 +2,7 @@
 
 pub mod age;
 pub mod scripts;
+pub mod sources;
 
 use super::package;
 use crate::Mac;
@@ -28,7 +29,8 @@ impl Pnpm {
         let version = mac.program("pnpm").and_then(|p| package::of(&p, "pnpm")).map(|p| p.version);
         let settings = if version.is_some_and(|v| v.0 <= 10) {
             let mut all = Vec::new();
-            for file in [".npmrc", OLD] {
+            // The last one wins, and the file of npm wins over pnpm's own.
+            for file in [OLD, ".npmrc"] {
                 if let Some(text) = mac.read_home(file)? {
                     all.extend(npmrc(&text).map(|(n, v)| (camel(&n), v)));
                 }
@@ -88,6 +90,21 @@ mod tests {
         assert_eq!(check("10.34.0", "me/.npmrc", "dangerously-allow-all-builds=true\n", id).0, Bad);
         assert_eq!(check("9.15.9", RC, "", id).0, Weak);
         assert_eq!(check("9.15.9", RC, "ignore-scripts=true", id).0, Good);
+    }
+
+    #[test]
+    fn the_file_of_npm_wins() {
+        let package = r#"{"name": "pnpm", "version": "10.34.11"}"#;
+        let files = [
+            ("bin/pnpm", "->../pnpm/bin/pnpm.cjs"),
+            ("pnpm/bin/pnpm.cjs", ""),
+            ("pnpm/package.json", package),
+            ("me/.npmrc", "minimum-release-age=0\n"),
+            (RC, "minimum-release-age=10080\n"),
+        ];
+        assert_eq!(Person::with(&files).check("tools-pnpm-age").unwrap().0, Weak);
+        let changed = crate::testing::fixed(&files, "tools-pnpm-age");
+        assert_eq!(changed, [(".npmrc".to_owned(), String::new())]);
     }
 
     #[test]
