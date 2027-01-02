@@ -3,6 +3,7 @@
 use crate::{
     Copy, Places,
     copies::{self, Copies},
+    persistence,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -48,6 +49,10 @@ pub(crate) struct Gathered {
     pub copies: BTreeMap<(PathBuf, String), Copy>,
     pub unreadable: BTreeSet<PathBuf>,
     pub unsearched: BTreeSet<PathBuf>,
+    /// Folders with settings of agents, editors or workflows, which traces are looked for in.
+    pub projects: BTreeSet<PathBuf>,
+    /// Folders that Python imports from.
+    pub sites: BTreeSet<PathBuf>,
 }
 
 /// What reading one folder brings.
@@ -57,6 +62,7 @@ pub(crate) struct Take<'a> {
     more: Vec<Job>,
     copies: Vec<(PathBuf, Copy)>,
     unreadable: Vec<PathBuf>,
+    site: bool,
 }
 
 impl Take<'_> {
@@ -94,6 +100,11 @@ impl Take<'_> {
         }
     }
 
+    /// Notes that Python imports from the folder that is being read.
+    pub fn site(&mut self) {
+        self.site = true;
+    }
+
     pub fn copy(&mut self, path: PathBuf, package: String, version: String) {
         let sane = |s: &str| !s.is_empty() && s.len() <= 214 && !s.chars().any(|c| c.is_control() || c.is_whitespace());
         if sane(&package) && sane(&version) {
@@ -102,16 +113,18 @@ impl Take<'_> {
     }
 }
 
-fn run(job: &Job, gathered: &Mutex<Gathered>) -> Vec<Job> {
+fn run(job: &Job, marks: &BTreeSet<&str>, gathered: &Mutex<Gathered>) -> Vec<Job> {
     let by = match job.how {
         How::Read(by, _) => by.ecosystem(),
         How::Walk => "",
     };
-    let mut take = Take { job, by, more: Vec::new(), copies: Vec::new(), unreadable: Vec::new() };
+    let mut take = Take { job, by, more: Vec::new(), copies: Vec::new(), unreadable: Vec::new(), site: false };
+    let mut project = false;
     match job.how {
         How::Read(by, sort) => by.read(sort, &mut take),
         How::Walk => {
             for name in take.folders() {
+                project |= marks.contains(name.as_str());
                 let path = job.path.join(&name);
                 let claimed = copies::ALL.iter().find_map(|&c| c.claims(&path, &name).map(|claim| (c, claim)));
                 if let Some((by, (sort, cache))) = claimed {
@@ -122,9 +135,15 @@ fn run(job: &Job, gathered: &Mutex<Gathered>) -> Vec<Job> {
             }
         }
     }
-    let Take { more, copies, unreadable, .. } = take;
-    if !copies.is_empty() || !unreadable.is_empty() {
+    let Take { more, copies, unreadable, site, .. } = take;
+    if project || site || !copies.is_empty() || !unreadable.is_empty() {
         let mut all = gathered.lock().unwrap();
+        if project {
+            all.projects.insert(job.path.clone());
+        }
+        if site {
+            all.sites.insert(job.path.clone());
+        }
         for (path, copy) in copies {
             // Found by the walk and as a cache, it counts as cached.
             let key = (path, format!("{} {} {}", copy.ecosystem, copy.package, copy.version));
@@ -145,6 +164,7 @@ pub(crate) fn walk(places: &Places, folders: &[PathBuf], stop: &AtomicBool) -> G
         let mut all = gathered.lock().unwrap();
         all.unsearched.extend(by.unsearched().iter().map(|f| places.home.join(f)).filter(|f| f.is_dir()));
     }
-    guardian_import::crawl(jobs, stop, |job| run(&job, &gathered));
+    let marks = persistence::project_marks();
+    guardian_import::crawl(jobs, stop, |job| run(&job, &marks, &gathered));
     gathered.into_inner().unwrap()
 }

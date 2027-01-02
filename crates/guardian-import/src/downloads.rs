@@ -86,7 +86,8 @@ unsafe extern "C" {
     fn CC_SHA256_Final(digest: *mut c_uchar, state: *mut State) -> i32;
 }
 
-fn checksum(file: &Path, stop: &AtomicBool) -> io::Result<String> {
+/// The SHA-256 of a file, in hex.
+pub fn checksum(file: &Path, stop: &AtomicBool) -> io::Result<String> {
     let mut file = File::open(file)?;
     let mut buffer = vec![0u8; 1 << 20];
     let mut state = State([0; 26]);

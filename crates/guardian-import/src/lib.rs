@@ -5,7 +5,7 @@
 
 mod downloads;
 
-pub use downloads::{Download, Read256, downloads};
+pub use downloads::{Download, Read256, checksum, downloads};
 
 use guardian_registry::{Address, Cache, Ecosystem, Pin, Read as Wanted, Stamp, is_manifest};
 use serde::Serialize;

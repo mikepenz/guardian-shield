@@ -1,12 +1,13 @@
 //! `guardian hit`: looks whether what turned out to be malware is still on this Mac. It runs as the person, only reads,
 //! and changes nothing. It prints where things are, never a secret and no list of secrets.
 
-use guardian_sweep::{Answer, Known, Level, Places, Report};
+use guardian_sweep::{Answer, Known, Level, Places, REVOKE_WARNING, Report, Trace};
 use serde_json::{Value, json};
 use std::{error::Error, path::PathBuf, sync::atomic::AtomicBool};
 
 const NOTHING: &str = "No known traces found. This does not show that your Mac is clean.";
 const ACT: &str = "If you believe you ran something bad, act as if you were hit.";
+const ERASE: &str = "Someone may have been able to run anything on this Mac. Replace secrets from another device, and consider erasing the Mac and installing macOS again.";
 
 pub fn run(named: &[String], as_json: bool) -> Result<(), Box<dyn Error>> {
     let home = std::env::home_dir().ok_or("no home folder")?;
@@ -58,10 +59,19 @@ fn look(places: &Places, folders: Vec<PathBuf>, known: &[Known], ask: &Ask) -> L
 
 fn lines(report: &Report, warning: Option<&str>, problem: Option<&str>) -> Vec<String> {
     let mut all = Vec::new();
-    // Before anything else, as it says what to know before acting.
-    if let Some(warning) = warning {
-        all.push(format!("WARNING: malware was found. {warning}\n"));
+    let sure = report.traces.iter().any(|t| t.sure);
+    // Before anything else, as it says what to know before acting. A trace is reason enough, also without the service.
+    if let Some(warning) = warning.or((!report.traces.is_empty()).then_some(REVOKE_WARNING)) {
+        let found = match sure || !report.hits.is_empty() || report.traces.is_empty() {
+            true => "malware was found",
+            false => "something has a name that malware uses",
+        };
+        all.push(format!("WARNING: {found}. {warning}\n"));
     }
+    if report.traces.iter().any(|t| t.sure && t.remote_access && !t.in_project) {
+        all.push(format!("{ERASE}\n"));
+    }
+    traces(&report.traces, &mut all);
     for hit in &report.hits {
         let level = match hit.level {
             Level::Installed => "Installed",
@@ -79,7 +89,8 @@ fn lines(report: &Report, warning: Option<&str>, problem: Option<&str>) -> Vec<S
             all.push("          No copy was found. It may have run when it was installed.".into());
         }
     }
-    if !report.hits.is_empty() {
+    let found = !report.hits.is_empty() || !report.traces.is_empty();
+    if found {
         all.push("\nNothing was changed. Open Guardian Shield for what to do. A match is by name and version: a private package of yours can share both.".into());
     }
     let c = &report.checked;
@@ -89,28 +100,50 @@ fn lines(report: &Report, warning: Option<&str>, problem: Option<&str>) -> Vec<S
         all.push(format!("This says nothing about whether you were hit. Try again. {ACT}"));
         return all;
     }
-    if report.hits.is_empty() {
+    if !found {
         all.push(NOTHING.into());
     }
     let against = c.records.map_or_else(|| "the".into(), |n| format!("{n}"));
     let old = c.data_from.map(|at| format!(", fetched {}", crate::when(at))).unwrap_or_default();
     all.push(format!(
-        "\nChecked {}: {} folders with {} projects, {} installed packages and {} cached ones, against {against} malware records{old}.",
+        "\nChecked {}: {} folders with {} projects, {} installed packages and {} cached ones, against {against} malware records{old}, and for {} known startup items, files and processes.",
         crate::when(report.at),
         c.folders.len(),
         c.projects,
         c.installed,
-        c.cached
+        c.cached,
+        c.known_traces
     ));
     if c.folders.is_empty() {
         all.push("No project folder was found. Name yours: guardian hit ~/where/your/code/is".into());
     }
     all.push("Not checked:".into());
     all.extend(report.not_checked.iter().map(|n| format!("  - {n}")));
-    if report.hits.is_empty() {
+    if !found {
         all.push(ACT.into());
     }
     all
+}
+
+/// Each malware once, with what was found of it.
+fn traces(traces: &[Trace], all: &mut Vec<String>) {
+    let mut told = Vec::new();
+    for first in traces {
+        if told.contains(&first.id) {
+            continue;
+        }
+        told.push(first.id);
+        all.push(format!("Trace     {} (seen {})", first.name, first.seen));
+        for t in traces.iter().filter(|t| t.id == first.id) {
+            let how = match (t.sure, t.in_project) {
+                (false, _) => "  (only the name fits, which can be a legitimate one)",
+                (true, true) => "  (in a project: it can have come with the repository without running here)",
+                (true, false) => "",
+            };
+            all.push(format!("          {}: {}{how}", t.what, guardian_sweep::shown(&t.place)));
+        }
+        all.push(format!("          Takes: {}.", first.steals));
+    }
 }
 
 #[cfg(test)]
@@ -124,7 +157,7 @@ mod tests {
         let package = home.join("Projects/app/node_modules/bad");
         fs::create_dir_all(&package).unwrap();
         fs::write(package.join("package.json"), r#"{"name":"bad","version":"1.0.0"}"#).unwrap();
-        let places = Places { home, system: dir.path().join("system") };
+        let places = Places { home, system: dir.path().join("system"), processes: Vec::new() };
         (dir, places)
     }
 
@@ -146,6 +179,20 @@ mod tests {
         });
         assert!(all.starts_with("WARNING: malware was found. Revoke them."), "{all}");
         assert!(all.contains("Installed npm bad 1.0.0 (MAL-1)") && all.contains("node_modules/bad") && !all.contains(NOTHING), "{all}");
+    }
+
+    #[test]
+    fn a_trace_is_told_with_the_warning_also_without_the_service() {
+        let (_dir, places) = fixture();
+        fs::create_dir_all(places.home.join(".dev-env")).unwrap();
+        fs::create_dir_all(places.home.join("Library/LaunchAgents")).unwrap();
+        let named = printed(&places, &|_| Err("Guardian Shield is not running.".into()));
+        assert!(named.starts_with("WARNING: something has a name that malware uses."), "{named}");
+        assert!(named.contains("only the name fits") && named.contains("Nothing was changed") && !named.contains(ERASE), "{named}");
+        let label = "<key>Label</key><string>com.user.gh-token-monitor</string>";
+        fs::write(places.home.join("Library/LaunchAgents/x.plist"), label).unwrap();
+        let all = printed(&places, &|_| Ok(json!({ "malware": [], "records": 5 })));
+        assert!(all.starts_with("WARNING: malware was found. Revoke tokens") && !all.contains(NOTHING), "{all}");
     }
 
     #[test]

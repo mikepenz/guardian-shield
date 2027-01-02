@@ -167,7 +167,7 @@ All pictures are made from the preview build of the app, with made-up data, by [
 | --- | --- |
 | `crates/guardiand`, `crates/guardian-proxy` | The root service and the checking proxy. |
 | `crates/guardian-core`, `-registry`, `-pgp`, `-import` | Rules and storage, the readers of each ecosystem, signatures, import of what is on the Mac. |
-| `crates/guardian-sweep` | Looks whether known malware is still on the Mac. Reads only, as the person. |
+| `crates/guardian-sweep` | Looks whether known malware is still on the Mac, and for what it is known to leave behind (`indicators.toml`). Reads only, as the person. |
 | `crates/guardian-secrets`, `-commit` | Detection of secrets, and the check before commits. |
 | `crates/guardian-github` | The read-only audit of your GitHub repositories. |
 | `crates/guardian-posture`, `-setup`, `-consent` | Checks of the Mac and of tool settings, installation, confirmations. |

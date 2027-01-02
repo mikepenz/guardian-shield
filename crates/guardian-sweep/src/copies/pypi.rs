@@ -85,6 +85,7 @@ impl Copies for PyPi {
         let folder = take.folder().to_owned();
         match sort {
             SITE => {
+                take.site();
                 // An old form of `egg-info` is a file.
                 for (name, _) in take.entries().into_iter().filter(|(_, kind)| kind.is_dir() || kind.is_file()) {
                     if let Some((package, version)) = name.to_str().and_then(info) {

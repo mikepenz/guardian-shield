@@ -25,4 +25,6 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+# Only to keep one wording of the warning about revoking.
+guardian-sweep.workspace = true
 tempfile.workspace = true

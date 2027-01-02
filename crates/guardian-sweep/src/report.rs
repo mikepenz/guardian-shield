@@ -1,6 +1,6 @@
 //! What is a hit, how much it says, and what was not looked at. The counts and that list come from the run.
 
-use crate::{Collected, copies, shown, text};
+use crate::{Collected, Trace, copies, persistence, shown, text};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -82,6 +82,8 @@ pub struct Checked {
     pub projects: usize,
     pub installed: usize,
     pub cached: usize,
+    /// How many known startup items, files and command lines were looked for.
+    pub known_traces: usize,
     pub records: Option<u64>,
     pub data_from: Option<i64>,
 }
@@ -94,6 +96,8 @@ pub struct Report {
     pub matched: bool,
     /// The most telling first.
     pub hits: Vec<Hit>,
+    /// What malware may have left behind, the sure ones first. Found without the service.
+    pub traces: Vec<Trace>,
     pub checked: Checked,
     pub not_checked: Vec<String>,
 }
@@ -175,10 +179,11 @@ impl Collected {
             projects: projects.len(),
             installed,
             cached,
+            known_traces: persistence::count(),
             records: answer.and_then(|a| a.records),
             data_from: answer.and_then(|a| a.data_from),
         };
-        Report { at, matched: answer.is_some(), hits, checked, not_checked: self.not_checked() }
+        Report { at, matched: answer.is_some(), hits, traces: self.traces.clone(), checked, not_checked: self.not_checked() }
     }
 
     fn not_checked(&self) -> Vec<String> {
@@ -197,9 +202,9 @@ impl Collected {
         all.extend(
             [
                 "copies of packages of other ecosystems than npm and PyPI, and caches that a setting moved elsewhere",
-                "startup items, hooks and other things that malware may leave behind",
+                "hooks and tasks in the settings of coding agents and editors, and traces that are not in our list",
                 "unknown or new malware, and what only ran in memory",
-                "files that only an administrator can see, and other accounts",
+                "files and processes that only an administrator can see, and other accounts",
                 "containers, virtual machines and CI",
                 "whether data was already sent",
             ]
