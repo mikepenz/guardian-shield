@@ -13,6 +13,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+guardian-autorun = { path = "../crates/guardian-autorun" }
 guardian-format = { path = "../crates/guardian-format" }
 guardian-github = { path = "../crates/guardian-github" }
 guardian-pgp = { path = "../crates/guardian-pgp" }
@@ -58,6 +59,13 @@ bench = false
 [[bin]]
 name = "configs"
 path = "fuzz_targets/configs.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "autorun"
+path = "fuzz_targets/autorun.rs"
 test = false
 doc = false
 bench = false

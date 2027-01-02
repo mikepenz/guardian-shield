@@ -490,6 +490,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "guardian-autorun"
+version = "0.4.0"
+dependencies = [
+ "aws-lc-rs",
+ "guardian-bench",
+ "guardian-format",
+ "guardian-secrets",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "guardian-bench"
 version = "0.4.0"
 
@@ -497,6 +511,7 @@ version = "0.4.0"
 name = "guardian-cli"
 version = "0.4.0"
 dependencies = [
+ "guardian-autorun",
  "guardian-commit",
  "guardian-github",
  "guardian-posture",

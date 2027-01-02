@@ -160,6 +160,18 @@ The same check stops a commit that adds a definition which does not pin one vers
 - **Only you can let something through**, in the app, with the same confirmation as other loosening. The service keeps fingerprints with a key made on this Mac, never the text, and publishes them in a file that only root can write (`commits.json`, readable by the `admin` group). Whoever can read it could test guesses of an allowed string against it, so allow strings only if they are harmless.
 - Any program of an `admin` account can add entries to the list of what was stopped, and reasons written by agents are shown to you. Treat both as untrusted.
 
+## What runs by itself
+
+`guardian autorun [folder]` lists what starts without being asked in the projects in and below a folder (`crates/guardian-autorun`). It runs only when you run it, as you, reads files and runs no program. The service is not involved, and nothing is stored or sent.
+
+- **What it lists:** tasks of VS Code, and of the editors made from it, that run when a folder is opened, with the tasks they need, also in `*.code-workspace` files; hooks, helper commands and environment variables in the settings of Claude Code, and the hooks of its agents and skills; the MCP servers of `.mcp.json` and `.vscode/mcp.json`.
+- **What it warns about:** something downloaded or decoded and then run; characters or long gaps that hide a part; an editor running a file from an agent's folder or the other way round; a script under the name of a font or picture, or one that is very large; a file run from a temporary, download or cache folder; a settings file that cannot be read here but names hooks or tasks.
+- **A warning is a guess, and no warning is not safety.** A harmful command can look like any other, such as `npm run build` with the harm in a dependency or in a file that a script imports. The rules are public, and someone who knows them can write around them.
+- **It looks at what is written already.** It refuses nothing. Opening a folder before running it, or something that runs once and removes itself, is not caught.
+- **Not covered:** other editors and agents, Git, what is set up in your home folder, editor extensions and plugins, and branches that are not checked out. Folders of dependencies and build results are skipped.
+- **Reading what others wrote:** settings are read up to 1 MiB, scripts up to 4 MiB, and the first 200 entries of a file. A link that leads out of the repository is not followed. Shown commands are shortened, control characters are written out, and what reads as a secret is masked. Masking goes by forms and names, so a secret that looks like any other text is shown.
+- **Treat what it shows as untrusted.** It is text that whoever wrote the folder chose. An agent that runs the command reads it too.
+
 ## The audit of GitHub repositories
 
 Nothing is asked until you ask for it, in the app or with `guardian github`. It runs as you, never in the background service, and agents cannot ask the service for it. It uses your own `gh` sign-in (`crates/guardian-github`).

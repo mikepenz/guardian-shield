@@ -265,6 +265,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "guardian-autorun"
+version = "0.4.0"
+dependencies = [
+ "aws-lc-rs",
+ "guardian-format",
+ "guardian-secrets",
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "guardian-format"
 version = "0.4.0"
 dependencies = [
@@ -275,6 +287,7 @@ dependencies = [
 name = "guardian-fuzz"
 version = "0.0.0"
 dependencies = [
+ "guardian-autorun",
  "guardian-format",
  "guardian-github",
  "guardian-pgp",

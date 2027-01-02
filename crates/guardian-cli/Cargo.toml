@@ -10,6 +10,7 @@ name = "guardian"
 path = "src/main.rs"
 
 [dependencies]
+guardian-autorun.workspace = true
 guardian-commit.workspace = true
 guardian-github.workspace = true
 guardian-posture.workspace = true
