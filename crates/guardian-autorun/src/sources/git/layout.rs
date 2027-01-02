@@ -17,6 +17,8 @@ pub struct Repository {
     pub common: PathBuf,
     /// A repository without files inside another repository, which Git takes for the repository while one is in it.
     pub embedded: bool,
+    /// The settings of the person, which are in no repository.
+    pub global: bool,
 }
 
 impl Repository {
@@ -32,6 +34,10 @@ impl Repository {
 
     /// How far links of its settings may lead.
     pub fn within(&self) -> &Path {
+        // The person's own files may include files from anywhere.
+        if self.global {
+            return Path::new("/");
+        }
         let dot_git = self.common.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".git"));
         if dot_git { self.main() } else { &self.common }
     }
@@ -50,7 +56,7 @@ pub fn dot_git(folder: &Path) -> Option<Repository> {
         if fs::metadata(&dot).ok()?.is_dir() { dot } else { folder.join(named(&dot, folder)?.strip_prefix("gitdir:")?.trim_start()) };
     let gitdir = fs::canonicalize(gitdir).ok()?;
     let common = named(&gitdir.join("commondir"), &gitdir).and_then(|to| fs::canonicalize(gitdir.join(to)).ok());
-    Some(Repository { work: folder.to_owned(), common: common.unwrap_or_else(|| gitdir.clone()), gitdir, embedded: false })
+    Some(Repository { work: folder.to_owned(), common: common.unwrap_or_else(|| gitdir.clone()), gitdir, embedded: false, global: false })
 }
 
 /// The repository that a folder is the root of, if it is one.
@@ -70,6 +76,7 @@ pub fn at(folder: &Folder) -> Option<Repository> {
         gitdir: folder.path.clone(),
         common: folder.path.clone(),
         embedded: folder.repository.is_some(),
+        global: false,
     })
 }
 

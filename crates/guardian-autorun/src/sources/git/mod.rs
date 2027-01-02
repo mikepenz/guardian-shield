@@ -48,7 +48,25 @@ fn entry(repository: &Repository, file: &Path, line: usize, title: String, comma
         written: String::new(),
         folder: repository.work.clone(),
         name: None,
-        scope: if repository.embedded { Scope::Embedded } else { Scope::Project },
+        scope: match repository {
+            r if r.global => Scope::Home,
+            r if r.embedded => Scope::Embedded,
+            _ => Scope::Project,
+        },
+    }
+}
+
+/// The settings of the person and the hooks they name for every repository.
+pub fn global(home: &Path, seen: &mut Seen, found: &mut Vec<Found>, unread: &mut Vec<Unread>) {
+    let at = home.to_owned();
+    let person = Repository { work: at.clone(), gitdir: at.clone(), common: at, embedded: false, global: true };
+    // In the order Git reads them: what is said last counts.
+    let files = [home.join(".config/git/config"), home.join(".gitconfig")];
+    let settings = config::read_files(&person, &files, home, seen, found, unread);
+    // A relative folder means one in each repository, which is looked at there.
+    let set = settings.hooks.filter(|path| path.starts_with('/') || path.starts_with("~/"));
+    if let Some(at) = set {
+        hooks::shared(&person, &hooks::folder(&person, &at, home), seen, found, unread);
     }
 }
 

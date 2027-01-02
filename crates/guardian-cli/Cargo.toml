@@ -13,6 +13,7 @@ path = "src/main.rs"
 guardian-autorun.workspace = true
 guardian-commit.workspace = true
 guardian-github.workspace = true
+guardian-import.workspace = true
 guardian-posture.workspace = true
 guardian-setup.workspace = true
 serde_json.workspace = true

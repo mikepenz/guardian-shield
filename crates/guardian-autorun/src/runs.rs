@@ -98,6 +98,10 @@ impl Finder<'_> {
             there.by_shell |= by_shell;
             return;
         }
+        // The person's own commands may name keys and other files that nothing runs, which are then not read.
+        if !run && !interpreted && self.project.within == Path::new("/") {
+            return;
+        }
         // Folders and what is not there are left out without opening them.
         if !fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
             return;

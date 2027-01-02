@@ -514,6 +514,7 @@ dependencies = [
  "guardian-autorun",
  "guardian-commit",
  "guardian-github",
+ "guardian-import",
  "guardian-posture",
  "guardian-setup",
  "serde_json",

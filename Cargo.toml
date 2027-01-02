@@ -18,6 +18,7 @@ guardian-consent = { path = "crates/guardian-consent" }
 guardian-core = { path = "crates/guardian-core" }
 guardian-format = { path = "crates/guardian-format" }
 guardian-github = { path = "crates/guardian-github" }
+guardian-import = { path = "crates/guardian-import" }
 guardian-log = { path = "crates/guardian-log" }
 guardian-proxy = { path = "crates/guardian-proxy" }
 guardian-posture = { path = "crates/guardian-posture" }

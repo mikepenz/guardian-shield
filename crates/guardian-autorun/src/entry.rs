@@ -13,6 +13,10 @@ pub enum Trigger {
     Agent,
     /// Using Git in a folder.
     Git,
+    /// Opening a terminal.
+    Terminal,
+    /// Logging in, or a schedule.
+    Login,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,6 +66,8 @@ pub enum Scope {
     Project,
     /// In a repository that lies inside another one.
     Embedded,
+    /// Of the person or of the Mac.
+    Home,
 }
 
 /// Whose settings a file belongs to.
@@ -98,6 +104,8 @@ impl Entry {
         // Copilot keeps its hooks in `.github`, which is not an agent's folder as a whole.
         match self.source {
             "copilot" => Some(Family::Agent),
+            // The tasks of the person lie in no folder that says so.
+            "vscode" => Some(Family::Editor),
             // Its folder is an editor's when it runs something, but scripts kept there are anyone's to run.
             "devcontainer" => Some(Family::Editor),
             _ => mcp.then_some(Family::Agent).or_else(|| Family::of(&self.file)),

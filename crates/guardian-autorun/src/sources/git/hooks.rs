@@ -77,6 +77,23 @@ pub fn folder(repository: &Repository, path: &str, home: &Path) -> PathBuf {
     }
 }
 
+/// The hooks of a folder that counts for every repository.
+pub fn shared(repository: &Repository, at: &Path, seen: &mut Seen, found: &mut Vec<Found>, unread: &mut Vec<Unread>) {
+    let real = fs::canonicalize(at).unwrap_or_else(|_| at.to_owned());
+    if !seen.first(&real) {
+        return;
+    }
+    let base = real.parent().unwrap_or(&real);
+    for (name, file, _) in named(&real).into_iter().filter(|(_, _, executable)| *executable) {
+        let (mut project, entry, warnings) = hook(repository, &file, base, format!("Git hook {name} of every repository"), None);
+        project.within = repository.within().to_owned();
+        found.push((project, entry, warnings));
+    }
+    if fs::read_dir(&real).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
+        unread.push(Unread { file: real, why: "The folder of hooks may not be read.".into() });
+    }
+}
+
 pub fn find(repository: &Repository, settings: &Settings, home: &Path, seen: &mut Seen, found: &mut Vec<Found>, unread: &mut Vec<Unread>) {
     let own = repository.common.join("hooks");
     let set = settings.hooks.as_deref().map(|path| folder(repository, path, home));

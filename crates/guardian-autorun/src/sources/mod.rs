@@ -2,6 +2,7 @@
 //! what in them runs. To add one, write its file and name it in `ALL`.
 
 mod claude;
+mod claude_json;
 mod codex;
 mod copilot;
 mod cursor;
@@ -13,11 +14,12 @@ mod hooks;
 mod jetbrains;
 mod mcp;
 mod vscode;
-mod xml;
+pub mod xml;
 mod zed;
 
 use crate::{
     entry::{Command, Entry, Scope, Trigger},
+    files,
     json::Node,
 };
 use std::path::Path;
@@ -29,6 +31,8 @@ pub struct File<'a> {
     pub folder: &'a Path,
     /// How far the links of the project may lead, for files that belong to this one.
     pub within: &'a Path,
+    /// Whether the file is of a project or of the person.
+    pub scope: Scope,
     pub text: &'a str,
 }
 
@@ -37,7 +41,7 @@ impl File<'_> {
     fn entry(&self, source: &'static str, trigger: Trigger, at: Node, title: String, command: Command) -> Entry {
         let (line, written) = (at.line(), at.written());
         let (file, folder) = (self.path.to_owned(), self.folder.to_owned());
-        Entry { source, trigger, file, line, title, command, written, folder, name: None, scope: Scope::Project }
+        Entry { source, trigger, file, line, title, command, written, folder, name: None, scope: self.scope }
     }
 
     fn named(&self, end: &str) -> bool {
@@ -51,17 +55,22 @@ pub trait Source: Sync {
     fn places(&self) -> &'static [&'static str];
     /// `None` if the file does not read as what it should be.
     fn read(&self, file: &File) -> Option<Vec<Entry>>;
+    /// The largest file that is read.
+    fn most(&self) -> u64 {
+        files::SETTINGS
+    }
 }
 
-pub const ALL: &[&dyn Source] = &[
-    &vscode::VsCode,
-    &devcontainer::DevContainer,
-    &jetbrains::JetBrains,
-    &zed::Zed,
-    &claude::Claude,
-    &codex::Codex,
-    &cursor::Cursor,
-    &gemini::Gemini,
-    &copilot::Copilot,
-    &mcp::Mcp,
-];
+pub const CLAUDE: &dyn Source = &claude::Claude;
+pub const CLAUDE_JSON: &dyn Source = &claude_json::ClaudeJson;
+pub const CODEX: &dyn Source = &codex::Codex;
+pub const COPILOT: &dyn Source = &copilot::Copilot;
+pub const CURSOR: &dyn Source = &cursor::Cursor;
+pub const GEMINI: &dyn Source = &gemini::Gemini;
+pub const MCP: &dyn Source = &mcp::Mcp;
+pub const VSCODE: &dyn Source = &vscode::VsCode;
+pub const ZED: &dyn Source = &zed::Zed;
+
+/// What projects are looked through with.
+pub const ALL: &[&dyn Source] =
+    &[VSCODE, &devcontainer::DevContainer, &jetbrains::JetBrains, ZED, CLAUDE, CODEX, CURSOR, GEMINI, COPILOT, MCP];
