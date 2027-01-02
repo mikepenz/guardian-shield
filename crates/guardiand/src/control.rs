@@ -156,12 +156,13 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
                 "mirrors": crate::mirrors::list(store)?,
                 "open_alerts": count("SELECT COUNT(*) FROM alert WHERE done = ?1", 0)?,
                 "revoke_warning": crate::app::revoke::warning(store, false, now())?,
+                "incident": store.incident()?,
             })
         }
         Question::Vulnerabilities { project } => {
             let found = crate::app::findings(store, project.as_deref())?;
             let warning = crate::app::revoke::warning(store, found.iter().any(|f| f.malware), now())?;
-            json!({ "vulnerabilities": found, "folders": store.folders()?, "revoke_warning": warning })
+            json!({ "vulnerabilities": found, "folders": store.folders()?, "revoke_warning": warning, "incident": store.incident()? })
         }
         Question::WhatsNew { since } => {
             store.flush();

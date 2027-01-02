@@ -1170,6 +1170,7 @@ dependencies = [
  "guardian-registry",
  "guardian-secrets",
  "guardian-setup",
+ "guardian-sweep",
  "serde",
  "serde_json",
  "tauri",
@@ -1259,6 +1260,18 @@ dependencies = [
  "base64 0.23.1",
  "guardian-registry",
  "libc",
+]
+
+[[package]]
+name = "guardian-sweep"
+version = "0.4.0"
+dependencies = [
+ "base64 0.23.1",
+ "guardian-import",
+ "guardian-registry",
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

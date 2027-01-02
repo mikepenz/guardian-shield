@@ -10,9 +10,10 @@ const KEPT: i64 = 30 * DAY;
 const WARNING: &str = "Revoke tokens that may have been stolen. If you can, remove the malware first: some malware watches a stolen token and runs a destructive command once it is revoked.";
 
 /// The warning, while malware that was downloaded or locked here matters. `present` says that a project still has one.
+/// An incident that nobody has closed yet matters too.
 pub fn warning(store: &Store, present: bool, now: i64) -> Result<Option<&'static str>, Error> {
     let lately = || store.query("SELECT 1 FROM alert WHERE malware != 0 AND at > ?1 LIMIT 1", [now - KEPT], |_| Ok(()));
-    Ok((present || !lately()?.is_empty()).then_some(WARNING))
+    Ok((present || store.incident()?.is_some() || !lately()?.is_empty()).then_some(WARNING))
 }
 
 #[cfg(test)]

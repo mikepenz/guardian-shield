@@ -29,6 +29,16 @@ const LAUNCH: &[&str] = &["Library/LaunchAgents", "Library/LaunchDaemons"];
 /// The tests make sure that the shipped file reads.
 static ALL: LazyLock<Vec<Indicator>> = LazyLock::new(|| data::parse(SHIPPED).unwrap_or_default());
 
+/// What `launchctl` needs to know about a startup item.
+#[derive(Debug, Clone, Serialize)]
+pub struct Startup {
+    pub label: String,
+    /// Runs for the whole Mac.
+    pub daemon: bool,
+    /// The file belongs to an administrator.
+    pub admin: bool,
+}
+
 /// Something on this Mac that an indicator names.
 #[derive(Debug, Clone, Serialize)]
 pub struct Trace {
@@ -44,6 +54,8 @@ pub struct Trace {
     pub sure: bool,
     /// It lies in a project, so it can have come with the repository without ever having run here.
     pub in_project: bool,
+    /// Set if it is a startup item.
+    pub startup: Option<Startup>,
     pub token_watcher: bool,
     pub remote_access: bool,
     pub steals: &'static str,
@@ -93,6 +105,7 @@ fn traces_of(
                 place: place.clone(),
                 sure,
                 in_project,
+                startup: None,
                 token_watcher: indicator.token_watcher,
                 remote_access: indicator.remote_access,
                 steals: &indicator.steals,
@@ -128,6 +141,9 @@ fn traces_of(
         }
     }
     let mut all: Vec<Trace> = all.into_values().collect();
+    for trace in all.iter_mut().filter(|t| t.what == "file") {
+        trace.startup = startup_of(places, indicators, &startup, Path::new(&trace.place));
+    }
     all.sort_by(|a, b| b.sure.cmp(&a.sure).then_with(|| (a.id, &a.place).cmp(&(b.id, &b.place))));
     all
 }
@@ -139,6 +155,19 @@ fn resolve(places: &Places, found: &Where, at: &At) -> Vec<PathBuf> {
         At::Project(below) => found.projects.iter().chain([&places.home]).map(|p| p.join(below)).collect(),
         At::Site(below) => found.sites.iter().map(|s| s.join(below)).collect(),
     }
+}
+
+/// The startup item that the file at this place is. Its label is the one the indicator names, or else its file's name,
+/// as is usual.
+fn startup_of(places: &Places, indicators: &[Indicator], startup: &[(PathBuf, Vec<u8>)], path: &Path) -> Option<Startup> {
+    let (_, body) = startup.iter().find(|(p, _)| p == path)?;
+    let named = indicators.iter().flat_map(|i| &i.matches).find_map(|m| match &m.what {
+        What::Label(label) if labelled(body, label) => Some(label.clone()),
+        _ => None,
+    });
+    let label = named.or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))?;
+    let admin = !path.starts_with(&places.home);
+    Some(Startup { label, daemon: admin && path.parent().is_some_and(|p| p.ends_with("LaunchDaemons")), admin })
 }
 
 /// Whether the file is there, and if so whether its content says more than its name.

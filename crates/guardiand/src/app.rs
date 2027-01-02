@@ -90,6 +90,13 @@ enum Command {
     Malware {
         pins: Vec<hit::Pin>,
     },
+    /// Notes that malware may be on this Mac. Only warns more, so nobody is asked.
+    OpenIncident {
+        causes: Vec<guardian_core::store::Cause>,
+    },
+    CloseIncident {
+        id: i64,
+    },
     /// Everything the lockfiles of a project name, or what lies in a cache if the project is empty.
     Import {
         ecosystem: String,
@@ -449,6 +456,8 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
         Command::Projects => projects(store),
         Command::Malware { pins } => hit::malware(store, &pins),
+        Command::OpenIncident { causes } => hit::open(store, causes, now),
+        Command::CloseIncident { id } => hit::close(store, id, now),
         Command::Import { ecosystem, project, at, pins } => {
             store.import(&eco(&ecosystem)?, &project, at.min(now), &pins)?;
             done
@@ -740,6 +749,7 @@ fn overview(store: &Store, now: i64) -> Result<Value, Error> {
         "fixable": findings.iter().filter(|f| f.fixed_in.is_some()).map(|f| (f.ecosystem, &f.package, &f.version)).collect::<std::collections::HashSet<_>>().len(),
         "differing": differing(store, 0)?, "moved": moved(store, 0)?, "malware": findings.iter().filter(|f| f.malware).collect::<Vec<_>>(),
         "revoke_warning": revoke::warning(store, findings.iter().any(|f| f.malware), now)?,
+        "incident": store.incident()?,
     }))
 }
 
@@ -2100,6 +2110,9 @@ mod tests {
         assert!(!warned(false, 10), "a vulnerability is no reason to wait");
         report("MAL-1", 20);
         assert!(warned(false, 20 + 30 * DAY - 1), "also once the package was removed");
+        assert!(warned(false, 20 + 30 * DAY), "the incident is still open");
+        let open = store.incident().unwrap().unwrap();
+        store.close_incident(open.id, 20 + 30 * DAY).unwrap();
         assert!(!warned(false, 20 + 30 * DAY));
     }
 

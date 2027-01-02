@@ -2,7 +2,7 @@
 //! malware. The service never reads a file of the person, and it keeps nothing of what it is asked here.
 
 use crate::app::revoke;
-use guardian_core::Store;
+use guardian_core::{Store, store::Cause};
 use guardian_proxy::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,9 +34,55 @@ pub fn malware(store: &Store, pins: &[Pin]) -> Result<Value, Error> {
     Ok(json!({ "malware": found, "revoke_warning": warning }))
 }
 
+/// Notes that malware may be on this Mac, with what said so.
+pub fn open(store: &Store, causes: Vec<Cause>, now: i64) -> Result<Value, Error> {
+    // They are shown in the app, so only what looks like a name is taken.
+    let name = |t: &String| !t.is_empty() && t.len() <= 214 && !t.chars().any(char::is_control);
+    let plausible = |c: &Cause| match c {
+        Cause::Package { ecosystem, package, version, advisory } => {
+            guardian_registry::by_id(ecosystem).is_some() && [package, version, advisory].into_iter().all(name)
+        }
+        Cause::Trace { trace } => name(trace),
+        Cause::Said => true,
+    };
+    if causes.is_empty() || !causes.iter().all(plausible) {
+        return Err("This says nothing about malware.".into());
+    }
+    store.open_incident(&causes, now)?;
+    Ok(json!({ "ok": true }))
+}
+
+pub fn close(store: &Store, id: i64, now: i64) -> Result<Value, Error> {
+    if !store.close_incident(id, now)? {
+        return Err("This is closed already.".into());
+    }
+    Ok(json!({ "ok": true }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_incident_takes_only_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).unwrap();
+        let package = |ecosystem: &str, package: &str| Cause::Package {
+            ecosystem: ecosystem.into(),
+            package: package.into(),
+            version: "1".into(),
+            advisory: "MAL-1".into(),
+        };
+        for bad in [vec![], vec![package("no-such", "a")], vec![package("npm", "a\nb")], vec![Cause::Trace { trace: "x".repeat(300) }]] {
+            assert!(open(&store, bad, 1).is_err());
+        }
+        assert!(store.incident().unwrap().is_none());
+        open(&store, vec![Cause::Said, package("npm", "a")], 1).unwrap();
+        let id = store.incident().unwrap().unwrap().id;
+        assert!(revoke::warning(&store, false, 1).unwrap().is_some());
+        close(&store, id, 2).unwrap();
+        assert!(close(&store, id, 3).is_err() && revoke::warning(&store, false, 2).unwrap().is_none());
+    }
 
     #[test]
     fn says_which_of_the_versions_are_malware() {

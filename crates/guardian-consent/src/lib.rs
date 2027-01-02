@@ -47,6 +47,10 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
     match c["command"].as_str().unwrap_or_default() {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "live" | "settings" | "history" | "details"
         | "advisories" | "feed" | "alerts" | "mirrors" | "posture" | "repositories" | "commits" | "malware" => None,
+        // It only warns more.
+        "open-incident" => None,
+        // The warnings go with it, so a program must not do it.
+        "close-incident" => Some("close the record that malware may be on this Mac".into()),
         // Names and lists allow nothing.
         "alert-words" | "name-project" | "archive-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
         // Stops more commits, or takes something off a list of the person.
@@ -179,6 +183,7 @@ mod tests {
             json!({ "command": "commit-check", "named": true, "on": false }),
             json!({ "command": "allow-secret", "id": "a", "everywhere": false }),
             json!({ "command": "allow-secret", "id": "a", "everywhere": true }),
+            json!({ "command": "close-incident", "id": 1 }),
             json!({ "command": "something-new" }),
             json!({}),
         ] {
@@ -212,6 +217,7 @@ mod tests {
             json!({ "command": "repository-waits", "id": 1, "on": true }),
             json!({ "command": "commits" }),
             json!({ "command": "malware", "pins": [] }),
+            json!({ "command": "open-incident", "causes": [{ "kind": "said" }] }),
             json!({ "command": "commit-check", "skipped": true, "on": true }),
             json!({ "command": "commit-check", "named": true, "on": true }),
             json!({ "command": "disallow-secret", "id": "a" }),

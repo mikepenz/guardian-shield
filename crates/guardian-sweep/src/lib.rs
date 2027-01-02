@@ -12,11 +12,13 @@ mod copies;
 mod persistence;
 mod report;
 mod service;
+mod steps;
 mod walk;
 
-pub use persistence::{Process, Trace};
+pub use persistence::{Process, Startup, Trace};
 pub use report::{Answer, Checked, Hit, Known, Level, Malware, Pin, Place, Report};
 pub use service::{known, match_pins};
+pub use steps::{Step, steps};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -68,10 +70,13 @@ pub struct Collected {
 pub fn collect(places: &Places, folders: &[PathBuf], stop: &AtomicBool) -> Collected {
     // A folder that a person names, or a link to one, counts as the folder it is.
     let folders: BTreeSet<PathBuf> = folders.iter().filter_map(|f| std::fs::canonicalize(f).ok()).filter(|f| f.is_dir()).collect();
-    let folders: Vec<PathBuf> = folders.into_iter().collect();
+    // Traces are looked for in each, but a folder inside another one is walked only once.
+    let inside = |f: &PathBuf| folders.iter().any(|o| o != f && f.starts_with(o));
+    let named = folders.clone();
+    let folders: Vec<PathBuf> = folders.iter().filter(|f| !inside(f)).cloned().collect();
     let mut found = walk::walk(places, &folders, stop);
     let locked = guardian_import::projects(&folders, stop, &|_| {}).items;
-    found.projects.extend(folders.iter().cloned());
+    found.projects.extend(named);
     let at = persistence::Where { projects: &found.projects, sites: &found.sites };
     let traces = persistence::traces(places, &at, &mut found.unreadable, stop);
     Collected { copies: found.copies, locked, unreadable: found.unreadable, unsearched: found.unsearched, folders, traces }

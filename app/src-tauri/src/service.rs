@@ -86,6 +86,16 @@ pub async fn ask(command: Value) -> Result<Value> {
     tauri::async_runtime::spawn_blocking(move || send(&command, APP)).await.map_err(|e| e.to_string())?
 }
 
+/// Like [`ask`], for a thread that may wait.
+pub fn ask_now(command: &Value) -> Result<Value> {
+    send(command, APP)
+}
+
+/// What the command line tool can ask too, which the app has no command of its own for.
+pub async fn control(command: Value) -> Result<Value> {
+    tauri::async_runtime::spawn_blocking(move || send(&command, "control.sock")).await.map_err(|e| e.to_string())?
+}
+
 /// The last lines of the service's log. The command line tool can ask for them too.
 pub async fn logs(lines: usize) -> Result<String> {
     let answer = tauri::async_runtime::spawn_blocking(move || send(&json!({ "command": "logs", "lines": lines }), "control.sock"))
