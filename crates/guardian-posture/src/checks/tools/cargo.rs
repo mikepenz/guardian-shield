@@ -3,6 +3,7 @@
 use super::{proxy::Proxy, wait};
 use crate::{
     Check, Mac, Outcome,
+    checks::git,
     early::{Early, Release},
     edit::{Edit, Form},
 };
@@ -54,7 +55,12 @@ pub fn proxies(mac: &Mac) -> io::Result<Vec<Proxy>> {
     if !there(mac) {
         return Ok(Vec::new());
     }
-    Ok(settings(mac)?.get("http.proxy").and_then(|address| Proxy::new("Cargo", address)).into_iter().collect())
+    let proxy = match settings(mac)?.get("http.proxy") {
+        Some(address) => Proxy::new("Cargo", address),
+        // Without one of its own, Cargo takes the one of Git.
+        None => git::setting(mac, "http.proxy")?.and_then(|address| Proxy::new("Cargo, from Git’s http.proxy", &address)),
+    };
+    Ok(proxy.into_iter().collect())
 }
 
 /// The wait in minutes.

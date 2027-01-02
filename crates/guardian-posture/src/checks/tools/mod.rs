@@ -100,6 +100,7 @@ mod tests {
             ("me/.bunfig.toml", "[install]\nminimumReleaseAge = \"SECRET\"\n"),
             ("me/.zshrc", "export HTTPS_PROXY=http://SECRET:SECRET@shell.corp.test SECRET\nexport TOKEN=SECRET\n"),
             ("me/.profile", "export ALL_PROXY=http://SECRET:pa/SECRET@h.test\n"),
+            ("me/.gitconfig", "[http]\n\tproxy = http://SECRET:SECRET@git.corp.test:8\n"),
             ("me/.cargo/config.toml", "[registry]\ntoken = \"SECRET\"\nglobal-min-publish-age = \"SECRET\"\n"),
             ("me/Library/Preferences/pnpm/config.yaml", "minimumReleaseAge: SECRET\nblockExoticSubdeps: SECRET\n"),
         ]);
@@ -116,6 +117,7 @@ mod tests {
             "uv.corp.test",
             "proxy.corp.test",
             "shell.corp.test",
+            "git.corp.test",
         ] {
             assert!(all.contains(server), "{server}: {all}");
         }

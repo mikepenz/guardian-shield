@@ -185,6 +185,7 @@ mod tests {
             ),
             ("bin/x", "me/.zshrc", "export HTTPS_PROXY=http://proxy.test:8 # work\n", "(HTTPS_PROXY in ~/.zshrc)"),
             ("bin/x", "me/.profile", "all_proxy='socks5://proxy.test:8'\n", "(all_proxy in ~/.profile)"),
+            ("bin/cargo", "me/.gitconfig", "[http]\n\tproxy = http://u:pw@proxy.test:8\n", "(Cargo, from Git’s http.proxy)"),
         ] {
             let (state, said) = found(&[(tool, ""), (file, text)]);
             assert!(
@@ -201,6 +202,8 @@ mod tests {
             ("me/.zshrc", "export HTTPS_PROXY=\n# export ALL_PROXY=http://a.test\nexport NO_PROXY=a.test\n"),
             ("me/.m2/settings.xml", "<proxy><active>false</active><host>a.test</host></proxy>"),
             ("me/.gradle/gradle.properties", "# systemProp.https.proxyHost=a.test\nsystemProp.https.proxyPort=8\n"),
+            // Only Cargo reads it for downloads that are checked, and it is not there.
+            ("me/.gitconfig", "[http]\n\tproxy = http://a.test\n"),
         ] {
             let (state, said) = found(&[("bin/npm", ""), (file, text)]);
             assert_eq!(state, Good, "{text}: {said}");

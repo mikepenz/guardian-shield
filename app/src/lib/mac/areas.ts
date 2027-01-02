@@ -6,6 +6,7 @@ const AREAS: Area[] = [
   { prefix: 'sudo-', title: 'Administrator rights', name: 'administrator rights', bad: 'Administrator rights are easy to get.', weak: 'Administrator rights could be safer.' },
   { prefix: 'mac-', title: 'macOS', name: 'settings of macOS', bad: 'This Mac is missing protection.', weak: 'This Mac could be safer.' },
   { prefix: 'tools-', title: 'Package managers', name: 'package managers', bad: 'Your package managers are not safe.', weak: 'Your package managers could be safer.' },
+  { prefix: 'git-', title: 'Git', name: 'Git', bad: 'Git is not safe.', weak: 'Git could be safer.' },
   { prefix: 'editors-', title: 'Editors', name: 'editors', bad: 'Your editors are not safe.', weak: 'Your editors could be safer.' },
 ];
 const OTHER: Area = { prefix: '', title: 'Other settings', name: 'other settings', bad: 'This Mac is not well protected.', weak: 'This Mac could be safer.' };
