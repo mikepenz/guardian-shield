@@ -29,14 +29,14 @@
     <div>
       <h3>{title}</h3>
       {#if unreleased}<p>Pinned to {d.version}. Reports of known problems cannot be matched with a branch or a commit.</p>
-      {:else if malware}<p>This was published to harm whoever installs it.</p>
+      {:else if malware}<p>{d.add_on ? open.find((r) => r.malware)?.summary || 'It is listed as malware.' : 'This was published to harm whoever installs it.'}</p>
       {:else if settled}<p>{marked === 1 ? 'Its one known problem is' : `All ${marked} known problems are`} marked as not relevant.</p>
       {:else if n}<p>{counts}{marked ? `. ${marked} more ${marked === 1 ? 'is' : 'are'} not relevant in ${where}.` : ''}</p>
       {:else if d.version}<p>Nothing is known against version {d.version}.</p>{/if}
     </div>
   </div>
 
-  {#if d.version && n && (malware || !apart)}
+  {#if d.version && n && (malware || (!apart && !d.add_on))}
     <div class="step" class:stacked>
       <div class="ver from"><small>You have</small><b class="num">{d.version}</b></div>
       <span class="join" aria-hidden="true"><Icon name={stacked ? 'down' : 'chev'} size={16} /></span>
@@ -47,6 +47,7 @@
   {/if}
 
   {#if malware}<p class="next">{d.version ? 'Then replace' : 'Do not install it. If you did, remove it and replace'} every password and key it could read.</p>
+  {:else if d.add_on && n}<p class="next">This is a warning, not a finding of malware. Whether to keep it is your choice.</p>
   {:else if d.version && n}<p class="next">{apart ? 'Each problem below names the version that fixes it.' : d.update_to ? `That fixes ${n === 1 ? 'this problem' : `all ${n} problems`}.` : `No version without ${these} is known. Look for a replacement.`}</p>{/if}
 </section>
 

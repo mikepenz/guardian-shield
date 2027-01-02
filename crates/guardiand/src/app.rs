@@ -950,6 +950,8 @@ fn notices(store: &Store, since: i64, now: i64) -> Result<Value, Error> {
         [since],
         |r| Ok(json!({ "ecosystem": r.get::<_, String>(0)?, "package": r.get::<_, String>(1)?, "version": r.get::<_, String>(2)?, "advisory": r.get::<_, String>(3)?, "malware": r.get::<_, bool>(4)? })),
     )?;
+    let mut alerts = alerts;
+    addons::describe(store, &mut alerts)?;
     Ok(
         json!({ "now": now, "waiting": waiting, "blocked": bad, "alerts": alerts, "news": alerts::since(store, since, now)?, "differing": differing(store, since)?, "moved": moved(store, since)?, "protection": control::protection(store)?, "off": store.policy().off,
         "paused_until": paused_until(store, now)?,
@@ -1176,7 +1178,7 @@ fn details(store: &Store, eco: &str, package: &str, version: &str) -> Result<Val
     }
     Ok(
         json!({ "ecosystem": eco.id(), "name": eco.name(), "package": package, "version": version, "outside": outside, "check": check, "moved": moved, "versioned": versioned, "not_relevant": marked, "page": eco.page(&package, version), "update_to": update, "uses": uses,
-        "reports": reports }),
+        "add_on": addons::kind(eco), "reports": reports }),
     )
 }
 
@@ -1246,7 +1248,12 @@ fn projects(store: &Store) -> Result<Value, Error> {
             .filter(|m| m.sights.iter().any(|s| s.projects.contains(&path)))
             .map(|m| json!({ "ecosystem": m.ecosystem, "name": name(&m.ecosystem), "package": m.package, "version": m.version }))
             .collect();
-        projects.push(json!({ "path": path, "archived": archived.contains(&path), "moved": moved, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
+        let add_on = addons::of(&ecos);
+        let packages = match add_on {
+            Some(_) => addons::count(store, &path)?,
+            None => packages,
+        };
+        projects.push(json!({ "path": path, "add_on": add_on, "archived": archived.contains(&path), "moved": moved, "not_relevant": marked, "gone": deleted.contains_key(&path), "kept_until": deleted.get(&path).map(|since| since + keep), "ecosystems": ecos.iter().map(|e| name(e)).collect::<Vec<_>>(), "packages": packages, "last": last, "problems": problems }));
     }
     Ok(json!({ "projects": projects }))
 }
@@ -1450,6 +1457,10 @@ pub fn explain(store: &Store, eco: &str, package: &str, version: &str) -> Result
     // By the same name as everywhere else, whichever record the decision happened to meet.
     let named = |id: &str| problems(eco, &bad, version).iter().find(|p| p.is(id)).map_or(id, |p| p.id()).to_owned();
     let safe = older.into_iter().filter(|v| !bad.iter().any(|a| a.affects(eco, v))).max_by(|a, b| eco.compare(a, b));
+    if let Some(add_on) = eco.add_on() {
+        let text = addons::explain(store, eco, add_on, &package, version)?;
+        return Ok(json!({ "explanation": text, "allowed_at": null, "used_before_and_fine": safe }));
+    }
     if !eco.passes_through() {
         let moved = store.moved(Some((eco.id(), &package, version)))?.iter().any(Moved::open);
         let text = if moved {
@@ -1492,6 +1503,7 @@ mod addons;
 mod alerts;
 mod feed;
 pub mod revoke;
+pub use addons::{Wanted, asked_about};
 #[cfg(test)]
 mod same;
 #[cfg(test)]

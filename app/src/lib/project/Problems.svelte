@@ -49,7 +49,8 @@
     restored = { id: key(p), list: 'marked', at };
     if (!(await act(`${p.package} is relevant again in ${folder(p.from)}`, 'not-relevant', { project: p.from, ecosystem: p.ecosystem, package: p.package, advisory: p.advisory, reason: null }))) restored = null;
   }
-  const prompt = () => `Fix the known problems in the packages of ${project.path}. Guardian Shield found:\n${problems.map((v) => `- ${v.package} ${v.version} (${v.ecosystem}, ${v.advisory}, ${v.severity}): ${v.fixed_in ? `fixed in ${v.fixed_in}` : 'no fixed version yet'}`).join('\n')}\nUpdate to a fixed version, run the tests, and check again with the list_vulnerabilities tool of Guardian Shield. If a version is refused because it is too new, use the oldest one that has the fix.`;
+  const found = () => problems.map((v) => `- ${v.package} ${v.version} (${v.ecosystem}, ${v.advisory}, ${v.severity})`).join('\n');
+  const prompt = () => project.add_on ? `Look into the ${project.add_on}s of ${project.path} that Guardian Shield reports:\n${found()}\nCheck with \`guardian extensions\` and \`guardian explain\` what is known about each, and tell me how to remove or replace it. Do not uninstall, delete or change anything before I agree.` : `Fix the known problems in the packages of ${project.path}. Guardian Shield found:\n${problems.map((v) => `- ${v.package} ${v.version} (${v.ecosystem}, ${v.advisory}, ${v.severity}): ${v.fixed_in ? `fixed in ${v.fixed_in}` : 'no fixed version yet'}`).join('\n')}\nUpdate to a fixed version, run the tests, and check again with the list_vulnerabilities tool of Guardian Shield. If a version is refused because it is too new, use the oldest one that has the fix.`;
 </script>
 
 <div bind:this={box}>
@@ -58,7 +59,7 @@
       <header class="wraps"><h3>Known problems</h3><span>{split(problems)}</span></header>
       <ul class="card">
         {#each problems as v, i (key(v))}
-          <li><button class="row" data-problems onclick={() => open(v, 'problems', i)}><span class="m"><b><Name text={v.package} short /></b><small>{v.version} · {v.fixed_in ? `Update to ${v.fixed_in}` : 'No fixed version yet'}, {v.advisory}</small></span>{#if v.exploited}<Exploited />{/if}<Level level={level(v)} /></button></li>
+          <li><button class="row" data-problems onclick={() => open(v, 'problems', i)}><span class="m"><b><Name text={v.package} short /></b><small>{v.version} · {v.fixed_in ? `Update to ${v.fixed_in}` : !project.add_on ? 'No fixed version yet' : v.malware ? 'Remove it' : 'A warning'}, {v.advisory}</small></span>{#if v.exploited}<Exploited />{/if}<Level level={level(v)} /></button></li>
         {/each}
       </ul>
     </section>
@@ -78,7 +79,7 @@
       {/if}
     </div>
   {/if}
-  {#if problems.length}<div class="acts"><button class="btn primary" onclick={() => copy(prompt(), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button><SendToClaude prompt={() => prompt()} folder={project.path} /></div>{/if}
+  {#if problems.length}<div class="acts"><button class="btn primary" onclick={() => copy(prompt(), 'Prompt')}><Icon name="copy" size={15} />Copy prompt for an agent</button><SendToClaude prompt={() => prompt()} folder={project.path.startsWith('/') ? project.path : undefined} /></div>{/if}
 </div>
 
 <style>

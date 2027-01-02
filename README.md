@@ -29,6 +29,7 @@
 | 🛑 **Known malware is refused** | Versions that a public advisory lists as malware never get through. No approval overrides it. Versions with a critical problem are refused too, unless you turn that off. |
 | 🔐 **Files are compared** | Checksums for npm, PyPI and crates.io, and signatures for npm, before a file reaches your tool. |
 | 📦 **Many ecosystems** | npm, PyPI, Cargo, Gradle and Maven, Go, NuGet, Dart, R, Elixir and Erlang, Haskell, PHP, Homebrew, RubyGems, Swift, your own mirrors, and Apple's `container`. |
+| 🧩 **Editor extensions and IDE plugins** | What VS Code, editors built on it and JetBrains IDEs have installed is compared with public lists. Only after the install: nothing is blocked or removed. |
 | 🚨 **Known problems, exploited first** | Everything your projects use is checked against new reports, with the version that fixes each. What attackers use right now comes first. |
 | 📰 **News about attacks** | What was reported in the last 7 days about your packages. Feeds of attacks and breaches, and alerts for words you pick, are optional. |
 | 🤖 **Agents can ask, not approve** | A skill and an MCP server explain a refused download. Only you can allow anything, with Touch ID. |

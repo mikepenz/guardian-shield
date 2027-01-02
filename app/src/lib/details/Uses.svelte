@@ -4,7 +4,8 @@
   import { go } from '../state.svelte';
   import { folder, home, moment, plural } from '../text';
 
-  let { uses, versions, now }: { uses: Details['uses']; versions: boolean; now: number } = $props();
+  /** `installed` for extensions and plugins, whose places are editors. */
+  let { uses, versions, now, installed = false }: { uses: Details['uses']; versions: boolean; now: number; installed?: boolean } = $props();
   const FEW = 4;
   let all = $state(false);
   const recent = $derived([...uses].sort((a, b) => b.last - a.last));
@@ -13,7 +14,7 @@
 </script>
 
 <section class="sec">
-  <header><h3>{uses.length > 1 ? `Used in ${plural(uses.length, 'place')}` : 'Used by'}</h3>{#if uses.length}<span aria-hidden="true">Last seen</span>{/if}</header>
+  <header><h3>{installed ? 'Installed in' : uses.length > 1 ? `Used in ${plural(uses.length, 'place')}` : 'Used by'}</h3>{#if uses.length}<span aria-hidden="true">Last seen</span>{/if}</header>
   {#if uses.length}
     <ul>
       {#each shown as u}
@@ -22,7 +23,7 @@
             <button class="row-use" title={home(u.project)} onclick={() => go('projects', u.project)}>
               <span class="m">
                 <span class="name"><span class="vh">Open project </span><b>{folder(u.project)}</b>{#if versions}<small class="num">{u.version}</small>{/if}</span>
-                <span class="path"><bdi dir="ltr">{home(u.project)}</bdi></span>
+                {#if u.project.startsWith('/')}<span class="path"><bdi dir="ltr">{home(u.project)}</bdi></span>{/if}
               </span>
               <span class="when num"><span class="vh">last seen </span>{moment(u.last, now)}</span>
               <Icon name="chev" size={14} />
@@ -40,7 +41,7 @@
     {#if shown.length < recent.length || (all && recent.length > FEW + 1)}
       <button class="btn sm ghost more-uses" aria-expanded={all} onclick={() => (all = !all)}>{all ? 'Show fewer' : `Show all ${recent.length}`}<span class:up={all}><Icon name="down" size={14} /></span></button>
     {/if}
-  {:else}<p class="nothing">Nothing on this Mac is known to use it.</p>{/if}
+  {:else}<p class="nothing">{installed ? 'No editor has it now.' : 'Nothing on this Mac is known to use it.'}</p>{/if}
 </section>
 
 <style>

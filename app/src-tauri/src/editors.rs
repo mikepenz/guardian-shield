@@ -5,8 +5,8 @@
 //! something was installed or removed.
 
 use crate::service;
-use guardian_import::editors::{Editor, Places, Stamp, look, stamp};
-use serde_json::json;
+use guardian_import::editors::{Editor, Origin, Places, Stamp, look, stamp};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -92,6 +92,70 @@ fn tell(editors: &[Editor], told: &mut BTreeSet<Of>) -> Result<(), String> {
     Ok(())
 }
 
+/// Where an extension or plugin is installed, for the panel about it. Read now, so that what was removed is gone.
+#[tauri::command]
+pub async fn installed_extensions(app: AppHandle, ecosystem: String, package: String, version: String) -> Result<Vec<Value>, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    let editors =
+        tauri::async_runtime::spawn_blocking(move || look(&Places::of(&home), &AtomicBool::new(false))).await.map_err(|e| e.to_string())?;
+    Ok(copies(&editors, &ecosystem, &package, &version))
+}
+
+fn copies(editors: &[Editor], ecosystem: &str, package: &str, version: &str) -> Vec<Value> {
+    let Some(eco) = guardian_registry::by_id(ecosystem) else { return Vec::new() };
+    let package = eco.normalize(package);
+    let mut all = Vec::new();
+    for editor in editors {
+        for x in editor
+            .extensions
+            .iter()
+            .filter(|x| x.ecosystems.contains(&eco.id()) && eco.normalize(&x.id) == package && (version.is_empty() || x.version == version))
+        {
+            // A plugin that is one jar lies among the others.
+            let folder = if x.path.is_dir() { x.path.as_path() } else { x.path.parent().unwrap_or(&x.path) };
+            all.push(json!({ "editor": editor.name, "version": x.version, "installed": x.installed, "from_file": x.origin == Origin::File, "folder": folder }));
+        }
+    }
+    all
+}
+
+/// All that these alerts say under a name, each thing once. A list counts by what is in it.
+fn texts<'a>(alerts: &[&'a Value], key: &str) -> Vec<&'a str> {
+    let mut all: Vec<&str> = alerts
+        .iter()
+        .flat_map(|a| a[key].as_array().map_or_else(|| vec![&a[key]], |list| list.iter().collect()))
+        .filter_map(Value::as_str)
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// The notifications about malicious extensions and plugins: one for each name and version, whatever the number of lists
+/// and editors. What each is about, its title and its text.
+pub fn notices(alerts: &[Value]) -> Vec<(Value, String, String)> {
+    let mut all = BTreeMap::<(&str, &str), Vec<&Value>>::new();
+    for a in alerts.iter().filter(|a| a["malware"] == true) {
+        all.entry((a["package"].as_str().unwrap_or_default(), a["version"].as_str().unwrap_or_default())).or_default().push(a);
+    }
+    all.into_iter()
+        .map(|((package, version), alerts)| {
+            let (noun, editors) = (texts(&alerts, "noun").first().copied().unwrap_or("extension"), texts(&alerts, "editors"));
+            let place = if editors.is_empty() { String::new() } else { format!(" in {}", editors.join(", ")) };
+            let what = if editors.is_empty() {
+                "It was installed before this was known."
+            } else {
+                texts(&alerts, "remove").first().copied().unwrap_or_default()
+            };
+            let body = format!(
+                "{} {what} Some malware reacts to a revoked token, so make sure it is gone before you revoke.",
+                texts(&alerts, "why").join(" ")
+            );
+            (alerts[0].clone(), format!("Malicious {noun}{place}: {package} {version}"), body)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +178,32 @@ mod tests {
             skipped: vec![],
             read,
         }
+    }
+
+    #[test]
+    fn a_malicious_extension_is_told_about_once() {
+        let alert = |ecosystem: &str, why: &str, editors: &[&str]| json!({ "ecosystem": ecosystem, "package": "pub.bad", "version": "1", "malware": true, "noun": "extension", "remove": "Uninstall it.", "why": why, "editors": editors });
+        let mut warning = alert("vscode", "Spam.", &["Cursor"]);
+        warning["malware"] = false.into();
+        let all = notices(&[
+            alert("vscode", "Listed by one.", &["Cursor"]),
+            alert("openvsx", "Listed by two.", &["Cursor", "VSCodium"]),
+            warning,
+        ]);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].1, "Malicious extension in Cursor, VSCodium: pub.bad 1");
+        assert!(all[0].2.starts_with("Listed by one. Listed by two. Uninstall it."), "{}", all[0].2);
+        let gone = notices(&[alert("vscode", "Listed.", &[])]);
+        assert_eq!(gone[0].1, "Malicious extension: pub.bad 1");
+        assert!(gone[0].2.contains("installed before this was known"), "{}", gone[0].2);
+    }
+
+    #[test]
+    fn finds_the_copies_of_an_extension() {
+        let editors = [editor("Code", true, &[("Pub.A", &["vscode"]), ("pub.b", &["vscode"])])];
+        let found = copies(&editors, "vscode", "pub.a", "1");
+        assert_eq!((found.len(), &found[0]["editor"], &found[0]["from_file"]), (1, &json!("Code"), &json!(false)));
+        assert!(copies(&editors, "openvsx", "pub.a", "1").is_empty() && copies(&editors, "vscode", "pub.a", "2").is_empty());
     }
 
     #[test]

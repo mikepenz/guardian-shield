@@ -51,6 +51,10 @@ enum Question {
     Logs {
         lines: usize,
     },
+    /// What is known about these extensions and plugins, for `guardian extensions`. It only reads public advisories.
+    Known {
+        packages: Vec<crate::app::Wanted>,
+    },
     /// Only for root.
     ResetConfirmation,
     /// What the check before a commit stopped, for the person to see.
@@ -179,6 +183,7 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
             let file = store.path().with_file_name(crate::LOG);
             json!({ "file": file, "lines": guardian_log::tail(&file, lines.min(10_000))? })
         }
+        Question::Known { packages } => crate::app::asked_about(store, &packages, now())?,
         Question::ResetConfirmation => crate::app::reset_confirmation(store)?,
         Question::CommitStopped { repository, findings } => {
             commits::stopped(store, &repository, findings, now())?;

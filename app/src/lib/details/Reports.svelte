@@ -14,6 +14,8 @@
   let { d, project, advisory }: { d: Details; project: string; advisory: string } = $props();
   /** Says which version fixes a report only where the summary above does not. */
   const fix = (r: Report) => {
+    // A list of extensions names no fixed version.
+    if (d.add_on && !r.fixed_in) return '';
     if (!d.version) return r.fixed_in ? `Fixed in ${r.fixed_in}` : 'No fix yet';
     if (r.malware || r.fixed_in === d.update_to) return '';
     return r.fixed_in ? `Fixed in ${r.fixed_in}` : d.reports.length > 1 ? 'No fix yet' : '';
@@ -81,7 +83,7 @@
         <Level level={level(r)} />
         <div class="body">
           {#if chosen}<span class="vh">The report you opened.</span>{/if}
-          <p><Inline text={r.malware ? r.summary || 'Malicious package' : r.summary || 'The report has no short description.'} /></p>
+          <p><Inline text={r.malware ? r.summary || (d.add_on ? 'Listed as malware' : 'Malicious package') : r.summary || 'The report has no short description.'} /></p>
           {#if r.text}<details open={chosen || reports.length === 1}><summary>What the report says</summary><p class="said">{plain(r.text)}</p></details>{/if}
           <div class="foot"><div class="meta">
             <button class="id" title="Read the report" onclick={() => link(r.url)}><span class="vh">Read the report </span>{r.id}<Icon name="open" size={12} /></button>

@@ -52,6 +52,7 @@
 <tr><td>Homebrew</td><td>Bottles are compared with their checksum and recorded. New versions wait only if you turn that on, since Homebrew cannot install an older one. Apps (casks) are compared after the download, never blocked.</td></tr>
 <tr><td>RubyGems</td><td>Connected by a change to the gem settings (<code>~/.gemrc</code>) once you agree.</td></tr>
 <tr><td>Swift</td><td>Checked afterwards from <code>Package.resolved</code> in your project folders.</td></tr>
+<tr><td>Editor extensions and IDE plugins</td><td>Only checked afterwards, <b>never blocked or removed</b>. The app reads which extensions VS Code and editors built on it have, and which plugins the JetBrains IDEs and Android Studio have. Not read: what is built into an editor, extensions on a remote host or in a dev container, and other extension folders.</td></tr>
 <tr><td>Your own repositories and mirrors</td><td>Added in Settings. The app finds candidates in your settings, projects and lockfiles, and checks none until you agree.</td></tr>
 <tr><td>Containers</td><td>Networks of Apple's <code>container</code> are redirected to the service, with the certificate in new containers. Other virtual machines are not covered.</td></tr>
 </table>
@@ -68,6 +69,7 @@
 
 <h2 id="reports">Where the reports come from</h2>
 <p>Advisories come from <a href="https://osv.dev">OSV</a> and from Homebrew's own list, and are stored on your Mac. CISA's list of exploited problems says which of them attackers use right now. Your package names never leave your Mac for this.</p>
+<p>For editor extensions and IDE plugins there are also Microsoft's list of extensions removed from the Visual Studio Marketplace, the list of extensions that Open VSX calls malicious, and JetBrains' list of plugin versions that its IDEs should not load. Each Mac fetches them from their own servers, only if it has something of that kind. Only what a list calls malware counts as malware; the rest is a warning. A copy that was installed from a file is compared with both galleries, so a report can be about another publisher's extension of the same name. A version that no list names may still be harmful.</p>
 
 <h2 id="parts">The parts</h2>
 <table>
