@@ -8,7 +8,7 @@
   import Pick from '../lib/Pick.svelte';
   import Problems from '../lib/project/Problems.svelte';
   import Seg from '../lib/Seg.svelte';
-  import { act, app, go } from '../lib/state.svelte';
+  import { act, app, fail, go } from '../lib/state.svelte';
   import { ago, compare, date, home, known, own, plural, relation, split, worst } from '../lib/text';
 
   let projects = $state<Project[] | null>(last<{ projects: Project[] }>('projects')?.projects ?? null);
@@ -131,7 +131,7 @@
       {/if}
       <p class="lead path">{home(current.path)}</p>
       {#if relation(current.path)}<p class="key">{relation(current.path)}</p>{/if}
-      <div class="acts" style="margin:14px 0 22px; align-items:center"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, 'package')}</button>{#if !withOwner(current.path)}<button class="btn sm ghost" title={current.archived ? 'Show it and its packages again' : 'You are done with it: leave it and its packages out of the lists'} onclick={() => archive(current.path, !current.archived)}>{current.archived ? 'Unarchive' : 'Archive'}</button>{/if}{#if current.problems.length}{@render fix(current.problems)}{/if}</div>
+      <div class="acts" style="margin:14px 0 22px; align-items:center"><button class="btn sm" onclick={() => go('packages', '', 'all', 'all', current.path)}><Icon name="packages" size={14} />{plural(current.packages, 'package')}</button>{#if current.path.startsWith('/') && !current.gone}<button class="btn sm" onclick={() => call('show_folder', { path: current!.path }).catch(fail)}><Icon name="projects" size={14} />Open in Finder</button>{/if}{#if !withOwner(current.path)}<button class="btn sm ghost" title={current.archived ? 'Show it and its packages again' : 'You are done with it: leave it and its packages out of the lists'} onclick={() => archive(current.path, !current.archived)}>{current.archived ? 'Unarchive' : 'Archive'}</button>{/if}{#if current.problems.length}{@render fix(current.problems)}{/if}</div>
       {#if current.moved?.length}
         <section class="sec">
           <header><h3>Versions that moved</h3></header>

@@ -100,6 +100,7 @@ fn main() {
             confirm_with,
             login,
             choose_folder,
+            show_folder,
             import::import_state,
             import::import_run,
             import::import_stop,
@@ -842,6 +843,12 @@ async fn open_link(url: String) -> Result<()> {
         return Err("only web pages can be opened".into());
     }
     bridge::call("open", &url).await.map(drop)
+}
+
+/// A project folder, in a Finder window.
+#[tauri::command]
+async fn show_folder(path: String) -> Result<()> {
+    bridge::call("show-folder", &path).await.map(drop)
 }
 
 /// Empty if the person chose none.

@@ -10,9 +10,9 @@
   import { moment, plural } from '../lib/text';
 
   let search = $state('');
-  let others = $state(false);
+  let others = $state(false), open = $state(false);
   const repos = $derived(listed() ?? []);
-  const shown = $derived(repos.filter((r) => (others || (!r.fork && !r.archived)) && r.name.toLowerCase().includes(search.trim().toLowerCase())));
+  const shown = $derived(repos.filter((r) => (others || (!r.fork && !r.archived)) && !(open && r.private) && r.name.toLowerCase().includes(search.trim().toLowerCase())));
   // Worst first once the checking is done. While it runs, nothing moves under the pointer.
   let order = $state.raw<string[]>([]);
   $effect(() => { if (!session.running) order = [...repos].sort((a, b) => weight(report(b.name)) - weight(report(a.name))).map((r) => r.name); });
@@ -67,6 +67,7 @@
   {#if listed()}
     <div class="bar">
       <label class="search"><Icon name="search" size={15} /><input type="search" placeholder="Find a repository" aria-label="Find a repository" bind:value={search} /></label>
+      <label class="others"><input type="checkbox" bind:checked={open} />Public only</label>
       <label class="others"><input type="checkbox" bind:checked={others} />Forks and archived</label>
       <button class="btn sm ghost" disabled={!shown.length} onclick={toggleAll}>{all ? 'Select none' : `Select all ${shown.length}`}</button>
       <span class="sp"></span>
