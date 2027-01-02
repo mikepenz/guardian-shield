@@ -22,7 +22,7 @@ use crate::{
     advisory::{self, Parsed, Severity, problems},
     policy::{Approval, Date, Trust},
 };
-use guardian_registry::{ALL, Algorithm, Ecosystem, by_id};
+use guardian_registry::{ALL, Algorithm, Ecosystem, List, by_id};
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::{
     path::{Path, PathBuf},
@@ -794,20 +794,35 @@ impl Store {
         // In key order the table is written front to back.
         rows.sort_unstable();
         let mut c = lock(&self.write);
+        let lists: Vec<&str> = eco.warning_lists().iter().map(|l| l.prefix).collect();
         let mut run = || -> Result<()> {
             let tx = c.transaction()?;
-            tx.execute("DELETE FROM advisory WHERE eco=?", [eco.id()])?;
-            let mut insert = tx.prepare("INSERT OR REPLACE INTO advisory VALUES(?,?,?,?)")?;
-            for (package, id, data) in &rows {
-                insert.execute(params![eco.id(), package, id, data])?;
-            }
-            drop(insert);
+            replace_advisories(&tx, eco.id(), Replaced::AllBut(&lists), &rows)?;
             feed::keep_texts(&tx, &since, texts.iter().map(|(id, day, text)| (id.as_str(), day.as_str(), text.as_str())))?;
             tx.commit()
         };
         run().map_err(std::io::Error::other)?;
         self.epoch.fetch_add(1, Ordering::AcqRel);
         Ok((rows.len(), bad))
+    }
+
+    /// Replaces what one list of an ecosystem says with the file at `path`, which may be packed. What OSV and other
+    /// lists say stays.
+    pub fn import_warnings(&self, eco: &dyn Ecosystem, list: &List, path: &Path) -> std::io::Result<usize> {
+        let body = unpacked(path, list.largest)?;
+        let records = advisory::warned(eco, list, &body).ok_or_else(|| std::io::Error::other("the list could not be read"))?;
+        let mut rows: Vec<_> = records.into_iter().map(|(p, a)| (p, a.id.clone(), serde_json::to_string(&a).unwrap_or_default())).collect();
+        rows.sort_unstable();
+        let c = lock(&self.write);
+        let run = || -> Result<()> {
+            let tx = writing(&c)?;
+            replace_advisories(&tx, eco.id(), Replaced::Of(list.prefix), &rows)?;
+            tx.commit()
+        };
+        run().map_err(std::io::Error::other)?;
+        drop(c);
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+        Ok(rows.len())
     }
 
     /// Whether anything of an ecosystem was ever on this Mac.
@@ -1144,6 +1159,46 @@ impl Drop for Store {
     }
 }
 
+/// Which records of an ecosystem a new file replaces. Each list starts its IDs with a prefix of its own, so reading one
+/// anew leaves the others and the records of OSV alone, and the other way round.
+enum Replaced<'a> {
+    /// All but those of the lists with these prefixes.
+    AllBut(&'a [&'a str]),
+    /// Those of the list with this prefix.
+    Of(&'a str),
+}
+
+/// `rows` are package, ID and data.
+fn replace_advisories(c: &Connection, eco: &str, replaced: Replaced, rows: &[(String, String, String)]) -> Result<()> {
+    match replaced {
+        Replaced::AllBut([]) => c.execute("DELETE FROM advisory WHERE eco=?", [eco])?,
+        Replaced::AllBut(lists) => c.execute(
+            "DELETE FROM advisory WHERE eco=?1 AND NOT EXISTS(SELECT 1 FROM json_each(?2) WHERE substr(advisory.id, 1, length(value)) = value)",
+            params![eco, serde_json::to_string(lists).unwrap_or_default()],
+        )?,
+        Replaced::Of(prefix) => c.execute("DELETE FROM advisory WHERE eco=?1 AND substr(id, 1, length(?2)) = ?2", [eco, prefix])?,
+    };
+    let mut insert = c.prepare("INSERT OR REPLACE INTO advisory VALUES(?,?,?,?)")?;
+    for (package, id, data) in rows {
+        insert.execute(params![eco, package, id, data])?;
+    }
+    Ok(())
+}
+
+/// A file that may be packed, as long as it is no larger than `most`, packed or not.
+fn unpacked(path: &Path, most: usize) -> std::io::Result<Vec<u8>> {
+    let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
+    let packed = std::io::BufRead::fill_buf(&mut file)?.starts_with(&[0x1f, 0x8b]);
+    use std::io::Read as _;
+    let text: Box<dyn std::io::Read> = if packed { Box::new(flate2::bufread::GzDecoder::new(file)) } else { Box::new(file) };
+    let mut body = Vec::new();
+    text.take(most as u64 + 1).read_to_end(&mut body)?;
+    if body.len() > most {
+        return Err(std::io::Error::other("the file is larger than it should be"));
+    }
+    Ok(body)
+}
+
 fn advisories(c: &Connection, eco: &str, package: &str) -> Result<Vec<Advisory>> {
     let mut q = c.prepare_cached("SELECT id, data FROM advisory WHERE eco=? AND package=?")?;
     let rows = q.query_map([eco, package], |r| {
@@ -1438,6 +1493,43 @@ mod tests {
             r#"{{"id":"{id}","aliases":[{aliases}],"database_specific":{{"severity":"{severity}"}},"affected":[{{"package":{{"ecosystem":"npm","name":"a"}},"ranges":[{{"type":"SEMVER","events":[{{"introduced":"0"}},{{"fixed":"{fixed}"}}]}}]}}]}}"#
         );
         advisory::parse(body.as_bytes()).unwrap()
+    }
+
+    /// One package a line.
+    fn lines(body: &[u8]) -> Option<Vec<guardian_registry::Warning>> {
+        let text = std::str::from_utf8(body).ok()?;
+        let warning = |p: &str| guardian_registry::Warning { package: p.into(), versions: vec![], malware: true, why: "Listed".into() };
+        Some(text.lines().map(warning).collect())
+    }
+
+    #[test]
+    fn a_list_and_osv_leave_each_other_alone() {
+        let (dir, s) = temp();
+        let eco = by_id("vscode").unwrap();
+        let list = List { key: "t", prefix: "TEST-", url: "", page: "", largest: 100, read: lines };
+        let path = dir.path().join("list");
+        let load = |body: &[u8]| {
+            std::fs::write(&path, body).unwrap();
+            s.import_warnings(eco, &list, &path)
+        };
+        let ids = |package: &str| s.advisories(eco, package).unwrap().into_iter().map(|a| a.id).collect::<Vec<_>>();
+        let record = br#"{"id":"MAL-1","affected":[{"package":{"ecosystem":"VSCode","name":"a.b"}}]}"#;
+        s.update_advisories(&[advisory::parse(record).unwrap()]).unwrap();
+        assert_eq!(load(b"A.B\nc.d").unwrap(), 2);
+        assert_eq!((ids("a.b"), ids("c.d")), (vec!["MAL-1".to_owned(), "TEST-a.b".into()], vec!["TEST-c.d".to_owned()]));
+        // A new copy replaces what the list said before, and nothing else.
+        assert_eq!(load(b"c.d").unwrap(), 1);
+        assert_eq!(ids("a.b"), ["MAL-1"]);
+        // What cannot be read, names nothing or is too large takes nothing away.
+        for bad in [&b""[..], b"\xff", "e.f\n".repeat(26).as_bytes()] {
+            assert!(load(bad).is_err());
+            assert_eq!((ids("c.d"), ids("e.f")), (vec!["TEST-c.d".to_owned()], vec![]));
+        }
+        // Read anew, OSV's records leave those of the lists.
+        replace_advisories(&lock(&s.write), "vscode", Replaced::AllBut(&["TEST-"]), &[]).unwrap();
+        assert_eq!((ids("a.b"), ids("c.d")), (vec![], vec!["TEST-c.d".to_owned()]));
+        replace_advisories(&lock(&s.write), "vscode", Replaced::AllBut(&[]), &[]).unwrap();
+        assert!(ids("c.d").is_empty(), "without lists, all of an ecosystem is replaced");
     }
 
     #[test]

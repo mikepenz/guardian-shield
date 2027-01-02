@@ -118,7 +118,7 @@ impl Sync {
     }
 
     fn wanted(&self, eco: &dyn Ecosystem) -> bool {
-        !eco.osv().is_empty() && (eco.advisory_file().is_none() || self.store.is_used(eco).unwrap_or(true))
+        !eco.osv().is_empty() && (!eco.only_if_used() || self.store.is_used(eco).unwrap_or(true))
     }
 
     /// Whether the stored records have everything that this version reads.
@@ -135,8 +135,7 @@ impl Sync {
         let etag = if seen.is_some() { self.store.state(&tag_key)? } else { None };
         let mut size = 32 << 10;
         let (ids, newest, tag) = loop {
-            let mut request = Request::get(format!("https://{HOST}/{}/modified_id.csv", eco.osv()))
-                .header(header::RANGE, format!("bytes=0-{}", size - 1));
+            let mut request = Request::get(osv_url(eco, "modified_id.csv")).header(header::RANGE, format!("bytes=0-{}", size - 1));
             if let Some(e) = &etag {
                 request = request.header(header::IF_NONE_MATCH, e);
             }
@@ -254,7 +253,7 @@ impl Sync {
     }
 
     async fn archive(&self, eco: &dyn Ecosystem) -> Result<(), Error> {
-        let r = self.upstream.send(Request::get(format!("https://{HOST}/{}/all.zip", eco.osv())).body(Body::Empty)?).await?;
+        let r = self.upstream.send(Request::get(osv_url(eco, "all.zip")).body(Body::Empty)?).await?;
         self.replace(Kind::Advisories, eco, r).await
     }
 
@@ -286,7 +285,7 @@ impl Sync {
         for ids in ids.chunks(PARALLEL) {
             let mut tasks = tokio::task::JoinSet::new();
             for id in ids {
-                let (upstream, url, id) = (self.upstream.clone(), format!("https://{HOST}/{}/{id}.json", eco.osv()), id.clone());
+                let (upstream, url, id) = (self.upstream.clone(), osv_url(eco, &format!("{id}.json")), id.clone());
                 let since = since.clone();
                 tasks.spawn(async move { record(&upstream, &url, id, &since).await });
             }
@@ -299,6 +298,11 @@ impl Sync {
         }
         Ok(())
     }
+}
+
+/// Where OSV has a file of an ecosystem.
+fn osv_url(eco: &dyn Ecosystem, file: &str) -> String {
+    format!("https://{HOST}/{}/{file}", eco.osv_folder())
 }
 
 pub(crate) fn etag<B>(r: &http::Response<B>) -> String {
@@ -352,6 +356,15 @@ fn changes(text: &str, seen: Option<&str>, whole: bool) -> (Vec<String>, Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_is_not_always_named_like_the_ecosystem() {
+        let url = |id: &str| osv_url(guardian_registry::by_id(id).unwrap(), "all.zip");
+        assert_eq!(url("openvsx"), format!("https://{HOST}/VSCode/all.zip"));
+        assert_eq!(url("vscode"), url("openvsx"));
+        assert_eq!(url("npm"), format!("https://{HOST}/npm/all.zip"));
+        assert_eq!(url("swift"), format!("https://{HOST}/SwiftURL/all.zip"));
+    }
 
     #[test]
     fn reads_only_what_is_new() {

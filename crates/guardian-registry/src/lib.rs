@@ -15,17 +15,21 @@ mod go;
 mod hackage;
 mod hex;
 mod homebrew;
+mod jetbrains;
 mod json;
 mod maven;
 pub mod news;
 mod npm;
 mod nuget;
+mod openvsx;
 pub mod pins;
 mod pypi;
 mod ruby;
 mod swift;
 mod text;
 mod toml;
+mod vscode;
+mod vsix;
 pub mod yaml;
 
 pub use address::{Address, authority};
@@ -44,13 +48,33 @@ pub trait Ecosystem: Sync {
     }
     /// Ecosystem name in OSV data. Empty if there is none about it.
     fn osv(&self) -> &'static str;
+    /// The folder of OSV that has its records, where that is not the name they give the ecosystem.
+    fn osv_folder(&self) -> &'static str {
+        self.osv()
+    }
+    /// Lists of packages that someone found bad, each in a small file of its own, besides what OSV has.
+    fn warning_lists(&self) -> &'static [List] {
+        &[]
+    }
+    /// Whether what is known about it is only fetched on a Mac that has something of it.
+    fn only_if_used(&self) -> bool {
+        self.advisory_file().is_some()
+    }
+    /// For what a person adds to a program, such as the extensions of an editor, instead of a project using it. `None` for
+    /// packages.
+    fn add_on(&self) -> Option<&'static AddOn> {
+        None
+    }
     /// Where all known problems are in one file, for an ecosystem that OSV itself does not have.
     fn advisory_file(&self) -> Option<&'static str> {
         None
     }
     /// The page about a known problem for people.
     fn advisory_page(&self, id: &str) -> String {
-        address("https://osv.dev/vulnerability", &[id])
+        match self.warning_lists().iter().find(|l| id.starts_with(l.prefix)) {
+            Some(list) => list.page.into(),
+            None => address("https://osv.dev/vulnerability", &[id]),
+        }
     }
     /// Public hosts that serve metadata or packages. None for an ecosystem that has no registry.
     fn hosts(&self) -> &'static [&'static str];
@@ -330,6 +354,43 @@ pub trait Ecosystem: Sync {
     }
 }
 
+/// See [`Ecosystem::add_on`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct AddOn {
+    /// What one of them is called.
+    pub noun: &'static str,
+    /// How a person removes one.
+    pub remove: &'static str,
+}
+
+/// One list of [`Ecosystem::warning_lists`].
+#[derive(Debug)]
+pub struct List {
+    /// Stable, for what is remembered about the file.
+    pub key: &'static str,
+    /// Starts the ID of every record that comes from this list, so that a new copy replaces only those.
+    pub prefix: &'static str,
+    pub url: &'static str,
+    /// The page about the list, for people.
+    pub page: &'static str,
+    /// The most bytes it may have, also once unpacked. A larger file is refused.
+    pub largest: usize,
+    /// What it says. `None` for a file that cannot be read as this list, which must never look like an empty one.
+    pub read: fn(&[u8]) -> Option<Vec<Warning>>,
+}
+
+/// What a list says about one package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Warning {
+    pub package: String,
+    /// The versions it is about. Empty for all of them.
+    pub versions: Vec<String>,
+    /// Whether the list calls it malware. Otherwise it is only a warning, and nothing is blocked because of it.
+    pub malware: bool,
+    /// One line that says which list, and what it says.
+    pub why: String,
+}
+
 /// Where a tool keeps the downloads that do not pass through us, and the list to compare them with.
 #[derive(Debug)]
 pub struct Outside {
@@ -399,10 +460,17 @@ fn address(base: &str, parts: &[&str]) -> String {
     let mut out = base.to_owned();
     for part in parts.iter().filter(|p| !p.is_empty()) {
         out.push('/');
-        for b in part.bytes() {
-            // An npm scope keeps its slash.
-            if b.is_ascii_alphanumeric() || b"-_.~@+/".contains(&b) { out.push(b as char) } else { out.push_str(&format!("%{b:02X}")) }
-        }
+        out.push_str(&escaped(part));
+    }
+    out
+}
+
+/// A name for use in an address.
+fn escaped(part: &str) -> String {
+    let mut out = String::with_capacity(part.len());
+    for b in part.bytes() {
+        // An npm scope keeps its slash.
+        if b.is_ascii_alphanumeric() || b"-_.~@+/".contains(&b) { out.push(b as char) } else { out.push_str(&format!("%{b:02X}")) }
     }
     out
 }
@@ -517,6 +585,9 @@ pub static ALL: &[&dyn Ecosystem] = &[
     &homebrew::Homebrew,
     &ruby::Ruby,
     &swift::Swift,
+    &vscode::VsCode,
+    &openvsx::OpenVsx,
+    &jetbrains::JetBrains,
 ];
 
 /// Whose registry a host name belongs to, and the usual name of that host.
@@ -599,7 +670,10 @@ mod tests {
         assert_eq!(page("rubygems", "rails", "8.0.0"), "https://rubygems.org/gems/rails/versions/8.0.0");
         for e in ALL {
             assert!(page(e.id(), "a?b#c\"<", "1").starts_with("https://"));
-            assert!(!page(e.id(), "a?b\"<", "1").contains(['?', '"', '<']));
+            let odd = page(e.id(), "a?b\"<", "1");
+            // A page may be asked for with a question of its own, and a name adds none.
+            assert_eq!(odd.matches('?').count(), page(e.id(), "ab", "1").matches('?').count(), "{odd}");
+            assert!(!odd.contains(['"', '<']), "{odd}");
         }
     }
 
@@ -641,9 +715,10 @@ mod tests {
         let (mut ids, mut hosts) = (HashSet::new(), HashSet::new());
         for e in ALL {
             assert!(ids.insert(e.id()), "duplicate id {}", e.id());
-            assert!(!e.name().is_empty() && !e.manifests().is_empty(), "{} is incomplete", e.id());
+            // What is added to a program belongs to no project, so nothing marks one.
+            assert!(!e.name().is_empty() && e.manifests().is_empty() == e.add_on().is_some(), "{} is incomplete", e.id());
             // Without a registry there is nothing to stand in for, and nothing to protect.
-            assert_eq!(e.passes_through(), e.id() != "swift", "{}", e.id());
+            assert_eq!(e.passes_through(), e.id() != "swift" && e.add_on().is_none(), "{}", e.id());
             assert!(
                 e.passes_through() || (e.registries().is_empty() && e.aliases().is_empty() && e.signed_by().is_none() && e.is_outside("a")),
                 "{}",
