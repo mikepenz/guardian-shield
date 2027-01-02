@@ -9,7 +9,7 @@ use super::app::App;
 use crate::edit::{Edit, Form};
 
 const APP: App = App {
-    bundle: "Visual Studio Code.app",
+    bundles: &["Visual Studio Code.app"],
     short: "Code",
     program: "code",
     settings: "Library/Application Support/Code/User/settings.json",
