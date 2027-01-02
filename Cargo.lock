@@ -499,8 +499,10 @@ version = "0.4.0"
 dependencies = [
  "guardian-commit",
  "guardian-github",
+ "guardian-import",
  "guardian-posture",
  "guardian-setup",
+ "guardian-sweep",
  "serde_json",
  "tempfile",
 ]
@@ -665,6 +667,18 @@ dependencies = [
  "base64",
  "guardian-registry",
  "libc",
+ "tempfile",
+]
+
+[[package]]
+name = "guardian-sweep"
+version = "0.4.0"
+dependencies = [
+ "base64",
+ "guardian-import",
+ "guardian-registry",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

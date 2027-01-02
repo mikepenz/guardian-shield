@@ -6,6 +6,7 @@ mod downloads;
 mod exploited;
 mod feed;
 pub mod live;
+mod malware;
 mod news;
 mod repositories;
 mod stamps;

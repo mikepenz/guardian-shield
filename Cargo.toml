@@ -17,12 +17,14 @@ guardian-consent = { path = "crates/guardian-consent" }
 guardian-core = { path = "crates/guardian-core" }
 guardian-format = { path = "crates/guardian-format" }
 guardian-github = { path = "crates/guardian-github" }
+guardian-import = { path = "crates/guardian-import" }
 guardian-log = { path = "crates/guardian-log" }
 guardian-proxy = { path = "crates/guardian-proxy" }
 guardian-posture = { path = "crates/guardian-posture" }
 guardian-secrets = { path = "crates/guardian-secrets" }
 guardian-setup = { path = "crates/guardian-setup" }
 guardian-registry = { path = "crates/guardian-registry" }
+guardian-sweep = { path = "crates/guardian-sweep" }
 
 bytes = "1.12"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }

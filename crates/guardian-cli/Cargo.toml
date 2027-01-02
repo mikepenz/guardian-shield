@@ -12,8 +12,10 @@ path = "src/main.rs"
 [dependencies]
 guardian-commit.workspace = true
 guardian-github.workspace = true
+guardian-import.workspace = true
 guardian-posture.workspace = true
 guardian-setup.workspace = true
+guardian-sweep.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

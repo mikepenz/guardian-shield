@@ -17,6 +17,7 @@ guardian-github = { path = "../crates/guardian-github" }
 guardian-pgp = { path = "../crates/guardian-pgp" }
 guardian-registry = { path = "../crates/guardian-registry" }
 guardian-secrets = { path = "../crates/guardian-secrets" }
+guardian-sweep = { path = "../crates/guardian-sweep" }
 libfuzzer-sys = "0.4"
 
 [[bin]]

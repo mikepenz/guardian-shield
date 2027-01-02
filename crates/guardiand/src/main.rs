@@ -8,6 +8,7 @@ mod containers;
 mod control;
 mod exceptions;
 mod health;
+mod hit;
 mod local;
 mod machines;
 mod mirrors;

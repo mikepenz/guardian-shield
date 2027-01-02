@@ -4,6 +4,7 @@
 use crate::{
     commits, control,
     health::{Health, STATE},
+    hit,
     mirrors::{Login, Mirrors},
     peer::App,
     pin, process,
@@ -85,6 +86,10 @@ enum Command {
         ecosystem: Option<String>,
     },
     Projects,
+    /// Which of these versions are malware, for the look at what is on this Mac. Nothing is stored.
+    Malware {
+        pins: Vec<hit::Pin>,
+    },
     /// Everything the lockfiles of a project name, or what lies in a cache if the project is empty.
     Import {
         ecosystem: String,
@@ -443,6 +448,7 @@ fn answer(store: &Store, command: Command) -> Result<Value, Error> {
         Command::Feed { ecosystem, all, every } => feed::feed(store, &feed::Ask { eco: ecosystem.as_deref(), all, every }, now),
         Command::Advisories { search, ecosystem } => advisories(store, search.trim(), ecosystem.as_deref()),
         Command::Projects => projects(store),
+        Command::Malware { pins } => hit::malware(store, &pins),
         Command::Import { ecosystem, project, at, pins } => {
             store.import(&eco(&ecosystem)?, &project, at.min(now), &pins)?;
             done

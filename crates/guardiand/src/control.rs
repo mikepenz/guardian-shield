@@ -5,6 +5,7 @@
 use crate::{
     commits, exceptions,
     health::{Health, STATE},
+    hit,
 };
 use guardian_core::{
     DAY, Store,
@@ -50,6 +51,10 @@ enum Question {
     /// The last lines of the log.
     Logs {
         lines: usize,
+    },
+    /// Which of these versions are malware, for `guardian hit`. It only reads public advisories.
+    Malware {
+        pins: Vec<hit::Pin>,
     },
     /// Only for root.
     ResetConfirmation,
@@ -175,6 +180,7 @@ fn answer(store: &Store, q: Question) -> Result<Value, Error> {
             json!({ "since": since, "not_set_up": not_set_up(store, since)?, "alerts": alerts, "blocked": blocked, "new_packages": new, "revoke_warning": crate::app::revoke::warning(store, false, now())? })
         }
         Question::Audit { since } => crate::app::history(store, since.unwrap_or(now() - 30 * DAY))?,
+        Question::Malware { pins } => hit::malware(store, &pins)?,
         Question::Logs { lines } => {
             let file = store.path().with_file_name(crate::LOG);
             json!({ "file": file, "lines": guardian_log::tail(&file, lines.min(10_000))? })
