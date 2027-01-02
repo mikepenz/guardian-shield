@@ -75,7 +75,10 @@ impl Check for BareRepositories {
         let fix = if older.is_empty() {
             format!("Run `{COMMAND}`.")
         } else {
-            format!("First update or remove {}: with this setting, fetching packages fails there. Then run `{COMMAND}`.", older.join(", "))
+            format!(
+                "First update or remove {}: with this setting, fetching packages can fail there. Then run `{COMMAND}`.",
+                older.join(", ")
+            )
         };
         Outcome::weak("Git works with a bare repository that it finds in any folder (safe.bareRepository).", fix)
     }
