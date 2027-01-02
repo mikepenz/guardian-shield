@@ -117,6 +117,7 @@
 
   <section class="sec">
     <header><h3>Secrets within reach</h3>{#if session.reach}<span>{replaced.filter((id) => session.reach?.items.some((i) => i.id === id)).length} of {session.reach.items.length} replaced</span>{/if}</header>
+    {#if session.unlisted}<div class="callout bad"><Icon name="stop" /><span class="m">{explain(session.unlisted)}</span></div>{/if}
     {#if !session.reach}
       <div class="card"><div class="row"><span class="m"><b>What could have been read</b><small>Reads the files that the Secrets screen reads, and looks whether other sign-ins are there without opening them. Nothing is sent, and no value is shown.</small></span>
         <button class="btn sm" aria-busy={session.listing} onclick={() => list()}>{session.listing ? 'Looking…' : 'List them'}</button></div></div>

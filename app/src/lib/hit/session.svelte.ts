@@ -3,7 +3,7 @@ import { call } from '../api';
 import { app, refresh } from '../state.svelte';
 import type { Answer, Reach } from './hit';
 
-export const session = $state({ answer: null as Answer | null, busy: false, error: '', said: false, reach: null as Reach | null, listing: false });
+export const session = $state({ answer: null as Answer | null, busy: false, error: '', said: false, reach: null as Reach | null, listing: false, unlisted: '' });
 
 /** Lists what was within reach. It reads the same files as the Secrets screen. */
 export async function list() {
@@ -11,9 +11,9 @@ export async function list() {
   session.listing = true;
   try {
     session.reach = await call<Reach>('within_reach');
-    session.error = '';
+    session.unlisted = '';
   } catch (e) {
-    session.error = String(e);
+    session.unlisted = String(e);
   }
   session.listing = false;
 }
