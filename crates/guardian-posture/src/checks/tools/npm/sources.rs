@@ -51,7 +51,7 @@ impl Check for NpmSources {
         "A dependency can name a Git repository or a web address instead of a version. Guardian Shield does not check what comes from there. A project can allow this again in its own .npmrc."
     }
     fn caveat(&self) -> &'static str {
-        "What your own package.json names still installs. An install fails where another package names a Git repository or web address."
+        "What your own package.json names still installs. An install fails where another package names a Git repository or web address. With allow-remote, it can also fail where a dependency of a dependency is downloaded from somewhere else than your registry, as with some private registries and lockfiles made with another one."
     }
     fn applies(&self, mac: &Mac) -> bool {
         Npm::there(mac) && Npm::read(mac).map_or(true, |npm| limits(&npm).next().is_some())
