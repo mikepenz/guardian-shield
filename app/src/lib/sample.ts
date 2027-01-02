@@ -3,6 +3,7 @@ import type { Overview } from './api';
 import * as how from './mode/sample';
 import { start } from './start/sample';
 import { checks, fix, posture } from './mac/sample';
+import * as hit from './hit/sample';
 import { conversations, removeLeak, secrets } from './secrets/sample';
 import * as github from './github/sample';
 import * as commitCheck from './secrets/commits-sample';
@@ -113,6 +114,7 @@ const overview: Overview = {
   blocked: [...(flag === 'stopped' ? [{ ecosystem: 'maven', package: 'org.quartzite:crypto', version: '1.80.2', project: base + 'lantern-android', tool: 'Gradle', reason: 'vulnerable', advisory: 'GHSA-xxxx-sample-8', at: now - 90 }] : []), { ecosystem: 'npm', package: 'quillbox-logger', version: '1.0.4', project: base + 'harbor-web', tool: 'container', reason: 'malware', advisory: 'MAL-0000-0000', at: now - (flag === 'bad' ? 60 : 19 * H) }],
   not_set_up: [{ tool: 'Studio > java', project: base + 'lantern-android', host: 'repo.maven.apache.org', at: now - H }],
   problems: problems.length, fixable: problems.filter((v) => v.fixed_in).length, malware: flag === 'hit' ? [found(0, 'npm', 'quillbox-logger', '1.0.4', 'Critical', null, ['harbor-web'], true)] : [],
+  incident: flag === 'hit' ? hit.incident : null,
   revoke_warning: flag === 'hit' ? 'Revoke tokens that may have been stolen. If you can, remove the malware first: some malware watches a stolen token and runs a destructive command once it is revoked.' : null,
   differing: apps.filter((a) => a.check === 'differs'),
   moved: moves(),
@@ -192,6 +194,7 @@ export function answer(name: string, args: Record<string, any>): unknown {
   if (name === 'early') return args.ecosystem === 'cargo' ? [{ tool: 'Cargo', file: null, code: `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update ${args.package} --precise ${args.version}`, note: 'A later cargo update without a name goes back to the older version until the wait is over.' }]
     : args.ecosystem === 'npm' ? [{ tool: 'npm', file: null, code: `npm install ${args.package}@${args.version} --min-release-age-exclude=${args.package}`, note: 'It becomes a direct dependency of the project.' }, { tool: 'pnpm', file: 'pnpm-workspace.yaml', code: `minimumReleaseAgeExclude:\n  - '${args.package}@${args.version}'`, note: 'Then add or update it as usual. It is only about this version, so it can stay.' }] : [];
   if (name === 'secrets') return secrets(flag);
+  if (name === 'am_i_hit') return hit.check(flag);
   if (name === 'conversation_secrets') return conversations(flag);
   if (name === 'remove_conversation_secret') return removeLeak(args.id);
   if (name === 'claude_terminals') return ['rex'];

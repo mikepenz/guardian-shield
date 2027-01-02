@@ -5,6 +5,7 @@ mod commits;
 mod downloads;
 mod exploited;
 mod feed;
+mod incidents;
 pub mod live;
 mod malware;
 mod news;
@@ -13,6 +14,7 @@ mod stamps;
 
 pub use commits::{PINNED, Passed, Stopped};
 pub use downloads::{Compared, Download};
+pub use incidents::{Cause, Incident};
 pub use news::{AlertRules, News};
 pub use repositories::{Decision, Repository};
 pub use stamps::{Moved, Sight, Stamped};
@@ -298,6 +300,7 @@ impl Store {
         write.execute_batch(commits::SCHEMA)?;
         write.execute_batch(downloads::SCHEMA)?;
         write.execute_batch(stamps::SCHEMA)?;
+        write.execute_batch(incidents::SCHEMA)?;
         // A project had the version once and its lockfile has another one now. Newer than the first databases.
         if write.prepare("SELECT gone FROM used").is_err() {
             write.execute_batch("ALTER TABLE used ADD COLUMN gone INTEGER NOT NULL DEFAULT 0")?;
@@ -926,6 +929,9 @@ impl Store {
                 }
             }
         }
+        // Malware that was used here opens an incident, which stays until a person closes it.
+        let malware: Vec<Cause> = alerts.iter().filter(|a| a.malware).map(Cause::from).collect();
+        incidents::add(&tx, &malware, now)?;
         tx.commit()?;
         drop(c);
         if !alerts.is_empty() || merged {

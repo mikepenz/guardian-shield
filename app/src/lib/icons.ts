@@ -6,6 +6,8 @@ export const ICONS = {
   projects: '<path d="M3 6h6l2 2.500h10V19H3z"/>',
   statistics: '<path d="M4 20h16M7 16v-5M12 16V5M17 16v-8"/>',
   mac: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
+  // A glass over the Mac's contents.
+  hit: '<circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21M10.500 7.500v3.500M10.500 13.500v.1"/>',
   secrets: '<circle cx="8" cy="15" r="4.500"/><path d="M11.500 11.500L20 3M16 7l3 3"/>',
   // A branch that leaves and comes back, for the repositories.
   github: '<circle cx="7" cy="5.500" r="2.500"/><circle cx="7" cy="18.500" r="2.500"/><circle cx="17" cy="7.500" r="2.500"/><path d="M7 8v8M17 10c0 4-6 3-9.500 6"/>',

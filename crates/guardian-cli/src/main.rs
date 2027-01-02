@@ -432,6 +432,9 @@ fn print(question: &Value, a: &Value) {
     if let Some(warning) = a["revoke_warning"].as_str() {
         println!("WARNING: malware was found. {warning}\n");
     }
+    if let Some(opened) = a["incident"]["opened"].as_i64() {
+        println!("Open since {}: malware may be on this Mac. What to do is in Guardian Shield, under Am I hit?\n", when(opened));
+    }
     match text(question, "command") {
         "status" => {
             println!(

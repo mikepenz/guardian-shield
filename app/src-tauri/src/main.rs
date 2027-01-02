@@ -2,6 +2,7 @@
 
 mod bridge;
 mod claude;
+mod hit;
 mod import;
 mod menus;
 mod mode;
@@ -66,6 +67,7 @@ fn main() {
             early,
             open_pane,
             report,
+            hit::am_i_hit,
             secrets,
             conversation_secrets,
             remove_conversation_secret,

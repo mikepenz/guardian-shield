@@ -15,6 +15,7 @@
   const malware = $derived(d.blocked.filter((b) => b.reason === 'malware' && d.now - b.at < 86_400).length);
   const rows = $derived([
     ...(d.status.port_taken ? [{ title: 'Another program holds the port', text: 'It may answer your tools instead of Guardian Shield', go: () => go('settings') }] : []),
+    ...(d.incident ? [{ title: 'Am I hit?', text: 'What was found, and what to do in which order', go: () => go('hit') }] : []),
     ...d.malware.map((m) => ({ title: `${m.package} is malware`, text: m.projects.map(folder).join(', ') || m.version, go: () => go('packages', '', 'problem') })),
     ...(d.moved ?? []).slice(0, 3).map((m) => ({ title: `${m.package} ${m.version} moved`, text: 'The same version now stands for other code. Don’t update yet', go: () => (app.details = m) })),
     ...(d.differing ?? []).slice(0, 3).map((f) => ({ title: `${f.package} differs`, text: 'The downloaded file is not the one listed. It was not blocked', go: () => (app.details = f) })),
@@ -28,6 +29,7 @@
       : d.status.port_taken ? 'Downloads are at risk.'
       : d.status.paused_until ? `The ${d.status.wait_days}-day wait is paused.`
       : d.malware.length ? `${words(d.malware.length, 'package is', 'packages are')} malware.`
+      : d.incident ? 'Malware may be on this Mac.'
       : d.moved?.length ? `${words(d.moved.length, 'version has', 'versions have')} moved.`
       : waiting.length ? `${words(waiting.length, 'package is', 'packages are')} waiting for you.`
       : d.problems ? `${words(d.problems, 'package has', 'packages have')} known problems.`
@@ -39,6 +41,7 @@
       : d.status.port_taken ? 'Another program holds the port that your tools ask. It could hand them any package.'
       : d.status.paused_until ? `New versions come through until ${clock(d.status.paused_until)}. Known malware is still blocked.`
       : d.malware.length ? `They were downloaded before this was known. ${d.revoke_warning ?? 'Look at them first.'}`
+      : d.incident ? 'See Am I hit? for what was found and what to do.'
       : d.moved?.length ? 'A released version should never change. Look before you update.'
       : (total ? `${plural(total, 'download')} came through checked in the last 24 hours.` : 'No package was downloaded in the last 24 hours.')
         + (malware ? ` ${words(malware, 'malware download was', 'malware downloads were')} stopped.` : ''));

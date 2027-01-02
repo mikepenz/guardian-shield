@@ -83,7 +83,7 @@ fn reply(message: &Value, ask: impl Fn(&Value) -> Result<Value, Box<dyn Error>>)
             "protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "guardian-shield", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Guardian Shield checks package downloads on this Mac. New versions wait some days, known malware is always blocked. If an install is refused, call explain_block and use the version it names. Do not try to get around a block. If an answer carries revoke_warning, tell the person what it says before anyone revokes a token.",
+            "instructions": "Guardian Shield checks package downloads on this Mac. New versions wait some days, known malware is always blocked. If an install is refused, call explain_block and use the version it names. Do not try to get around a block. If an answer carries revoke_warning, tell the person what it says before anyone revokes a token. If an answer carries incident, malware may be on this Mac: tell the person to look in Guardian Shield under Am I hit?. Do not revoke, sign out, delete, move or stop anything on your own; the person decides.",
         }),
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),

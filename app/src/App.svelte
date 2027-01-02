@@ -17,6 +17,7 @@
   import Approvals from './screens/Approvals.svelte';
   import GitHub from './screens/GitHub.svelte';
   import History from './screens/History.svelte';
+  import Hit from './screens/Hit.svelte';
   import Overview from './screens/Overview.svelte';
   import Packages from './screens/Packages.svelte';
   import Projects from './screens/Projects.svelte';
@@ -36,10 +37,10 @@
   const NAV: [group: string, items: Item[]][] = [
     ['', [['overview', 'Overview'], ['news', 'News'], ['approvals', 'Approvals']]],
     ['Your code', [['projects', 'Projects'], ['packages', 'Packages'], ['advisories', 'Look up']]],
-    ['This Mac', [['mac', 'This Mac'], ['secrets', 'Secrets'], ['github', 'GitHub'], ['agents', 'Agents']]],
+    ['This Mac', [['mac', 'This Mac'], ['hit', 'Am I hit?'], ['secrets', 'Secrets'], ['github', 'GitHub'], ['agents', 'Agents']]],
     ['More', [['statistics', 'Statistics']]],
   ];
-  const SCREENS = { overview: Overview, news: News, alerts: Alerts, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, secrets: Secrets, github: GitHub, agents: Agents, settings: Settings, setup: Setup, history: History, repositories: Repositories };
+  const SCREENS = { overview: Overview, news: News, alerts: Alerts, approvals: Approvals, packages: Packages, advisories: Advisories, projects: Projects, statistics: Statistics, mac: ThisMac, secrets: Secrets, github: GitHub, agents: Agents, settings: Settings, setup: Setup, history: History, repositories: Repositories, hit: Hit };
   const BELOW_SETTINGS: Screen[] = ['history', 'setup', 'repositories'];
   const open = (hash: string) => { const [screen, chosen] = hash.split(':'); if (screen in SCREENS) go(screen as Screen, chosen && decodeURIComponent(chosen)); };
   open(location.hash.slice(1));

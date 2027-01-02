@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import type { Incident } from './hit/hit';
 
 export interface Waiting {
   /** Until when a download of it is kept open for an answer. */
@@ -31,6 +32,8 @@ export interface Overview {
   problems: number; fixable: number; malware: Problem[];
   /** Set while malware may be on this Mac: what to know before revoking a token. An older service does not tell. */
   revoke_warning?: string | null;
+  /** That malware may be on this Mac, until a person closes it. An older service does not tell. */
+  incident?: Incident | null;
   /** Files that are not the ones their source lists. An older service does not look. */
   differing?: { ecosystem: string; name: string; package: string; version: string }[];
   /** Versions that stand for other code than before. */

@@ -190,11 +190,15 @@ Next to some findings a button hands the finding to Claude Code (`app/src-tauri/
 - A match is by name and version. A private package that shares both with a public malicious one is shown too.
 - **Remains:** malware that no advisory names yet, traces that are not in the list or whose names or content differ, code that ran and removed itself or rewrote its own files, copies in places it does not know, caches that name their files by a hash (pnpm's store, pip's downloads), other ecosystems, other accounts, containers, virtual machines and CI. A program that runs as you can hide from it or put its files back. So finding nothing does not show that the Mac is clean, and the report says what was not checked.
 
+- **In the app**, Am I hit? runs the same check when a person asks and shows what to do in order, with commands to run by hand. Guardian Shield runs none of them. The commands move files and never delete one, a path is one quoted word, and no command is offered for a name that had to be changed to be shown, or for a file or process of which only the name fits.
+- **An incident** is a note of the service that malware may be on this Mac. It is opened when a malware report matches what was used here, when a check finds a copy or a sure trace, or when a person says that they ran something. It holds package names and versions and the names of indicators, no path. While it is open the warning about revoking stays. Opening one only warns more, so nothing is asked, and only the app and the service can do it. **Closing one needs a person to confirm.** Nothing is locked while it is open: revoking a token and every other step stays with the person.
+
 ## Data
 
 | Stored | Where | Who can read it |
 |---|---|---|
 | Rules, approvals, history, downloads with package, version, project path, tool and time, advisories | `/Library/GuardianShield` | root; `admin` group programs through the sockets, in part |
+| An incident: when it was opened and closed, and the packages and indicator names that opened it | `/Library/GuardianShield` | root; `admin` group programs through `control.sock` |
 | Service log, which names packages and projects | `/Library/GuardianShield` | root; `admin` group programs through `control.sock` |
 | Mirror logins | System keychain | the service and administrators |
 | App log and app settings | your home folder | you and root |
