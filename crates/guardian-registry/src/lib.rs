@@ -56,6 +56,11 @@ pub trait Ecosystem: Sync {
     fn warning_lists(&self) -> &'static [List] {
         &[]
     }
+    /// The hosts by which editors name this gallery, where one editor can use one gallery or another. A copy that an
+    /// editor did not get from its gallery can be of any of them.
+    fn galleries(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Whether what is known about it is only fetched on a Mac that has something of it.
     fn only_if_used(&self) -> bool {
         self.advisory_file().is_some()
