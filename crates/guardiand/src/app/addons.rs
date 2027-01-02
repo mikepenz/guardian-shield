@@ -29,3 +29,23 @@ pub fn ids() -> String {
     let ids: Vec<_> = ALL.iter().filter(|e| e.add_on().is_some()).map(|e| e.id()).collect();
     serde_json::json!(ids).to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use guardian_registry::by_id;
+
+    #[test]
+    fn takes_only_names_and_versions_that_can_be_ones() {
+        let pins = |all: &[(&str, &str)]| all.iter().map(|(p, v)| ((*p).to_owned(), (*v).to_owned())).collect::<Vec<_>>();
+        let (code, npm) = (by_id("vscode").unwrap(), by_id("npm").unwrap());
+        let long = "a".repeat(201);
+        let all = pins(&[("Pub.Name", "1.0.0"), ("pub.bad\n", "1.0.0"), (&long, "1.0.0"), ("pub.odd", "1 0"), ("", "1.0.0")]);
+        assert_eq!(accepted(code, "Visual Studio Code", all.clone()).unwrap(), pins(&[("pub.name", "1.0.0")]));
+        assert_eq!(accepted(npm, "/a", all.clone()).unwrap(), all, "lockfiles are taken as they are");
+        for project in ["", "/Users/a/code", "a\nb", &long] {
+            assert!(accepted(code, project, vec![]).is_err(), "{project:?}");
+        }
+        assert!(ids().contains("jetbrains") && !ids().contains("npm"));
+    }
+}
