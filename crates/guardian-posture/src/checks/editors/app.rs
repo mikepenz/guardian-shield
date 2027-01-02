@@ -9,8 +9,8 @@ use std::{io, path::PathBuf};
 const MOST: u64 = 4 << 20;
 
 pub struct App {
-    /// The folder of the app in the folder of apps.
-    pub bundle: &'static str,
+    /// The names that the folder of the app can have in the folder of apps.
+    pub bundles: &'static [&'static str],
     /// What the app calls itself, which tells it apart from others that bring a program of the same name.
     pub short: &'static str,
     /// The program that a person can put on their path.
@@ -25,7 +25,8 @@ impl App {
     fn code(&self, mac: &Mac) -> Option<PathBuf> {
         const INSIDE: &str = "Contents/Resources/app";
         let folders = [Some(PathBuf::from("/Applications")), mac.home("Applications")];
-        let usual = folders.into_iter().flatten().map(|f| mac.path(&f.join(self.bundle).join(INSIDE))).find(|p| p.is_dir());
+        let apps = folders.into_iter().flatten().flat_map(|f| self.bundles.iter().map(move |b| f.join(b).join(INSIDE)));
+        let usual = apps.map(|p| mac.path(&p)).find(|p| p.is_dir());
         // Somewhere else, if its program is on the path. That is a file in this folder.
         usual.or_else(|| {
             let program = mac.program(self.program)?;
@@ -46,6 +47,11 @@ impl App {
             Some((parts.next()?.ok()?, parts.next()?.ok()?))
         };
         read().ok_or_else(|| io::Error::other(format!("the version of {} could not be read", self.short)))
+    }
+
+    /// Whether the folder that holds the settings is there, as it is once the editor has run.
+    pub fn has_settings_folder(&self, mac: &Mac) -> bool {
+        mac.home(self.settings).and_then(|file| Some(mac.path(file.parent()?).is_dir())).unwrap_or(false)
     }
 
     /// What the person has set. Empty without a file.
