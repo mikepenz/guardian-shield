@@ -8,7 +8,7 @@ use crate::{
 use std::path::Path;
 
 /// Words without which such a file does nothing by itself.
-const WORDS: &[&str] = &["folderOpen", "hooks", "mcpServers"];
+const WORDS: &[&str] = &["folderOpen", "hooks", "mcpServers", "mcp_servers", "initializeCommand", "create_worktree"];
 
 fn told(source: &'static str, file: &Path, text: &str, reason: &str) -> (Entry, Warning) {
     let mut entry = Entry {

@@ -6,6 +6,7 @@ mod disguised;
 mod fetch_run;
 mod git;
 mod hidden_text;
+pub mod redirect;
 mod temporary;
 pub mod unreadable;
 
@@ -31,6 +32,7 @@ const RULES: &[(&str, Rule)] = &[
     ("disguised-script", disguised::look),
     ("temporary-origin", temporary::look),
     ("git-in-repository", git::look),
+    ("redirect", redirect::look),
 ];
 
 pub fn all(seen: &Seen) -> impl Iterator<Item = Warning> {

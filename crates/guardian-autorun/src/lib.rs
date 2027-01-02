@@ -149,7 +149,7 @@ pub fn read_any(body: &[u8]) {
     for &source in sources::ALL {
         for place in source.places() {
             let path = nowhere.join(place.replace('*', "x"));
-            let file = sources::File { path: &path, folder: nowhere, text: &text };
+            let file = sources::File { path: &path, folder: nowhere, within: nowhere, text: &text };
             for entry in source.read(&file).unwrap_or_default() {
                 let commands = runs::commands(&entry);
                 let seen = warnings::Seen { entry: &entry, commands: &commands, runs: &[], home: nowhere, within: nowhere };
@@ -230,7 +230,7 @@ impl Items {
                 return;
             }
         };
-        let file = sources::File { path, folder: &project.folder, text: &text };
+        let file = sources::File { path, folder: &project.folder, within: &project.within, text: &text };
         match source.read(&file) {
             Some(mut entries) => {
                 // Many harmless ones in front must not hide the one that matters.
