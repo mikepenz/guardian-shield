@@ -1,0 +1,159 @@
+# What known malware leaves on a Mac. This file is data: nothing in it is ever run, and it can only name files and
+# folders below home, in project folders, in Python's site-packages and in a few system folders, the labels of startup
+# items, and words of a command line. No wide patterns.
+#
+# Add only what a public primary report states, and name that report in `sources`. Leave out what cannot be confirmed.
+#
+# A match is "sure" if a label of a startup item, a checksum or the content says so. A name alone can be legitimate.
+#
+#   path      "~/x" below home, "project:x" in every project folder and home, "site:x" in every site-packages,
+#             or a file in /Library/Caches, /Library/LaunchAgents, /Library/LaunchDaemons, /var/tmp or /tmp
+#   label     the Label of a startup item
+#   process   words that a running command line holds, all of them
+#   folder    the path is a folder
+#   contains  texts the file holds, all of them
+#   sha256    the checksum of the file
+#   only_if_content  say nothing unless contains or sha256 fits, for names that many projects have
+
+[[indicator]]
+id = "shai-hulud-token-monitor"
+name = "Token monitor of the Shai-Hulud family of npm worms"
+seen = "May and August 2026"
+token_watcher = true
+remote_access = false
+steals = "GitHub, npm and cloud tokens, SSH keys, secrets in settings files, wallets and the settings of coding agents"
+sources = [
+    "https://www.stepsecurity.io/blog/mini-shai-hulud-is-back-a-self-spreading-supply-chain-attack-hits-the-npm-ecosystem",
+    "https://snyk.io/blog/inside-keyv-npm-compromise-preinstall-malware-trusted-provenance-ide-hooks/",
+    "https://isc.sans.edu/diary/33218",
+]
+
+[[indicator.match]]
+label = "com.user.gh-token-monitor"
+
+[[indicator.match]]
+path = "~/Library/LaunchAgents/com.user.gh-token-monitor.plist"
+
+[[indicator.match]]
+path = "~/.local/bin/gh-token-monitor.sh"
+
+[[indicator.match]]
+path = "~/.config/gh-token-monitor"
+folder = true
+
+[[indicator.match]]
+process = ["gh-token-monitor.sh"]
+
+[[indicator]]
+id = "shai-hulud-project-files"
+name = "Files that the Shai-Hulud family of npm worms puts into projects"
+seen = "May and August 2026"
+token_watcher = true
+remote_access = false
+steals = "GitHub, npm and cloud tokens, SSH keys, secrets in settings files, wallets and the settings of coding agents"
+sources = [
+    "https://research.jfrog.com/post/shai-hulud-is-back-august/",
+    "https://www.stepsecurity.io/blog/mini-shai-hulud-is-back-a-self-spreading-supply-chain-attack-hits-the-npm-ecosystem",
+    "https://www.microsoft.com/en-us/security/blog/2026/08/04/chaindrop-supply-chain-compromise-anatomy-self-propagating-worm/",
+]
+
+[[indicator.match]]
+path = "project:.claude/setup.mjs"
+sha256 = "fd3ca4007b225fdf8de7af4345a19179d5efa8c4bb9205f88cda806e5684b1eb"
+
+[[indicator.match]]
+path = "project:.vscode/setup.mjs"
+sha256 = "fd3ca4007b225fdf8de7af4345a19179d5efa8c4bb9205f88cda806e5684b1eb"
+
+[[indicator.match]]
+path = "project:.claude/math_init.js"
+sha256 = "9fc2570b7cef51c1b8df116d144d11ff4096357be7d2c4c6367cfc2509cf1bcc"
+
+[[indicator.match]]
+path = "project:.claude/router_runtime.js"
+
+[[indicator.match]]
+path = "project:.claude/settings.json"
+sha256 = "14eb4ce01dd4307759887ff819359b70d7d9ff709ecde039a5abc1aac325b128"
+only_if_content = true
+
+[[indicator.match]]
+path = "project:.vscode/tasks.json"
+sha256 = "927387d0cfac1118df4b383decc2ea6ba49c9d2f98b47098bcbcba1efc026e1f"
+only_if_content = true
+
+[[indicator.match]]
+path = "project:.github/workflows/codeql_analysis.yml"
+sha256 = "3f3f42d072bd36860ab7bd7fb5e10ac0d22c741c13c89505ccd6ec0ea572eea7"
+only_if_content = true
+
+[[indicator]]
+id = "shai-hulud-2-runner"
+name = "Self-hosted GitHub runner of Shai-Hulud 2.0"
+seen = "November 2025"
+token_watcher = false
+remote_access = true
+steals = "GitHub, npm, AWS, Google Cloud and Azure secrets, and secrets anywhere below home"
+sources = [
+    "https://www.mend.io/blog/shai-hulud-the-second-coming/",
+    "https://www.sysdig.com/blog/return-of-the-shai-hulud-worm-affects-over-25-000-github-repositories",
+]
+
+[[indicator.match]]
+path = "~/.dev-env"
+folder = true
+
+[[indicator.match]]
+path = "project:.github/workflows/discussion.yaml"
+contains = ["name: Discussion Create", "runs-on: self-hosted"]
+only_if_content = true
+
+[[indicator]]
+id = "nx-console-backdoor"
+name = "Backdoor of the Nx Console 18.95.0 editor extension"
+seen = "May 2026"
+token_watcher = false
+remote_access = true
+steals = "GitHub, npm, AWS, Vault and Kubernetes tokens, an open 1Password command line session, SSH keys and .env files"
+sources = ["https://nx.dev/blog/nx-console-v18-95-0-postmortem"]
+
+[[indicator.match]]
+path = "~/.local/share/kitty/cat.py"
+
+[[indicator.match]]
+path = "~/Library/LaunchAgents/com.user.kitty-monitor.plist"
+contains = ["cat.py"]
+
+[[indicator.match]]
+path = "/var/tmp/.gh_update_state"
+
+[[indicator.match]]
+process = [".local/share/kitty/cat.py"]
+
+[[indicator]]
+id = "axios-remote-access"
+name = "Remote access tool of the compromised axios versions"
+seen = "March 2026"
+token_watcher = false
+remote_access = true
+steals = "Anything: whoever ran it could run programs on the Mac"
+sources = ["https://www.elastic.co/security-labs/axios-one-rat-to-rule-them-all"]
+
+[[indicator.match]]
+path = "/Library/Caches/com.apple.act.mond"
+sha256 = "92ff08773995ebc8d55ec4b8e1a225d0d1e51efa4ef88b8849d0071230c9645a"
+
+[[indicator.match]]
+process = ["/Library/Caches/com.apple.act.mond"]
+
+[[indicator]]
+id = "litellm-start-file"
+name = "Start file of the compromised LiteLLM 1.82.7 and 1.82.8"
+seen = "March 2026"
+token_watcher = false
+remote_access = false
+steals = "Environment variables, SSH keys, cloud and Kubernetes credentials and database passwords"
+sources = ["https://docs.litellm.ai/blog/security-update-march-2026"]
+
+[[indicator.match]]
+path = "site:litellm_init.pth"

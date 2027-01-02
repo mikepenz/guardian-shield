@@ -33,8 +33,16 @@ impl Fixture {
         symlink(self.root().join(to), path).unwrap();
     }
 
+    fn places(&self, processes: Vec<Process>) -> Places {
+        Places { home: self.root().join("home"), system: self.root().join("system"), processes }
+    }
+
     fn collect(&self) -> Collected {
-        let places = Places { home: self.root().join("home"), system: self.root().join("system") };
+        self.collect_running(Vec::new())
+    }
+
+    fn collect_running(&self, processes: Vec<Process>) -> Collected {
+        let places = self.places(processes);
         collect(&places, &[self.root().join("home/code")], &AtomicBool::new(false))
     }
 

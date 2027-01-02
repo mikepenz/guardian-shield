@@ -9,6 +9,7 @@ publish.workspace = true
 base64.workspace = true
 guardian-import.workspace = true
 guardian-registry.workspace = true
+libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

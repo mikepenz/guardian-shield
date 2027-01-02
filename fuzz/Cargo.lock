@@ -352,6 +352,7 @@ dependencies = [
  "base64",
  "guardian-import",
  "guardian-registry",
+ "libc",
  "serde",
  "serde_json",
 ]
