@@ -1,0 +1,1 @@
+{"mcpServers":{"a":{"command":"node","args":["x.js"],"env":{"NODE_OPTIONS":"--require ./a"},"url":"https://example.invalid"}}}

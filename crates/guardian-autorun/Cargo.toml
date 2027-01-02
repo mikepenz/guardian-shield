@@ -1,0 +1,18 @@
+[package]
+name = "guardian-autorun"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+guardian-format.workspace = true
+guardian-secrets.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+guardian-bench.workspace = true
+tempfile.workspace = true

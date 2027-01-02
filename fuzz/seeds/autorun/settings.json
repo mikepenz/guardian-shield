@@ -1,0 +1,1 @@
+{"hooks":{"Stop":[{"matcher":"x","hooks":[{"type":"command","command":"make","args":["a"]}]}]},"env":{"A":"b"},"statusLine":{"command":"date"}}

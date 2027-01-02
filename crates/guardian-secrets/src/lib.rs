@@ -13,6 +13,7 @@ mod formed;
 pub mod forms;
 mod keys;
 mod known;
+mod mask;
 pub mod named;
 mod parse;
 mod plan;
@@ -23,6 +24,7 @@ mod tests;
 mod values;
 
 pub use conversations::{Cache, Conversations, Leak, Removed, Spot, StillIn, conversations, remove as remove_from_conversations};
+pub use mask::mask;
 pub use plan::{Plan, Step, plan};
 pub use sources::is_env_file;
 
