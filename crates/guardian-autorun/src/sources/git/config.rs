@@ -117,6 +117,20 @@ pub fn read(repository: &Repository, home: &Path, seen: &mut Seen, found: &mut V
     reader.settings
 }
 
+/// The settings of these files, as one.
+pub fn read_files(
+    repository: &Repository,
+    files: &[PathBuf],
+    home: &Path,
+    seen: &mut Seen,
+    found: &mut Vec<Found>,
+    unread: &mut Vec<Unread>,
+) -> Settings {
+    let mut reader = Reader { repository, home, seen, found, unread, settings: Settings::default() };
+    files.iter().for_each(|file| reader.file(file, None, 0));
+    reader.settings
+}
+
 /// `core.hooksPath` as the file itself says it, for a worktree whose shared file was read before.
 fn shared_hooks_path(file: &Path, repository: &Repository) -> Option<String> {
     let loaded = files::load(file, files::SETTINGS, repository.within()).ok()??;

@@ -2,7 +2,7 @@
 
 use super::{File, Source, hooks, mcp};
 use crate::{
-    entry::{Command, Entry, Scope, Trigger},
+    entry::{Command, Entry, Trigger},
     json::{Json, Node},
     warnings::redirect,
 };
@@ -30,7 +30,7 @@ impl Gemini {
                 written: line.to_owned(),
                 folder: file.folder.to_owned(),
                 name: Some(name.to_owned()),
-                scope: Scope::Project,
+                scope: file.scope,
             });
         }
         entries

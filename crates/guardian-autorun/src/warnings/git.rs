@@ -61,7 +61,8 @@ fn shell_syntax(line: &str) -> bool {
 
 pub fn look(seen: &Seen) -> Option<&'static str> {
     let entry = seen.entry;
-    if entry.source != "git" {
+    // The person's own settings may run what they like.
+    if entry.source != "git" || entry.scope == Scope::Home {
         return None;
     }
     let name = entry.name.as_deref();

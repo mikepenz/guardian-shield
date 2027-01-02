@@ -4,6 +4,7 @@ mod credentials;
 mod fsmonitor;
 mod git_lfs;
 mod hooks_folder;
+pub mod own;
 mod ssh_identity;
 
 use crate::{entry::Scope, warnings::Seen};

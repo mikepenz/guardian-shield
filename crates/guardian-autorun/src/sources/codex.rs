@@ -31,7 +31,7 @@ impl Codex {
             written,
             folder: file.folder.to_owned(),
             name: None,
-            scope: Scope::Project,
+            scope: file.scope,
         }
     }
 
@@ -77,7 +77,30 @@ impl Codex {
                 entries.push(self.entry(file, server, title, Command::Address(url)));
             }
         }
+        // Codex ignores these in a project.
+        if file.scope == Scope::Home {
+            self.own(file, &document.root, &mut entries);
+        }
         Some(entries)
+    }
+
+    /// `notify` and the providers of models.
+    fn own(&self, file: &File, root: &Node, entries: &mut Vec<Entry>) {
+        if let Some(notify) = root.get("notify") {
+            let program = words(root, "notify");
+            entries.push(self.entry(file, notify, "notify, runs when a turn ends".into(), Command::Program(program)));
+        }
+        for (name, provider) in root.get("model_providers").map(Node::entries).unwrap_or_default() {
+            if let Some((auth, program)) = provider.get("auth").and_then(|a| Some((a, text(a, "command")?))) {
+                let all = [program].into_iter().chain(words(auth, "args")).collect();
+                let title = format!("command that signs in to model provider “{name}”");
+                entries.push(self.entry(file, auth, title, Command::Program(all)));
+            }
+            if let Some(url) = text(provider, "base_url") {
+                let title = format!("server of model provider “{name}”");
+                entries.push(self.entry(file, provider, title, Command::Address(url)));
+            }
+        }
     }
 }
 

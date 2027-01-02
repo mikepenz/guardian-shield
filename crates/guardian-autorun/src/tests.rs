@@ -2,6 +2,7 @@
 
 mod agents;
 mod git;
+mod home;
 mod ordinary;
 
 use super::*;

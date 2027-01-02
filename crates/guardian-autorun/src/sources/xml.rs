@@ -7,6 +7,7 @@ pub struct Tag<'a> {
     /// From 1.
     pub line: usize,
     attributes: &'a str,
+    after: &'a str,
 }
 
 /// With the signs that XML writes as names or numbers.
@@ -48,6 +49,11 @@ fn decoded(text: &str) -> String {
 }
 
 impl Tag<'_> {
+    /// What stands between the tag and the next one.
+    pub fn text(&self) -> String {
+        decoded(self.after)
+    }
+
     pub fn attribute(&self, wanted: &str) -> Option<String> {
         let mut rest = self.attributes;
         loop {
@@ -112,9 +118,13 @@ pub fn tags(text: &str) -> impl Iterator<Item = Tag<'_>> {
             };
             let (name, attributes) = inside.split_once(char::is_whitespace).unwrap_or((inside, ""));
             if empty && !closing {
-                closed = Some(Tag { name, closing: true, line: at, attributes: "" });
+                closed = Some(Tag { name, closing: true, line: at, attributes: "", after: "" });
             }
-            return Some(Tag { name, closing, line: at, attributes });
+            let after = match empty {
+                true => "",
+                false => rest.split('<').next().unwrap_or_default(),
+            };
+            return Some(Tag { name, closing, line: at, attributes, after });
         }
     })
 }

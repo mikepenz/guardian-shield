@@ -88,10 +88,16 @@ pub fn decode(bytes: &[u8]) -> String {
 
 /// The text of a file of settings.
 pub fn settings(path: &Path, within: &Path) -> Result<Option<String>, Refused> {
-    // One byte more tells a file at the limit from one beyond it. A file far beyond it is looked at for a few words.
-    let Some(Loaded { bytes, size }) = load(path, SCRIPT, within)? else { return Ok(None) };
-    if size > SETTINGS {
-        let all = size <= SCRIPT;
+    settings_up_to(path, within, SETTINGS)
+}
+
+/// The same, for a file that is known to grow larger.
+pub fn settings_up_to(path: &Path, within: &Path, most: u64) -> Result<Option<String>, Refused> {
+    // A file beyond the limit is still looked at for a few words, as far as a script would be read.
+    let read = most.max(SCRIPT);
+    let Some(Loaded { bytes, size }) = load(path, read, within)? else { return Ok(None) };
+    if size > most {
+        let all = size <= read;
         return Err(Refused::Large { bytes, all });
     }
     Ok(Some(decode(&bytes)))

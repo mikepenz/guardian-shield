@@ -130,16 +130,26 @@ pub fn matching(folder: &Folder, pattern: &str) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> =
         folder.entries.iter().filter(|(name, _)| fits(name, first)).map(|(name, _)| folder.path.join(name)).collect();
     for part in parts {
-        found = found
-            .into_iter()
-            .flat_map(|path| {
-                let names = entries(&path).unwrap_or_default().into_iter().map(|(name, _)| name);
-                names.filter(|name| fits(name, part)).map(move |name| path.join(name)).collect::<Vec<_>>()
-            })
-            .take(MOST_MATCHES)
-            .collect();
+        found = step(found, part);
     }
     found
+}
+
+/// What fits one part of a pattern in these folders.
+fn step(folders: Vec<PathBuf>, part: &str) -> Vec<PathBuf> {
+    let found = folders.into_iter().flat_map(|path| {
+        let names = entries(&path).unwrap_or_default().into_iter().map(|(name, _)| name);
+        names.filter(|name| fits(name, part)).map(move |name| path.join(name)).collect::<Vec<_>>()
+    });
+    found.take(MOST_MATCHES).collect()
+}
+
+/// The same as `matching`, below any folder. Only the folders before a `*` are listed.
+pub fn below(base: &Path, pattern: &str) -> Vec<PathBuf> {
+    pattern.split('/').fold(vec![base.to_owned()], |found, part| match part.contains('*') {
+        true => step(found, part),
+        false => found.into_iter().map(|path| path.join(part)).collect(),
+    })
 }
 
 #[cfg(test)]

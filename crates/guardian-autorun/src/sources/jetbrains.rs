@@ -4,7 +4,7 @@
 
 use super::{File, Source, xml};
 use crate::{
-    entry::{Command, Entry, Scope, Trigger},
+    entry::{Command, Entry, Trigger},
     files,
 };
 use std::collections::HashMap;
@@ -46,7 +46,7 @@ impl JetBrains {
         let written = file.text.lines().nth(line.saturating_sub(1)).unwrap_or_default().to_owned();
         let (path, folder) = (file.path.to_owned(), file.folder.to_owned());
         let (source, trigger) = (self.id(), Trigger::Folder);
-        Entry { source, trigger, file: path, line, title, command, written, folder, name: None, scope: Scope::Project }
+        Entry { source, trigger, file: path, line, title, command, written, folder, name: None, scope: file.scope }
     }
 
     /// The shell scripts of the run configurations of the project.
