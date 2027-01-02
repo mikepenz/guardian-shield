@@ -11,6 +11,8 @@ pub enum Trigger {
     Folder,
     /// Starting a coding agent, or what it does while it works.
     Agent,
+    /// Using Git in a folder.
+    Git,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +50,18 @@ pub struct Entry {
     pub written: String,
     /// Where the command runs, and what its relative paths start at.
     pub folder: PathBuf,
+    /// The name of the setting, if it is one of several of the same kind, such as `core.sshcommand`.
+    pub name: Option<String>,
+    pub scope: Scope,
+}
+
+/// Where a setting stands, which decides how much can be expected of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// In a project.
+    Project,
+    /// In a repository that lies inside another one.
+    Embedded,
 }
 
 /// Whose settings a file belongs to.
@@ -57,7 +71,7 @@ pub enum Family {
     Agent,
 }
 
-/// Folders and files by which the settings of editors and of agents are known.
+/// Folders by which the settings of editors and of agents are known.
 const EDITOR: &[&str] = &[".vscode", ".idea", ".zed"];
 const AGENT: &[&str] = &[".claude", ".codex", ".cursor", ".gemini"];
 
@@ -74,13 +88,13 @@ impl Family {
 }
 
 impl Entry {
-    /// Whether it is an editor or an agent that runs it.
-    pub fn family(&self) -> Family {
-        let workspace = self.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("code-workspace"));
-        match Family::of(&self.file) {
-            _ if workspace => Family::Editor,
-            Some(family) => family,
-            None => Family::Agent,
+    /// Whether it is an editor or an agent that runs it, if either.
+    pub fn family(&self) -> Option<Family> {
+        let ends = |end: &str| self.file.extension().is_some_and(|e| e.eq_ignore_ascii_case(end));
+        if ends("code-workspace") {
+            return Some(Family::Editor);
         }
+        let mcp = self.file.file_name().is_some_and(|n| n.eq_ignore_ascii_case(".mcp.json"));
+        Family::of(&self.file).or(mcp.then_some(Family::Agent))
     }
 }

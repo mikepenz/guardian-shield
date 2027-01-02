@@ -18,6 +18,7 @@ mod show;
 mod sources;
 #[cfg(test)]
 mod tests;
+mod usual;
 mod walk;
 mod warnings;
 
@@ -26,9 +27,9 @@ pub use show::visible;
 
 use entry::Entry;
 use serde::Serialize;
-use sources::Source;
+use sources::{Source, git};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -63,6 +64,10 @@ pub struct Item {
     /// The files that it names and that were looked at.
     pub runs: Vec<String>,
     pub warnings: Vec<Warning>,
+    /// What it is, if many projects have it like this. Never set with a warning.
+    pub usual: Option<&'static str>,
+    /// The main repository it is in, which worktrees count as.
+    pub repository: Option<PathBuf>,
     /// Of what it is, what it says and what the files it runs hold. It changes when any of these does.
     pub fingerprint: String,
 }
@@ -99,14 +104,29 @@ pub fn look(folders: &[PathBuf], home: &Path) -> Report {
     // As the folders are written, without the links on the way.
     let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
     let mut look = Look::new(&home);
+    let (mut seen, mut mains) = (git::Seen::default(), HashMap::<PathBuf, Option<PathBuf>>::new());
     for folder in walk::apart(folders) {
+        // Git also takes a repository from above the folder that is looked at.
+        let above = walk::above(&folder, &home);
+        if let Some(repository) = above.as_deref().and_then(git::dot_git) {
+            look.items.git(&repository, &mut seen, &mut look.report.unread);
+        }
         let walked = walk::walk(&folder, &home, &mut look.report.unread, |at, unread| {
+            if let Some(repository) = git::at(at) {
+                look.items.git(&repository, &mut seen, unread);
+            }
+            let main = at.repository.as_deref().and_then(|root| {
+                let main = || git::dot_git(root).map(|r| r.main().to_owned());
+                mains.entry(root.to_owned()).or_insert_with(main).clone()
+            });
+            let before = look.items.found.len();
             for &source in sources::ALL {
                 for file in source.places().iter().flat_map(|place| walk::matching(at, place)) {
                     let project = files::Project { folder: at.path.clone(), within: at.boundary().to_owned() };
                     look.items.file(source, &project, &file, unread);
                 }
             }
+            look.items.found[before..].iter_mut().for_each(|i| i.repository.clone_from(&main));
         });
         look.report.folders += walked.folders;
         look.report.cut_short |= walked.cut_short;
@@ -132,7 +152,7 @@ pub fn read_any(body: &[u8]) {
             let file = sources::File { path: &path, folder: nowhere, text: &text };
             for entry in source.read(&file).unwrap_or_default() {
                 let commands = runs::commands(&entry);
-                let seen = warnings::Seen { entry: &entry, commands: &commands, runs: &[], home: nowhere };
+                let seen = warnings::Seen { entry: &entry, commands: &commands, runs: &[], home: nowhere, within: nowhere };
                 let _ = warnings::all(&seen).count();
                 show::command(&entry.command.text());
             }
@@ -145,12 +165,18 @@ pub fn read_any(body: &[u8]) {
         line: 1,
         title: String::new(),
         command: entry::Command::Shell(text.clone()),
-        written: text,
+        written: text.clone(),
         folder: nowhere.to_owned(),
+        name: Some("core.sshcommand".into()),
+        scope: entry::Scope::Project,
     };
+    for setting in guardian_format::gitconfig::read(&text).entries {
+        let _ = (sources::git::of(&setting), setting.include());
+    }
     let runs = [script("a.sh"), script("a.js")];
     let commands = runs::commands(&entry);
-    let _ = warnings::all(&warnings::Seen { entry: &entry, commands: &commands, runs: &runs, home: nowhere }).count();
+    let seen = warnings::Seen { entry: &entry, commands: &commands, runs: &runs, home: nowhere, within: nowhere };
+    let _ = (warnings::all(&seen).count(), usual::of(&seen));
     show::command(&entry.command.text());
 }
 
@@ -183,6 +209,15 @@ impl Look {
 }
 
 impl Items {
+    fn git(&mut self, repository: &git::Repository, seen: &mut git::Seen, unread: &mut Vec<Unread>) {
+        let mut found = Vec::new();
+        git::look(repository, &self.home, seen, &mut found, unread);
+        for (project, entry, warnings) in found {
+            self.add(&project, entry, warnings);
+            self.found.last_mut().into_iter().for_each(|i| i.repository = Some(repository.main().to_owned()));
+        }
+    }
+
     fn file(&mut self, source: &'static dyn Source, project: &files::Project, path: &Path, unread: &mut Vec<Unread>) {
         let text = match files::settings(path, &project.within) {
             Ok(Some(text)) => text,
@@ -220,8 +255,9 @@ impl Items {
     fn add(&mut self, project: &files::Project, entry: Entry, mut warnings: Vec<Warning>) {
         let commands = runs::commands(&entry);
         let runs = runs::of(&entry, &commands, project, &self.home);
-        let seen = warnings::Seen { entry: &entry, commands: &commands, runs: &runs, home: &self.home };
+        let seen = warnings::Seen { entry: &entry, commands: &commands, runs: &runs, home: &self.home, within: &project.within };
         warnings.extend(warnings::all(&seen));
+        let usual = warnings.is_empty().then(|| usual::of(&seen)).flatten();
         let fingerprint = fingerprint::of(&entry, &runs);
         self.found.push(Item {
             state: if warnings.is_empty() { State::Listed } else { State::Warning },
@@ -233,6 +269,8 @@ impl Items {
             runs: runs.iter().filter(|r| !r.content.is_outside()).map(|r| visible(&r.named)).collect(),
             file: entry.file,
             warnings,
+            usual,
+            repository: None,
             fingerprint,
         });
     }

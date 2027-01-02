@@ -1,6 +1,6 @@
 //! Goes through the folders of projects. Links to folders are not followed.
 
-use crate::Unread;
+use crate::{Unread, sources::git::is_bare as layout_is_bare};
 use std::{
     fs::{self, FileType},
     io,
@@ -63,7 +63,7 @@ fn entries(folder: &Path) -> io::Result<Vec<(String, FileType)>> {
 
 /// The repository that a folder is in, looking upwards. A home folder can be one, for the settings that are kept in it,
 /// but what lies in it is not one project.
-fn above(folder: &Path, home: &Path) -> Option<Arc<Path>> {
+pub fn above(folder: &Path, home: &Path) -> Option<Arc<Path>> {
     let below_home = folder.ancestors().skip(1).take_while(|f| *f != home);
     below_home.into_iter().find(|f| fs::symlink_metadata(f.join(".git")).is_ok()).map(Arc::from)
 }
@@ -97,9 +97,11 @@ pub fn walk(root: &Path, home: &Path, unread: &mut Vec<Unread>, mut visit: impl 
         if depth == DEPTH {
             continue;
         }
+        // What Git keeps in a repository without files holds no projects.
+        let git: &[&str] = if layout_is_bare(&folder) { &["objects", "refs", "logs"] } else { &[] };
         // Backwards, so that they are taken in order.
         for (name, kind) in folder.entries.iter().rev() {
-            if kind.is_dir() && !SKIPPED.iter().chain(HIDDEN).any(|s| name.eq_ignore_ascii_case(s)) {
+            if kind.is_dir() && !SKIPPED.iter().chain(HIDDEN).chain(git).any(|s| name.eq_ignore_ascii_case(s)) {
                 open.push((folder.path.join(name), depth + 1, folder.repository.clone()));
             }
         }

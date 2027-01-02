@@ -2,7 +2,7 @@
 
 use crate::{
     Warning,
-    entry::{Command, Entry, Family, Trigger},
+    entry::{Command, Entry, Family, Scope, Trigger},
     files::{self, Refused},
 };
 use std::path::Path;
@@ -20,9 +20,14 @@ fn told(source: &'static str, file: &Path, text: &str, reason: &str) -> (Entry, 
         command: Command::Value(String::new()),
         written: String::new(),
         folder: file.parent().unwrap_or(file).to_owned(),
+        name: None,
+        scope: Scope::Project,
     };
-    if entry.family() == Family::Editor {
+    if entry.family() == Some(Family::Editor) {
         entry.trigger = Trigger::Folder;
+    }
+    if source == "git" {
+        entry.trigger = Trigger::Git;
     }
     entry.written = text.chars().take(64 << 10).collect();
     (entry, Warning { rule: "unreadable", reason: reason.into() })

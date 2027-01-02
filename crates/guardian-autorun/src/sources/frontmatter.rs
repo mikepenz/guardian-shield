@@ -2,7 +2,7 @@
 //! read as it takes to find the commands. What has hooks and no command that can be told is shown as a whole.
 
 use super::File;
-use crate::entry::{Command, Entry, Trigger};
+use crate::entry::{Command, Entry, Scope, Trigger};
 
 /// A value without the quotes around it.
 fn value(text: &str) -> String {
@@ -30,7 +30,8 @@ pub fn read(source: &'static str, file: &File) -> Vec<Entry> {
     // The first line of the front matter is the second of the file.
     let entry = |at: usize, title: String, command: Command, written: String| {
         let (line, path, folder) = (at + 2, file.path.to_owned(), file.folder.to_owned());
-        Entry { source, trigger: Trigger::Agent, file: path, line, title, command, written, folder }
+        let trigger = Trigger::Agent;
+        Entry { source, trigger, file: path, line, title, command, written, folder, name: None, scope: Scope::Project }
     };
     let mut entries = Vec::new();
     for (at, line) in lines.iter().enumerate() {

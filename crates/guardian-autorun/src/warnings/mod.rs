@@ -4,6 +4,7 @@
 mod crossed;
 mod disguised;
 mod fetch_run;
+mod git;
 mod hidden_text;
 mod temporary;
 pub mod unreadable;
@@ -17,6 +18,8 @@ pub struct Seen<'a> {
     pub commands: &'a [Pipeline],
     pub runs: &'a [Run],
     pub home: &'a Path,
+    /// How far the project reaches: its repository, or its folder.
+    pub within: &'a Path,
 }
 
 type Rule = fn(&Seen) -> Option<&'static str>;
@@ -27,6 +30,7 @@ const RULES: &[(&str, Rule)] = &[
     ("crossed-folders", crossed::look),
     ("disguised-script", disguised::look),
     ("temporary-origin", temporary::look),
+    ("git-in-repository", git::look),
 ];
 
 pub fn all(seen: &Seen) -> impl Iterator<Item = Warning> {
