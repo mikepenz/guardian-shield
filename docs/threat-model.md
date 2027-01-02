@@ -179,6 +179,16 @@ Next to some findings a button hands the finding to Claude Code (`app/src-tauri/
 - The file says where something is weak. It stays until the app starts again or macOS clears the folder. A program running as you can read it, or change it before Claude does.
 - Secrets found in files have no such button.
 
+## "Am I hit?"
+
+`guardian hit` looks whether what is listed as malware is still on the Mac (`crates/guardian-sweep`).
+
+- It runs as the person who is logged in, never as root, and refuses `sudo`. It only reads, runs no program and follows no link. It moves, deletes, changes and stops nothing.
+- It reads names and versions of installed and cached npm and PyPI packages, and lockfiles. The service says which of them are malware, from the advisories it has, and keeps nothing of the question. The service itself opens no file of the person.
+- It prints where copies are. Any program that runs as you can run it, coding agents too, and could find the same by reading the same folders.
+- A match is by name and version. A private package that shares both with a public malicious one is shown too.
+- **Remains:** malware that no advisory names yet, code that ran and removed itself or rewrote its own files, copies in places it does not know, caches that name their files by a hash (pnpm's store, pip's downloads), other ecosystems, other accounts, containers, virtual machines and CI. A program that runs as you can hide from it or put its files back. So finding nothing does not show that the Mac is clean, and the report says what was not checked.
+
 ## Data
 
 | Stored | Where | Who can read it |

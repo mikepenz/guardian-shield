@@ -46,7 +46,7 @@ pub fn reason(c: &Value, now: &Value) -> Option<String> {
     let text = |k: &str| c[k].as_str().unwrap_or_default().to_owned();
     match c["command"].as_str().unwrap_or_default() {
         "watch" | "overview" | "notices" | "packages" | "projects" | "statistics" | "live" | "settings" | "history" | "details"
-        | "advisories" | "feed" | "alerts" | "mirrors" | "posture" | "repositories" | "commits" => None,
+        | "advisories" | "feed" | "alerts" | "mirrors" | "posture" | "repositories" | "commits" | "malware" => None,
         // Names and lists allow nothing.
         "alert-words" | "name-project" | "archive-project" | "import" | "imported" | "found-repositories" | "downloads" => None,
         // Stops more commits, or takes something off a list of the person.
@@ -211,6 +211,7 @@ mod tests {
             json!({ "command": "allow-repository", "id": 1, "on": false }),
             json!({ "command": "repository-waits", "id": 1, "on": true }),
             json!({ "command": "commits" }),
+            json!({ "command": "malware", "pins": [] }),
             json!({ "command": "commit-check", "skipped": true, "on": true }),
             json!({ "command": "commit-check", "named": true, "on": true }),
             json!({ "command": "disallow-secret", "id": "a" }),

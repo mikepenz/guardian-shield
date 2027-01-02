@@ -280,6 +280,7 @@ dependencies = [
  "guardian-pgp",
  "guardian-registry",
  "guardian-secrets",
+ "guardian-sweep",
  "libfuzzer-sys",
 ]
 
@@ -292,6 +293,14 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "guardian-import"
+version = "0.4.0"
+dependencies = [
+ "guardian-registry",
+ "serde",
 ]
 
 [[package]]
@@ -338,6 +347,17 @@ dependencies = [
  "serde",
  "serde_json",
  "zstd",
+]
+
+[[package]]
+name = "guardian-sweep"
+version = "0.4.0"
+dependencies = [
+ "base64",
+ "guardian-import",
+ "guardian-registry",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

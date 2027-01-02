@@ -1,0 +1,16 @@
+[package]
+name = "guardian-sweep"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+guardian-import.workspace = true
+guardian-registry.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

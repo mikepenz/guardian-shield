@@ -424,7 +424,7 @@ fn items(found: Mutex<Pins>) -> Vec<Item> {
 }
 
 /// Works through jobs that can lead to more jobs, on a few threads.
-fn crawl<J: Send>(jobs: Vec<J>, stop: &AtomicBool, work: impl Fn(J) -> Vec<J> + Sync) {
+pub fn crawl<J: Send>(jobs: Vec<J>, stop: &AtomicBool, work: impl Fn(J) -> Vec<J> + Sync) {
     // The jobs that wait, and how many are being worked on.
     let (state, changed) = (Mutex::new((jobs, 0usize)), Condvar::new());
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(WORKERS);
@@ -476,7 +476,7 @@ fn entries(folder: &Path) -> Vec<(OsString, FileType)> {
 }
 
 /// The content and time of a file, unless it is a link or larger than `max`.
-fn read(path: &Path, max: u64) -> Option<(Vec<u8>, i64)> {
+pub fn read(path: &Path, max: u64) -> Option<(Vec<u8>, i64)> {
     let meta = fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.len() <= max)?;
     let mut body = Vec::with_capacity(meta.len() as usize);
     // It can grow while it is read.
