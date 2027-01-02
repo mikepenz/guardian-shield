@@ -25,9 +25,11 @@ pub const GROUP: Group = Group {
         &npm::version::NpmVersion,
         &npm::scripts::NpmScripts,
         &npm::age::NpmAge,
+        &npm::sources::NpmSources,
         &npm::connection::NpmConnection,
         &pnpm::scripts::PnpmScripts,
         &pnpm::age::PnpmAge,
+        &pnpm::sources::PnpmSources,
         &yarn::scripts::YarnScripts,
         &yarn::age::YarnAge,
         &bun::BunAge,
@@ -70,7 +72,7 @@ mod tests {
             ),
             (
                 "me/.npmrc",
-                "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\n",
+                "registry=http://me:SECRET@npm.corp.test/SECRET/\n@a:registry=http://SECRET:pa/SECRET@h.test\n//h.test/:_authToken=SECRET\nmin-release-age=SECRET\nallow-git=SECRET\nallow-remote=SECRET\n",
             ),
             (
                 "me/.config/pip/pip.conf",
@@ -89,7 +91,7 @@ mod tests {
             ("me/.config/uv/uv.toml", "exclude-newer = \"SECRET\"\n"),
             ("me/.bunfig.toml", "[install]\nminimumReleaseAge = \"SECRET\"\n"),
             ("me/.cargo/config.toml", "[registry]\ntoken = \"SECRET\"\nglobal-min-publish-age = \"SECRET\"\n"),
-            ("me/Library/Preferences/pnpm/config.yaml", "minimumReleaseAge: SECRET\n"),
+            ("me/Library/Preferences/pnpm/config.yaml", "minimumReleaseAge: SECRET\nblockExoticSubdeps: SECRET\n"),
         ]);
         let found = look(&me.mac(), GROUP);
         assert_eq!(found.len(), GROUP.checks.len(), "each of them has read something");
@@ -128,6 +130,15 @@ mod tests {
             ("yarn", yarn("4.2.0"), "tools-yarn-age", ".yarnrc.yml", "", None),
             ("yarn", yarn("4.2.0"), "tools-yarn-scripts", ".yarnrc.yml", "enableScripts: true\n", Some("enableScripts: false\n")),
             ("yarn", yarn("1.22.22"), "tools-yarn-scripts", ".yarnrc", "# mine\n", Some("# mine\nignore-scripts true\n")),
+            ("npm", npm("12.2.3"), "tools-npm-sources", ".npmrc", "allow-git=all\n", Some("allow-git=root\n")),
+            ("npm", npm("11.21.3"), "tools-npm-sources", ".npmrc", "", Some("allow-git=root\nallow-remote=root\n")),
+            // What is stricter already stays.
+            ("npm", npm("11.21.3"), "tools-npm-sources", ".npmrc", "allow-git=none\n", Some("allow-git=none\nallow-remote=root\n")),
+            ("npm", npm("11.14.0"), "tools-npm-sources", ".npmrc", "", Some("allow-git=root\n")),
+            ("npm", npm("11.8.0"), "tools-npm-sources", ".npmrc", "", None),
+            ("pnpm", pnpm("10.27.0"), "tools-pnpm-sources", old, "", Some("block-exotic-subdeps=true\n")),
+            ("pnpm", pnpm("10.20.0"), "tools-pnpm-sources", old, "", None),
+            ("pnpm", pnpm("11.1.0"), "tools-pnpm-sources", new, "blockExoticSubdeps: false\n", Some("")),
             (
                 "bun",
                 String::new(),

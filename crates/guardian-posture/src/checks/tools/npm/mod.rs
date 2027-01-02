@@ -3,6 +3,7 @@
 pub mod age;
 pub mod connection;
 pub mod scripts;
+pub mod sources;
 pub mod version;
 
 use super::package;

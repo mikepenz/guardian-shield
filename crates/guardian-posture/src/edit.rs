@@ -99,7 +99,7 @@ impl Edit {
         let line = line.trim();
         let value = line[self.name.len()..].trim_start_matches([' ', '\t', '=', ':']);
         let bare = value.trim_matches(['"', '\'']);
-        let usual = ["true", "false", "on", "off", "lenient", "allow"].contains(&bare)
+        let usual = ["true", "false", "on", "off", "lenient", "allow", "all", "none", "root"].contains(&bare)
             || (bare.len() <= 12 && bare.starts_with(|c: char| c.is_ascii_digit()));
         if usual { line.to_owned() } else { format!("{}…", &line[..line.len() - value.len()]) }
     }
