@@ -63,7 +63,7 @@ impl Check for NpmSources {
             return Outcome::weak(
                 format!("npm lets any package in a project bring code from {}.", what.join(" and ")),
                 format!(
-                    "Set {} in ~/.npmrc. What your own package.json names still installs. An install fails where another package names such a source.",
+                    "Set {} in ~/.npmrc. What your own package.json names still installs. An install fails where another package names such a source. With allow-remote, it can also fail where a dependency of a dependency is downloaded from somewhere else than your registry, as with some private registries and lockfiles made with another one.",
                     lines.join(" and ")
                 ),
             );
