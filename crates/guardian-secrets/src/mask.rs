@@ -67,16 +67,26 @@ fn named(text: &str, spans: &mut Vec<(usize, usize, &'static str)>) {
         }
         if let Some((name, value)) = word.split_once('=') {
             let name = name.trim_start_matches('-');
-            if value.is_empty() {
-                continue;
+            if !value.is_empty() {
+                hide(name, at + word.len() - value.len(), value);
+            } else if let Some((from, value)) = quoted(text, at + word.len()) {
+                hide(name, from, value);
             }
-            hide(name, at + word.len() - value.len(), value);
         } else if let Some(flag) = word.strip_prefix("--") {
             waiting = Some(flag);
         } else if let Some(header) = word.strip_suffix(':') {
             waiting = Some(header);
         }
     }
+}
+
+/// What stands in the quotes that open at `at`, and where it starts: in `NAME="value"` the word ends before the value.
+fn quoted(text: &str, at: usize) -> Option<(usize, &str)> {
+    let mut rest = text[at..].chars();
+    let quote = rest.next().filter(|c| matches!(c, '"' | '\''))?;
+    let value = rest.as_str().split(quote).next()?;
+    // A quote that closes, as in `grep "name=" file`, is followed by a blank.
+    (!value.starts_with(char::is_whitespace)).then_some((at + 1, value))
 }
 
 #[cfg(test)]
@@ -91,6 +101,9 @@ mod tests {
         for (text, wanted) in [
             (format!("curl -H 'X-Y: {token}' https://example.org"), "curl -H 'X-Y: ghp_…' https://example.org"),
             (format!("API_TOKEN={value} make"), "API_TOKEN=… make"),
+            (format!("export API_TOKEN=\"{value}\""), "export API_TOKEN=\"…\""),
+            (format!("DB_PASSWORD='{value} {value}' make"), "DB_PASSWORD='…' make"),
+            (format!("deploy --password=\"{value}\" x"), "deploy --password=\"…\" x"),
             (format!("deploy --password '{value}' --name x"), "deploy --password '…' --name x"),
             (format!("curl -H \"Authorization: Bearer {value}\" u"), "curl -H \"Authorization: Bearer …\" u"),
             (format!("git clone https://me:{value}@example.org/r"), "git clone https://me:…@example.org/r"),
@@ -104,6 +117,8 @@ mod tests {
         for text in [
             "npm run build -- --watch",
             "TOKEN=$CI_TOKEN ./release.sh --token-file ~/.t",
+            "TOKEN=\"$CI_TOKEN\" PASSWORD='' ./release.sh",
+            "grep \"password=\" notes.txt",
             "git -c core.hooksPath=.husky commit",
             "é --x= ünï: 😀",
             "",
