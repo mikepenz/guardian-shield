@@ -116,7 +116,7 @@ jobs:
       - name: Fuzz
         run: |
           set -euo pipefail
-          for target in openpgp listings project_files secrets github; do
+          for target in openpgp listings project_files secrets github configs; do
             seeds="fuzz/seeds/$target"
             [ "$target" != openpgp ] || seeds=crates/guardian-pgp/tests/fixtures
             mkdir -p "fuzz/corpus/$target"
