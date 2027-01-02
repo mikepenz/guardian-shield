@@ -105,12 +105,13 @@ fn lines(report: &Report, warning: Option<&str>, problem: Option<&str>) -> Vec<S
     }
     let against = c.records.map_or_else(|| "the".into(), |n| format!("{n}"));
     let old = c.data_from.map(|at| format!(", fetched {}", crate::when(at))).unwrap_or_default();
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     all.push(format!(
-        "\nChecked {}: {} folders with {} projects, {} installed packages and {} cached ones, against {against} malware records{old}, and for {} known startup items, files and processes.",
+        "\nChecked {}: {} with {}, {} and {} cached, against {against} malware records{old}, and for {} known startup items, files and processes.",
         crate::when(report.at),
-        c.folders.len(),
-        c.projects,
-        c.installed,
+        count(c.folders.len(), "folder"),
+        count(c.projects, "project"),
+        count(c.installed, "installed package"),
         c.cached,
         c.known_traces
     ));
@@ -200,7 +201,7 @@ mod tests {
         let (_dir, places) = fixture();
         let all = printed(&places, &|_| Ok(json!({ "malware": [], "records": 5 })));
         assert!(all.contains(NOTHING) && all.contains("Not checked:") && all.contains(ACT), "{all}");
-        assert!(all.contains("1 installed packages") && all.contains("5 malware records") && !all.contains("WARNING"), "{all}");
+        assert!(all.contains("1 installed package and") && all.contains("5 malware records") && !all.contains("WARNING"), "{all}");
     }
 
     #[test]
